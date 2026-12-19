@@ -1,0 +1,35 @@
+#edition-tools[hidden],#edition-tools button[hidden]{display:none!important}
+#edition-note{margin:.25rem 0 .55rem;font-size:.85rem;line-height:1.4;color:inherit}
+.edition-actions{display:flex;gap:.4rem;flex-wrap:wrap}.edition-actions button{font:inherit;font-size:.85rem;color:inherit;background:transparent;border:1px solid currentColor;border-radius:.42rem;padding:.42rem .6rem;cursor:pointer}
+/* Keep the reader measurable for EPUB layout but show only the import status. */
+#pdf-import-loading[hidden]{display:none}
+#app[data-pdf-loading] .reader-top,#app[data-pdf-loading] #controls{visibility:hidden;pointer-events:none}
+#app[data-pdf-loading] :is(#surface,#empty,#state){visibility:hidden;pointer-events:none}
+#pdf-import-loading{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:.8rem;padding:1rem;overflow:auto;text-align:center;background:var(--work);z-index:5}
+#pdf-import-label{font-weight:650;max-width:100%;overflow-wrap:anywhere;margin:0}
+
+/* Local-only decoration: the existing status text remains the announcement.
+   The conversion callback, not an animation clock, owns the loading state. */
+.conversion-mark {
+  display:block;
+  flex:none;
+  width:2.25rem;
+  height:1.625rem;
+  max-width:100%;
+  color:var(--ink,currentColor);
+  margin-inline:auto;
+}
+#pdf-import-loading[hidden] .conversion-mark{display:none}
+.conversion-mark-leaf {
+  transform-box:view-box;
+  transform-origin:18px 13px;
+  fill-opacity:.18;
+}
+@media(prefers-reduced-motion:no-preference){
+  #pdf-import-loading:not([hidden]) .conversion-mark-leaf{animation:luma-conversion-leaf 1.22s ease-in-out infinite}
+}
+@keyframes luma-conversion-leaf{
+  0%,12%,100%{transform:scaleX(1);fill-opacity:.20}
+  52%{transform:scaleX(-.87);fill-opacity:.45}
+  83%{transform:scaleX(.88);fill-opacity:.23}
+}

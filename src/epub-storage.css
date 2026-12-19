@@ -1,0 +1,8 @@
+.epub-unsaved[hidden]{display:none!important}
+.reading:has(.epub-unsaved:not([hidden])){grid-template-rows:auto auto minmax(0,1fr) auto}
+.epub-unsaved{display:flex;flex-wrap:wrap;align-items:center;gap:.15rem .85rem;padding:.35rem max(.7rem,env(safe-area-inset-left));border-block-end:1px solid color-mix(in srgb,currentColor 24%,transparent);background:color-mix(in srgb,var(--page,#fffef9) 91%,var(--ink,#202927) 9%);color:var(--ink,#202927)}
+.epub-unsaved p{margin:0;max-width:42rem;font-size:.81rem;line-height:1.35}
+.epub-unsaved-actions{display:flex;flex-wrap:wrap;gap:.3rem}
+.epub-unsaved-actions .plain{min-height:44px;padding:.4rem .65rem;font-size:.8rem}
+.epub-unsaved-actions a.plain{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.epub-unsaved-actions :focus-visible{outline:2px solid currentColor;outline-offset:1px}

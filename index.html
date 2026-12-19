@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A private reading space for books already on your device.">
+<meta name="theme-color" content="#181f28">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob: https://freedictionaryapi.com; worker-src 'self' blob:; frame-src blob:; media-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/src/style.css">
+<link rel="stylesheet" href="/src/cover-jackets.css">
+<link rel="stylesheet" href="/src/bookshelf.css">
+<link rel="stylesheet" href="/src/epub-editions.css">
+<link rel="stylesheet" href="/src/epub-storage.css">
+<link rel="stylesheet" href="/src/pdf-reimport.css">
+<link rel="stylesheet" href="/src/epub-footer.css">
+<link rel="stylesheet" href="/src/epub-page-flip.css">
+<link rel="stylesheet" href="/src/epub-page-curl.css">
+<link rel="stylesheet" href="/src/annotations.css">
+<link rel="stylesheet" href="/src/epub-page-zoom.css">
+<link rel="stylesheet" href="/src/inline-lookup.css">
+<title>Luma Book Reader</title>
+</head>
+<body>
+<div id="app">
+  <aside id="library" class="library" aria-label="Library">
+    <header class="brand"><img src="/mark.svg" alt="" width="42" height="42"><div><h1>Luma Book Reader</h1><span>PERSONAL LIBRARY</span></div></header>
+    <button id="import" class="import"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Import books</button>
+    <div class="lib-tools"><label for="query">Your books <span id="count">0</span></label><input id="query" placeholder="Find a book…" type="search" autocomplete="off"></div>
+    <div id="books" class="books bookshelf" role="list" aria-label="Books"></div>
+    <button id="library-dictionary" class="library-settings" type="button">Dictionary</button>
+    <footer class="privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><div>Files stay in this browser.<br><button type="button" id="local-info" title="Ask this browser to protect local data from automatic cleanup">Protect local storage</button></div></footer>
+  </aside>
+  <main id="reading" class="reading" aria-label="Reader">
+    <header class="reader-top">
+      <button id="library-toggle" type="button" aria-controls="library" aria-expanded="true" aria-label="Hide library" title="Hide library" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 6-6 6 6 6m6-12-6 6 6 6"/></svg>
+      </button>
+      <button id="back" class="plain mobile-only">Library</button>
+      <div class="current"><p id="filetype">READING ROOM</p><h2 id="booktitle">Your reading room</h2><div id="passage-status" class="passage-status" hidden><span id="passage-summary"></span><button id="resume-progress" type="button">Resume regular reading</button></div></div>
+      <button id="dictionary" class="plain" type="button">Dictionary</button>
+      <button id="reading-notes" class="plain" type="button" aria-label="Notes &amp; highlights" title="Notes &amp; highlights" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 11h8m-8 4h8"/></svg></button>
+      <details id="appearance" class="appearance">
+        <summary id="theme" class="plain"><span aria-hidden="true">Aa</span><span class="appearance-label">Appearance</span></summary>
+        <section class="appearance-panel" aria-label="Reader appearance">
+          <fieldset><legend>Reading color</legend><div id="theme-options" class="theme-options"></div></fieldset>
+          <div id="epub-page-effects" class="epub-page-effects" hidden><label><input type="checkbox" id="epub-rustle"> Page-turn sound</label></div>
+          <fieldset id="edition-tools" hidden><legend>Book editions</legend>
+            <p id="edition-note"></p><div class="edition-actions"><button type="button" id="edition-switch" hidden>Read reflowable EPUB</button><button type="button" id="edition-download" hidden>Save EPUB</button><button type="button" id="edition-stop" hidden>Stop conversion</button><button type="button" id="edition-retry" hidden>Try again</button></div>
+          </fieldset>
+          <div id="pdf-appearance" class="pdf-appearance" hidden>
+            <label><input id="pdf-reading-view" type="checkbox"> Reading View</label>
+            <label id="pdf-text-size-label" hidden>Text size <input id="pdf-text-size" type="range" min="16" max="30" step="1" value="19"></label>
+            <p id="pdf-view-note" role="status">Reading View wraps usable text. The original page and art remain available.</p>
+            <label><input id="pdf-original" type="checkbox"> Original PDF colors</label>
+            <p id="pdf-colors-note" role="status">Photos and scans keep their original colors where needed.</p>
+            <div class="pdf-fit">
+              <label>Page fit <select id="pdf-fit-mode"><option value="page">Fit page</option><option value="width">Fit width</option></select></label>
+              <label>Zoom <input id="pdf-zoom" type="range" min="75" max="220" step="5" value="100"><output id="pdf-zoom-value" for="pdf-zoom">100%</output></label>
+            </div>
+          </div>
+        </section>
+      </details>
+    </header>
+    <aside id="epub-unsaved" class="epub-unsaved" aria-label="Temporary book" hidden>
+      <p id="epub-unsaved-note" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div class="epub-unsaved-actions">
+        <a id="epub-save-temp-file" class="plain" download>Save EPUB file</a>
+        <button id="epub-retry-temp" type="button" class="plain">Retry library save</button>
+      </div>
+    </aside>
+    <div id="content" class="content" tabindex="0">
+      <div id="empty" class="empty">
+        <div class="book-art" aria-hidden="true"><i></i><i></i><i></i></div>
+        <h2>A space for your books.</h2>
+        <p>Open downloaded books, comics, or documents. Your library and reading position are saved on this device.</p>
+        <button id="empty-import" class="dark-button">Choose a file</button>
+        <p class="drop-hint">or drop files anywhere in the reading room</p>
+        <details class="formats"><summary>See accepted file types</summary><div id="format-chips"></div><p>For DRM-free files. Word documents are shown in a readable layout, not exact print pages.</p></details>
+      </div>
+      <div id="surface" class="surface" hidden></div>
+      <div id="state" class="state" hidden role="status" aria-live="polite"></div>
+      <div id="pdf-import-loading" hidden>
+        <svg class="conversion-mark" width="36" height="26" viewBox="0 0 36 26" fill="none" aria-hidden="true" focusable="false">
+          <path d="M18 6.6C14.3 4 9.3 3.5 3.5 4.8v15.1c5.6-1.1 10.6-.5 14.5 2.2 3.9-2.7 8.9-3.3 14.5-2.2V4.8C26.7 3.5 21.7 4 18 6.6Zm0 0v15.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M7.5 9.1c2.6-.3 4.8 0 6.8 1.1m-6.8 3.1c2.6-.3 4.8 0 6.8 1.1m7.4-4.2c2-1.1 4.2-1.4 6.8-1.1m-6.8 5.3c2-1.1 4.2-1.4 6.8-1.1" stroke="currentColor" stroke-opacity=".45" stroke-width="1.1" stroke-linecap="round"/>
+          <path class="conversion-mark-leaf" d="M18 21.6V6.7c3.1-2.4 6.5-3.5 10.1-3.2v15.1c-4.1-.1-7.4 1-10.1 3Z" fill="currentColor"/>
+        </svg>
+        <p id="pdf-import-label" role="status" aria-live="polite" aria-atomic="true"></p><button id="pdf-import-cancel" class="plain" type="button">Cancel</button></div>
+    </div>
+    <footer id="controls" class="reader-controls" hidden>
+      <button id="prev" class="plain" aria-label="Previous page">Previous</button>
+      <details id="progress" class="reader-position">
+        <summary id="position-summary" class="plain" aria-label="Reading position and Go to"><span id="location">Start</span></summary>
+        <div class="reader-position-panel">
+          <label for="seek">Go to position</label><input id="seek" type="range" min="0" max="100" value="0" aria-label="Reading progress">
+          <div id="page-jump" hidden><label for="page-number">Page number</label><input id="page-number" type="number" min="1" inputmode="numeric"><button id="go-page" type="button" class="plain">Go</button></div>
+        </div>
+      </details>
+      <section id="epub-jump" class="epub-page-flip" aria-label="Page Flip preview" hidden>
+        <div class="epub-flip-card">
+          <button class="plain epub-flip-close" type="button" aria-label="Close page preview">×</button>
+          <article class="epub-flip-preview" aria-label="Previewed page" data-mode="pending"></article>
+          <output class="epub-flip-fraction" aria-hidden="true"></output>
+          <button class="epub-flip-preview-jump" type="button" aria-label="Go to previewed position" disabled></button>
+        </div>
+        <div class="epub-flip-dock">
+          <div class="epub-flip-context-row"><span class="epub-flip-context"></span><button class="plain epub-flip-go" type="button">Go to page</button></div>
+          <input type="range" min="0" max="100" value="0" step="1" aria-label="Preview reading progress">
+        </div>
+      </section>
+      <button id="next" class="plain" aria-label="Next page">Next</button>
+      <span id="epub-percent" hidden></span>
+    </footer>
+  </main>
+</div>
+<dialog id="pdf-import-choice" class="pdf-choice" aria-labelledby="pdf-choice-title" aria-describedby="pdf-choice-book pdf-choice-note">
+  <h2 id="pdf-choice-title">You already have this PDF</h2>
+  <p id="pdf-choice-book" class="pdf-choice-book"></p>
+  <p id="pdf-choice-note" class="pdf-choice-note"></p>
+  <div class="pdf-choice-actions">
+    <button id="pdf-choice-saved" class="plain" type="button">Open saved copy</button>
+    <button id="pdf-choice-improved" class="plain" type="button">Create improved copy</button>
+    <button id="pdf-choice-cancel" class="plain" type="button">Cancel</button>
+  </div>
+</dialog>
+<input id="pdf-original-source-chooser" type="file" accept=".pdf,application/pdf" hidden>
+<input id="files" type="file" multiple accept=".epub,.pdf,.mobi,.azw3,.fb2,.cbz,.txt,.md,.html,.htm,.docx" hidden>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

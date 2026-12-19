@@ -1,0 +1,26 @@
+/* The scroll root stays #books, including the lazy thumbnail observer. */
+.books.bookshelf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 11px;align-content:start;align-items:start;padding:3px 2px 12px;min-width:0;overflow-x:hidden;scrollbar-gutter:stable}
+.bookshelf .book-blank{grid-column:1/-1;margin:8px 0}
+.bookshelf .book-row{position:relative;display:block;min-width:0;border:0;border-radius:8px;color:var(--shell-ink);background:transparent}
+.bookshelf .book-row.active,.bookshelf .book-row:hover{background:transparent}
+.bookshelf .open-book{display:flex;width:100%;min-width:0;padding:0;gap:0;flex-direction:column;align-items:stretch;text-align:start;color:inherit;background:transparent;border:0;border-radius:8px}
+.bookshelf .open-book:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.bookshelf .book-icon.book-cover{width:100%;min-width:0;height:auto;aspect-ratio:3/4;border-radius:5px 7px 7px 5px;box-shadow:0 4px 10px #0004}
+.bookshelf .book-cover[data-cover=actual]{border:1px solid var(--shell-line);background:var(--shell-input)}
+.bookshelf .book-cover[data-cover=actual] img{width:100%;height:100%;object-fit:contain}
+.bookshelf .book-row.active .book-cover{outline:2px solid var(--accent);outline-offset:-2px}
+.bookshelf .cover-initial{font-size:1.75rem;letter-spacing:.02em;align-self:center}
+.bookshelf .book-cover small{font-size:.66rem;padding:4px 6px;margin:0 0 10px;border-radius:4px}
+.bookshelf .book-label{padding:7px 1px 0;display:grid;gap:3px;min-width:0}
+.bookshelf .book-label strong{color:var(--shell-ink);font-size:.85rem;font-weight:690;line-height:1.24;white-space:normal;overflow-wrap:anywhere;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
+.bookshelf .book-label small{color:var(--muted);font-size:.76rem;line-height:1.2;overflow-wrap:anywhere}
+.bookshelf .shelf-actions{position:absolute;inset-block-start:0;inset-inline-end:0;z-index:1}
+.bookshelf .shelf-actions[open]{z-index:3}
+.shelf-actions summary{display:grid;place-items:center;width:44px;height:44px;border-radius:8px;list-style:none;cursor:pointer}
+.shelf-actions summary::-webkit-details-marker{display:none}
+.shelf-actions summary span{display:grid;place-items:center;width:27px;height:24px;border-radius:6px;color:#fff;background:#15181edd;font:700 1.12rem/1 system-ui,sans-serif}
+.shelf-actions summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.bookshelf .shelf-actions .remove-book{position:absolute;inset-block-start:calc(100% - 1px);inset-inline-end:4px;z-index:1;min-height:44px;width:86px;margin:0;padding:0 8px;border-radius:7px;border:1px solid var(--shell-line);background:var(--shell);color:var(--shell-ink);box-shadow:0 4px 12px #0005;font-size:.82rem;font-weight:650}
+.bookshelf .shelf-actions .remove-book:hover{background:var(--shell-hover)}
+@media(min-width:360px) and (max-width:760px){.books.bookshelf{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 12px}}
+@media(min-width:580px) and (max-width:760px){.books.bookshelf{grid-template-columns:repeat(4,minmax(0,1fr));gap:17px 14px}}

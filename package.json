@@ -1,0 +1,26 @@
+{
+  "name": "book-reader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/write-worker.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "local": "vite --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@zip.js/zip.js": "^2.7.57",
+    "dompurify": "^3.2.4",
+    "fflate": "^0.8.2",
+    "foliate-js": "https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1",
+    "mammoth": "^1.9.1",
+    "marked": "^16.2.1",
+    "pdfjs-dist": "^5.4.149",
+    "prismjs": "1.30.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.56.1",
+    "typescript": "^5.9.2",
+    "vite": "^7.2.2"
+  }
+}

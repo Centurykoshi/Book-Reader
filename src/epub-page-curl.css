@@ -1,0 +1,31 @@
+.epub-corner-turn{
+  position:absolute;inset:0;isolation:isolate;z-index:4;pointer-events:none;overflow:hidden;contain:paint;
+}
+.epub-corner-staging{visibility:hidden}
+.epub-corner-turn>span,.epub-outgoing-sheet{position:absolute;inset:0;pointer-events:none}
+.epub-outgoing-sheet{
+  display:block;overflow:hidden;contain:layout paint;opacity:0;background:var(--page);z-index:1;
+}
+.epub-corner-turn>.epub-outgoing-visible{opacity:1;z-index:1}
+.epub-outgoing-crop{position:absolute;overflow:hidden;pointer-events:none}
+.epub-outgoing-crop iframe{
+  position:absolute;border:0;display:block;transform-origin:0 0;pointer-events:none;
+}
+.epub-corner-cast{
+  z-index:0;background:linear-gradient(139deg,transparent 17%,#10130e82 52%,#12161102 86%);
+}
+.epub-corner-paper{
+  z-index:2;background:
+    radial-gradient(ellipse at 68% 42%,color-mix(in srgb,var(--page) 64%,white) 1%,transparent 63%),
+    linear-gradient(138deg,
+      color-mix(in srgb,var(--page) 65%,var(--ink)) 12%,
+      color-mix(in srgb,var(--page) 89%,var(--ink)) 35%,
+      color-mix(in srgb,var(--page) 94%,white) 51%,
+      color-mix(in srgb,var(--page) 77%,var(--ink)) 66%,
+      var(--page) 84%);
+}
+.epub-corner-turn[data-turn=back] .epub-corner-cast{background:linear-gradient(221deg,transparent 17%,#10130e82 52%,#12161102 86%)}
+.epub-page-effects{border-top:1px solid var(--line);margin-top:2px;padding-top:9px;font-size:.85rem}
+.epub-page-effects label{display:flex;gap:7px;align-items:center;cursor:pointer}
+.epub-page-effects input{accent-color:var(--focus)}
+@media(prefers-reduced-motion:reduce){.epub-corner-turn,.epub-outgoing-sheet{display:none}}

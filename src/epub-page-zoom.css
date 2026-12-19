@@ -1,0 +1,8 @@
+.epub-page-zoom{padding:0;border:0;border-radius:.7rem;width:min(58rem,96vw);max-width:96vw;height:min(94dvh,62rem);max-height:94dvh;background:var(--work,#fffef9);color:var(--ink,#202927)}
+.epub-page-zoom[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.epub-page-zoom::backdrop{background:#0e141ccb}
+.epub-page-zoom-tools{display:flex;gap:.4rem;align-items:center;justify-content:center;min-height:3.1rem;padding:.3rem .65rem}
+.epub-page-zoom-tools .plain{min-width:44px;min-height:44px}.epub-page-zoom-tools output{min-width:3rem;text-align:center}
+.epub-page-zoom-scroller{overflow:auto;overscroll-behavior:contain;background:var(--page,#fffef9);padding:0;touch-action:pan-x pan-y pinch-zoom}
+.epub-page-zoom-scroller img{display:block;height:auto;min-width:100%;max-width:none;margin:0}
+.epub-page-zoom :focus-visible{outline:2px solid currentColor;outline-offset:-2px}

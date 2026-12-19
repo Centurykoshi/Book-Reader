@@ -1,0 +1,65 @@
+/* The transient reading card is independent of Dictionary settings. It uses the
+   current reading palette and never replaces the underlying page. */
+.dictionary-panel[data-mode=inline] {
+  right:auto; bottom:auto; margin:0; max-height:225px; padding:13px 15px 1px;
+  background:var(--page); color:var(--ink); border:1px solid var(--line);
+  border-radius:13px; box-shadow:0 7px 24px #15121924,0 1px 4px #1512191a;
+  overscroll-behavior:contain; scrollbar-width:thin;
+}
+.dictionary-panel[data-mode=inline] .dictionary-head { border:0; padding:0; gap:8px; align-items:flex-start }
+.dictionary-panel[data-mode=inline] .dictionary-head h3 {
+  font:600 1.35rem/1.03 Georgia,'Times New Roman',serif; overflow-wrap:anywhere;
+}
+.dictionary-panel[data-mode=inline] .dictionary-head p {
+  margin:4px 0 0; color:var(--dim); font-size:.78rem; line-height:1.25; overflow-wrap:anywhere;
+}
+.dictionary-panel[data-mode=inline] .dictionary-close {
+  flex:none; align-self:flex-start; display:grid; place-items:center; margin:-5px -7px 0 0; padding:0;
+  width:40px; min-width:40px; height:40px; min-height:40px; border:0; border-radius:9px;
+  background:none; color:var(--dim); font:400 1.35rem/1 system-ui,sans-serif;
+}
+.dictionary-excerpt {
+  margin:8px 0 12px; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; line-clamp:3;
+  overflow:hidden; overflow-wrap:anywhere; font:400 1.04rem/1.38 Georgia,'Times New Roman',serif;
+}
+.dictionary-actions {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px;
+  border-top:1px solid var(--line); margin:0;
+}
+.dictionary-actions .dictionary-save,.dictionary-actions .dictionary-more {
+  display:inline-flex; align-items:center; justify-content:center; margin:0; padding:4px 8px;
+  min-width:44px; min-height:44px; border:0; border-radius:7px; background:none; color:var(--dim);
+  font-size:.86rem; line-height:1.1; font-weight:650;
+}
+.dictionary-actions .dictionary-more { color:var(--ink) }
+.dictionary-actions .dictionary-save[aria-disabled=true] { opacity:.85; cursor:default }
+.dictionary-panel[data-mode=inline] button:hover:not([aria-disabled=true]) { color:var(--ink); background:var(--chip) }
+.dictionary-panel[data-mode=inline] button:focus-visible { outline:2px solid currentColor; outline-offset:-2px }
+.dictionary-full { border-top:1px solid var(--line); padding:4px 0 11px }
+/* Expanded More is a single local scrollport, not an independently scrolling
+   dialog. This leaves Close and the primary actions available the entire time. */
+.dictionary-panel[data-mode=inline][data-details=open] {
+  display:flex; flex-direction:column; overflow:hidden;
+}
+.dictionary-panel[data-mode=inline][data-details=open] > :not(.dictionary-full) { flex:none }
+.dictionary-panel[data-mode=inline][data-details=open] > .dictionary-full {
+  min-block-size:0; overflow-x:hidden; overflow-y:auto; flex:1 1 auto;
+  overscroll-behavior-y:contain; touch-action:pan-y pinch-zoom;
+  scrollbar-width:thin; overflow-wrap:anywhere;
+}
+.dictionary-full:focus-visible { outline:2px solid currentColor; outline-offset:-2px }
+.dictionary-full .dictionary-sense { background:none; border:0; border-radius:0; padding:5px 0; margin:0 }
+.dictionary-full .dictionary-sense + .dictionary-sense { margin-top:7px; border-top:1px solid var(--line); padding-top:10px }
+.dictionary-full .dictionary-sense p { overflow-wrap:anywhere }
+.dictionary-full .dictionary-sense p:first-of-type { font:400 1rem/1.43 Georgia,'Times New Roman',serif }
+.dictionary-caret { position:fixed; z-index:14; width:9px; height:9px; pointer-events:none; transform:translate(-50%,-50%) rotate(45deg); background:var(--page); border:1px solid var(--line) }
+.dictionary-caret[data-side=above] { border-top:0; border-left:0 }
+.dictionary-caret[data-side=below] { border-bottom:0; border-right:0 }
+.dictionary-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+@media(any-pointer:coarse) {
+  .dictionary-panel[data-mode=inline] .dictionary-close { width:44px; min-width:44px; height:44px; min-height:44px; margin:-7px -9px 0 0 }
+  .dictionary-full .dictionary-save { min-height:44px }
+}
+@media(forced-colors:active) {
+  .dictionary-panel[data-mode=inline],.dictionary-caret { border-color:CanvasText; box-shadow:none }
+}

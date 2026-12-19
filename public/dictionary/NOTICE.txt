@@ -1,0 +1,11 @@
+Luma Book Reader dictionary data
+Princeton WordNet 3.0 copyright 2006 Princeton University. English lexical entries are reformatted into local prefix shards. The full notice is in WordNet-3.0-LICENSE.txt. Source: https://wordnetcode.princeton.edu/3.0/WordNet-3.0.tar.gz
+English-Hindi FreeDict Dictionary v1.6, copyright 1999–2017 by contributors named in the original TEI. Data is GPL v2 or later; original TEI and license are distributed alongside the filtered corpus. Shards contain flattened Hindi word equivalents—not WordNet sense mappings—filtered for malformed rows and alphabetized into index groups. Canonical repository: https://github.com/freedict/fd-dictionaries/tree/5bdceeac8d0dba3298c1bebe734f60d54dad30f7/eng-hin
+Online results: FreeDictionaryAPI.com and contributors to Wiktionary. Online entries are presented with source and CC BY-SA 4.0 attribution.
+
+Files required to reproduce the FreeDict derivative:
+- FreeDict-en-hi-source.tei.gz: gzip copy of the exact pinned upstream TEI source above.
+- FreeDict-en-hi-GPL-2.0-or-later.txt: the license distributed with that source.
+- FreeDict-en-hi-AUTHORS.txt: upstream contributor list.
+- build-dictionaries.py: exact filtering/indexing script. It reads the decompressed source named eng-hin.tei, its COPYING named freedict-COPYING, and Princeton's WordNet-3.0.tar.gz adjacent to them. Run: python3 build-dictionaries.py source_directory output_directory.
+Optional compressed in-app download: English shards 7,039,866 bytes; Hindi shards 227,322 bytes. This does not include app shell assets or license texts.

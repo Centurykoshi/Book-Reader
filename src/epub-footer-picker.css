@@ -1,0 +1,24 @@
+/* This is part of the EPUB footer, not a dialog or a separate reading screen. */
+.reader-controls.reader-footer-epub{position:relative}
+.reader-footer-epub .epub-footer-picker{
+  position:absolute;inset-inline-start:clamp(8px,3vw,18px);bottom:calc(100% - 1px);z-index:8;
+  width:min(190px,calc(100vw - 24px));padding:7px;
+  background:var(--footer);color:var(--ink);border:1px solid var(--line);
+  border-radius:9px;box-shadow:0 5px 16px #111c24a0;
+}
+.epub-footer-picker header{display:flex;justify-content:space-between;align-items:center;gap:7px;padding:0 2px 3px}
+.epub-footer-picker h2{margin:0;font-size:.84rem;font-weight:700}
+.epub-footer-picker .epub-picker-close{min-height:32px;padding:3px 8px; font-size:.74rem}
+.epub-footer-picker [role=listbox]{
+  position:relative;max-height:min(210px,32dvh);overflow:auto;
+  overscroll-behavior:contain;touch-action:pan-y;scrollbar-gutter:stable;
+  border-top:1px solid var(--line);min-width:0;
+}
+.epub-footer-picker [role=listbox]:focus-visible{outline:2px solid var(--focus);outline-offset:0;border-radius:4px}
+.epub-picker-window{position:relative}
+.epub-picker-row{
+  position:absolute;inset-inline:0;display:grid;place-items:center;height:var(--picker-row-height,42px);cursor:pointer;
+  font-size:.87rem;border-radius:4px;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.epub-picker-row[aria-selected=true],.epub-picker-row:hover{background:var(--chip);color:var(--ink);font-weight:700}
+.epub-picker-row.is-active{outline:1px solid var(--focus);outline-offset:-2px}

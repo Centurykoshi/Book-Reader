@@ -1,0 +1,23 @@
+import {technicalTheme} from './epub-technical-style';
+// Layer colors are shared by CSS, the iframe stylesheet, and PDF.js.
+// The only CSS inserted in an ebook comes from these hard-coded values.
+export const themes = {
+  light:{label:'Light', page:'#fffef9', ink:'#202927', link:'#235c47', scheme:'light'},
+  dark:{label:'Dark', page:'#20282e', ink:'#eaf2ef', link:'#9fd9c5', scheme:'dark'},
+  sepia:{label:'Sepia', page:'#f3e5c8', ink:'#38291d', link:'#704527', scheme:'light'},
+  rose:{label:'Rose', page:'#faeaf0', ink:'#3c2833', link:'#7c3158', scheme:'light'},
+  slate:{label:'Slate', page:'#e3edf5', ink:'#203547', link:'#275f81', scheme:'light'},
+} as const;
+export type ThemeName=keyof typeof themes;
+export type Theme=typeof themes[ThemeName];
+export const isTheme=(s:string|null):s is ThemeName=>s!==null&&Object.hasOwn(themes,s);
+
+export function ebookTheme(t:Theme) {
+  return `
+    html { color-scheme:${t.scheme}; background-color:${t.page} !important; color:${t.ink} !important; }
+    body { margin:0; line-height:1.65; color:${t.ink} !important; background-color:transparent !important; }
+    :is(html, #_luma_theme_scope) body :where(article,section,main,aside,div,p,span,blockquote,figcaption,pre,code,li,dt,dd,td,th,b,i,em,strong,small,sup,sub,h1,h2,h3,h4,h5,h6) { color:${t.ink} !important; background-color:transparent !important; }
+    :is(html, #_luma_theme_scope) body :is(a,a span,a em,a strong) {color:${t.link} !important; text-decoration-color:${t.link};}
+    :where(p,li,span,a,blockquote)::selection { background:#416eaa; color:#fff; }
+  `+technicalTheme(t.scheme==='dark',t.page,t.ink,t.link);
+}

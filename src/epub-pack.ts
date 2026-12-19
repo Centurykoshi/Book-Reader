@@ -1,0 +1,111 @@
+import {codeMarkup} from './epub-code-highlighter';
+import {standaloneTechnicalStyle} from './epub-technical-style';
+import {strToU8,zipSync,type Zippable} from 'fflate';
+import type {ReadingBlock} from './pdf-reading-layout';
+import type {GeneratedCover} from './pdf-cover-art';
+export type Part={n:number;blocks?:ReadingBlock[];image?:Uint8Array;folio?:string};
+export type Meta={id:string;title:string;creator?:string;language?:string};
+const x=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+type Paragraph=Extract<ReadingBlock,{kind:'paragraph'}>;
+// Match before escaping or applying font runs, so emphasis inside speech
+// cannot split a quoted passage. Keep punctuation in the source text.
+const speech=/(?<![\p{L}\p{N}])(?:“[^“”\n]+”|«[^«»\n]+»|「[^「」\n]+」|"[^"\n]+"|‘(?:[^‘’\n]|’(?=\p{L}))+’|'(?:[^'\n]|'(?=\p{L}))+')(?![\p{L}\p{N}])/gu;
+function proseMarkup(b:Paragraph,inQuote=false){
+  const runs=b.ink??[{text:b.text,em:b.italic,strong:b.strong}];
+  const text=runs.map(r=>r.text).join('');
+  let pos=0,index=0,offset=0,html='';
+  function emit(end:number){
+    while(pos<end){
+      const run=runs[index],until=Math.min(end,offset+run.text.length);
+      let piece=x(run.text.slice(pos-offset,until-offset));
+      if(run.strong)piece='<strong>'+piece+'</strong>';
+      if(run.em)piece='<em>'+piece+'</em>';
+      html+=piece;
+      pos=until;
+      if(pos===offset+run.text.length){offset=pos;index++;}
+    }
+  }
+  let standalone=false;
+  for(const m of text.matchAll(speech)){
+    if(!/\p{L}/u.test(m[0]))continue;
+    const end=m.index+m[0].length;
+    standalone=m.index===0&&end===text.length&&text.length>=100;
+    emit(m.index);
+    html+='<span class="luma-speech">';
+    emit(end);
+    html+='</span>';
+  }
+  emit(text.length);
+  if(standalone&&!inQuote)return '<blockquote class="luma-quote"><p>'+html+'</p></blockquote>';
+  return '<p'+(b.indent?' class="indented"':'')+'>'+html+'</p>';
+}
+function markup(b:ReadingBlock){
+  if(b.kind==='heading'){
+    const tag=b.size==='kicker'?'p':b.size==='title'?'h1':'h2';
+    return '<'+tag+' class="'+(b.centered?'center ':'')+(b.size==='kicker'?'kicker':'heading')+'">'+x(b.text)+'</'+tag+'>';
+  }
+  if(b.kind==='paragraph')return proseMarkup(b);
+  if(b.kind==='code')return '<pre class="luma-code" tabindex="0"><code'+(b.language?' class="language-'+b.language+'"':'')+'>'+codeMarkup(b.text,b.language,x)+'</code></pre>';
+  if(b.kind==='quote')return '<blockquote class="luma-quote">'+b.paragraphs.map(p=>proseMarkup(p,true)).join('')+'</blockquote>';
+  const tag=b.ordered?'ol':'ul';
+  return '<'+tag+' class="markers">'+b.entries.map(e=>'<li class="depth'+Math.min(3,e.depth)+'">'+x(e.marker)+' '+x(e.text)+'</li>').join('')+'</'+tag+'>';
+}
+export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
+  if(!parts.length||!parts.some(p=>p.blocks?.length))throw Error('No readable pages to convert.');
+  const lang=/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/i.test(meta.language??'')?meta.language!:'und';
+  const title=x(meta.title||'Imported book'), ns='xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"';
+  const doc=(t:string,b:string)=>'<?xml version="1.0" encoding="utf-8"?><html '+ns+' xml:lang="'+lang+'" lang="'+lang+'"><head><title>'+t+'</title><link rel="stylesheet" type="text/css" href="book.css"/></head><body>'+b+'</body></html>';
+  const z:Zippable={mimetype:[strToU8('application/epub+zip'),{level:0}]};
+  const add=(p:string,s:string)=>z[p]=strToU8(s);
+  add('META-INF/container.xml','<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  const css='body{line-height:1.55;margin:0 5%}p{margin:.65em 0;widows:2;orphans:2;overflow-wrap:break-word}h1,h2,.kicker{break-after:avoid;text-wrap:balance}h1+p,h2+p,.indented:first-child{text-indent:0}.indented{text-indent:1.35em}.center{text-align:center}.kicker{font-size:.9em;font-variant:small-caps}h1,h2{line-height:1.18;margin:1.1em 0 .6em}img{max-width:100%;height:auto}figure{margin:0}figcaption{font-size:.8em;margin:.35em 0;text-align:center}.luma-facsimile figcaption{user-select:none}.luma-facsimile-enlarge{display:inline-block;min-height:44px;padding:.25em .45em;border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;cursor:pointer}.markers{list-style:none;padding-inline-start:1em}.depth1{margin-inline-start:1em}.depth2{margin-inline-start:2em}.depth3{margin-inline-start:3em}';
+  add('EPUB/book.css',css+standaloneTechnicalStyle);
+  let manifest='<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="book.css" media-type="text/css"/>',spine='',toc='',pages='';
+  const coverImage=cover&&parts.find(p=>p.n===cover.page&&p.image?.length);
+  const thumb=coverImage&&cover?.thumb&&cover.thumb.byteLength>0?cover.thumb:undefined;
+  if(thumb){
+    z['EPUB/jacket.png']=[thumb,{level:0}];
+    manifest+='<item id="luma-jacket" href="jacket.png" media-type="image/png" properties="cover-image"/>';
+  }
+  // Source page markers are anchors, not forced screen-sized chapters. Group consecutive
+  // prose until a chapter boundary, keeping fixed-layout facsimiles as standalone sections.
+  const groups:Part[][]=[];let run:Part[]=[];
+  for(const p of parts){
+    const chapter=p.blocks?.slice(0,3).some(b=>b.kind==='heading'&&(b.chapter||b.size==='title'));
+    if(run.length&&(p.image||chapter||run.length>=12)){groups.push(run);run=[];}
+    if(p.image)groups.push([p]);else run.push(p);
+  }
+  if(run.length)groups.push(run);
+  for(const group of groups){
+    const first=group[0].n,file='p'+first+'.xhtml',id='p'+first;
+    let body='',label='Page '+first;
+    for(const p of group){
+      const h=p.blocks?.find((b):b is Extract<ReadingBlock,{kind:'heading'}>=>b.kind==='heading'&&b.size!=='kicker');
+      if(h&&p.n===first)label=x(h.text);
+      const link=file+'#page-'+p.n;
+      const printLabel=p.folio?' data-luma-printed-folio="'+x(p.folio)+'"':'';
+      body+='<span id="page-'+p.n+'" epub:type="pagebreak" role="doc-pagebreak" aria-label="Page '+p.n+'"'+printLabel+'></span>';
+      if(p.image){
+        body+='<figure class="luma-facsimile"><img alt="Original page '+p.n+'" src="i'+p.n+'.png"/><figcaption>Original page image. Text lookup isn’t available on this page.</figcaption></figure>';
+        z['EPUB/i'+p.n+'.png']=[p.image,{level:0}];manifest+='<item id="i'+p.n+'" href="i'+p.n+'.png" media-type="image/png"'+(p===coverImage&&!thumb?' properties="cover-image"':'')+'/>';
+      }else{
+        let seq=0;
+        for(const b of p.blocks??[]){
+          if(b.kind==='heading'&&b.size!=='kicker'){
+            const anchor='heading-'+p.n+'-'+(++seq);
+            body+='<div id="'+anchor+'">'+markup(b)+'</div>';
+            toc+='<li><a href="'+file+'#'+anchor+'">'+x(b.text)+'</a></li>';
+          }else body+=markup(b);
+        }
+      }
+      if(p.n===1&&!h)toc+='<li><a href="'+link+'">Start</a></li>';
+      pages+='<li><a href="'+link+'">'+p.n+'</a></li>';
+    }
+    add('EPUB/'+file,doc(label,'<section>'+body+'</section>'));
+    manifest+='<item id="'+id+'" href="'+file+'" media-type="application/xhtml+xml"/>';
+    spine+='<itemref idref="'+id+'"/>';
+  }
+  add('EPUB/nav.xhtml',doc('Contents','<nav epub:type="toc"><h1>Contents</h1><ol>'+toc+'</ol></nav><nav epub:type="page-list"><h2>Source pages</h2><ol>'+pages+'</ol></nav>'));
+  add('EPUB/book.opf','<?xml version="1.0" encoding="utf-8"?><package version="3.0" xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" xml:lang="'+lang+'"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">urn:luma:pdf:'+x(meta.id)+'</dc:identifier><dc:title>'+title+'</dc:title><dc:language>'+lang+'</dc:language>'+(meta.creator?'<dc:creator>'+x(meta.creator)+'</dc:creator>':'')+'<meta property="dcterms:modified">'+new Date().toISOString().replace(/\.\d{3}Z$/,'Z')+'</meta></metadata><manifest>'+manifest+'</manifest><spine>'+spine+'</spine></package>');
+  return zipSync(z,{level:4});
+}

@@ -1,0 +1,19 @@
+
+/* Nine original local jackets; a rendered cover replaces the fallback. */
+.book-icon.book-cover{position:relative;overflow:hidden;width:42px;min-width:42px;height:56px;border-radius:3px 6px 6px 3px;display:grid;grid-template-rows:1fr auto;justify-items:center;align-items:center;border-left:3px solid #ffffff42;background:linear-gradient(155deg,var(--jacket1),var(--jacket2));color:var(--jacketInk,#fff)}
+.book-cover[data-cover=illustrated]::before{content:'';position:absolute;inset:0;background:var(--jacketMotif);opacity:.58;pointer-events:none}
+.book-cover[data-cover=actual]{display:flex;background:var(--shell-input);border-left:1px solid var(--shell-line)}
+.book-cover[data-cover=actual] img{display:block;width:100%;height:100%;object-fit:contain}
+.cover-initial,.book-cover small{position:relative;text-shadow:0 1px 3px #111a}
+.cover-initial{font:700 .9rem Georgia,serif;align-self:center}
+.book-cover small{font-size:.47rem;letter-spacing:.08em;line-height:1.1;padding:2px 3px 3px;font-weight:850;white-space:nowrap}
+.book-cover[data-skin="0"]{--jacket1:#17394b;--jacket2:#254f54;--jacketMotif:repeating-linear-gradient(42deg,transparent 0 7px,#b2ded030 7px 8px)}
+.book-cover[data-skin="1"]{--jacket1:#90342b;--jacket2:#a64c24;--jacketMotif:radial-gradient(circle at 83% 16%,#ffd189aa 0 18%,transparent 19%)}
+.book-cover[data-skin="2"]{--jacket1:#382c64;--jacket2:#694c83;--jacketMotif:linear-gradient(32deg,transparent 56%,#e1b5ef5e 56% 80%,transparent 80%)}
+.book-cover[data-skin="3"]{--jacket1:#687033;--jacket2:#3b552b;--jacketMotif:radial-gradient(circle at 53% 68%,transparent 0 28%,#ddf3ae77 29% 32%,transparent 33%)}
+.book-cover[data-skin="4"]{--jacket1:#7f3855;--jacket2:#963b69;--jacketMotif:repeating-linear-gradient(150deg,transparent 0 6px,#fccfdb38 6px 8px)}
+.book-cover[data-skin="5"]{--jacket1:#435b80;--jacket2:#27445d;--jacketMotif:radial-gradient(circle at 18% 84%,#bfe4ff78 0 25%,transparent 26%)}
+.book-cover[data-skin="6"]{--jacket1:#7b5a25;--jacket2:#855927;--jacketMotif:linear-gradient(103deg,transparent 8%,#ffdda34f 8% 31%,transparent 31%)}
+.book-cover[data-skin="7"]{--jacket1:#1c554a;--jacket2:#33735f;--jacketMotif:radial-gradient(circle at 78% 48%,transparent 0 35%,#c5eed57a 36% 43%,transparent 44%)}
+.book-cover[data-skin="8"]{--jacket1:#2c4051;--jacket2:#50607b;--jacketMotif:repeating-linear-gradient(90deg,#b9d7e429 0 2px,transparent 2px 6px)}
+.book-cover[data-cover=illustrated] small{background:#14212b73;border-radius:3px}
