@@ -1,30 +1,84 @@
 # Luma Book Reader
-A static, local-first reader for phone and laptop. The app keeps your books and reading positions in this browser's IndexedDB; there is no file upload, server-side library, account requirement inside the app, or cross-device sync. Keep originals and note that browser storage clearing can remove the local library and saved meanings.
 
-## Formats
-PDF, EPUB, legacy MOBI, AZW3 (standalone Kindle KF8), FB2, CBZ, TXT, Markdown, HTML, DOCX. HTM is an HTML alias, not a separate format. DOCX is reflowed for reading, not Word-perfect layout. DRM and encrypted files are unsupported. Scans and comics render visually; there is no OCR in this version. Remote images, fonts and scripts embedded in personal files are blocked. Handwritten ink and colored highlights are intentionally not part of this first reading + dictionary build.
+Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Your shelf, reading positions, notes and highlights stay in the browser you used to import the book. There is no account or cross-device library.
 
-## Reading and vocabulary
-Import a downloaded file, then select an English word and leave it selected for one second. The popup opens beside the text without clicking Define. Supported formats with selectable text include PDFs, reflowable ebooks, and converted documents. Definitions, synonyms and available Hindi translations keep their provider's actual English sense mapping. A separate Hindi word list is explicitly labeled when used, never attached to an unrelated sense. Save a specific meaning and revisit the card with its source passage.
+## Try it with a short book
 
-Online lookup uses FreeDictionaryAPI.com (Wiktionary) first, sending only the explicitly selected single English word to the provider. No book, sentence, browser-referrer header or credential is sent in that request. It falls back locally after an error, timeout, no online result or if offline-only is selected. Download the dictionary packs once via Dictionary to use without connectivity. Scope: English word definitions and Hindi equivalents, not sentence translation. The offline Hindi list has limited and variable quality; no equivalent is invented when absent. The service worker caches the app shell on supporting browsers; offline operation is dependent on retaining browser storage.
+Save [Field notes.md](docs/reader-guide/field-notes.md) to your device, or use a DRM-free file of your own. The numbered pictures below come from a **local production build of this repository**, using that sample in an empty browser profile. They are not screenshots of a hosted deployment.
 
-Offline download: English 7,039,866 bytes; Hindi 227,322 bytes; totals exclude the reader assets. [Dictionary notices](public/dictionary/NOTICE.txt) include required license texts, original FreeDict source + authors, and the exact filtering script. [Third-party code notices](public/THIRD-PARTY-NOTICES.txt) are included with the site. Reader engines: Foliate.js, PDF.js, Mammoth, Marked and DOMPurify.
+### 1. Bring a book onto your shelf
 
-## Build
-`npm ci && npm run build`. Deploy the contents of `dist` as static. `npm run local` is a dev server; `npm run preview` previews the compiled app.
+![Empty library: 1 marks Import books in the sidebar; 2 marks Choose a file in the reading room; 3 marks Dictionary.](docs/reader-guide/library.webp)
 
-## Verified
-Cloud Chromium used actual standards-based fixtures for all ten types, including v6 MOBI and v8 KF8. Desktop 1363 px and phone layout 388 px: 10/10 plus PDF paging and reopening at the saved page. Browser lookup smoke tests at both widths: online word and Hindi value, save with source passage, offline PDF and EPUB selection. Offline packs installed successfully through UI. The phone-width check is an emulated viewport, not physical iOS/Android validation. Cold airplane-mode reopen on a real phone is not verified. This candidate has not been deployed.
+1. **Import books** opens the device’s file picker. Choose the sample file; the reader adds it to your shelf and opens its text.
+2. **Choose a file** starts the same workflow from an empty reading room. You can also drag a file into the room.
+3. **Dictionary** opens vocabulary tools and offline pack settings. You don’t need to download a dictionary before importing a book.
 
-## Revision 2
-- Saved meanings have an Open original passage action. New PDF entries retain page-relative word rectangles; older entries can reopen their recorded PDF page without pretending to know the word's pixel location. EPUB entries return by their stored text anchor. An entry whose book or location is unavailable is kept with an explanation. Passage visits do not overwrite the ordinary reading position; Resume regular reading returns to it.
-- File deduplication compares local bytes in bounded chunks among books of the same format and length. Different same-name files remain separate and display a copy number. An exactly identical copy reopens the existing book and its progress. No browser database version/key or upload behavior changed.
-- The library has a direct Offline dictionaries button with pack sizes and coverage notes, and download status is checked against the cached pack files.
+### 2. Read and move around
 
-## Revision 3: appearance
-- Appearance offers Light, Dark, Sepia, Rose and Slate across the reading room, library, dictionary and text content. The choice is saved in this browser. Ordinary text PDFs render with PDF.js page colors rather than a backdrop behind a white page. Photo-bearing, scanned, and complex PDF pages retain their original page pixels; Original PDF colors overrides theming for all PDFs without changing the current page. Fixed-layout books and comics keep their original artwork.
-- Previous/Next (click or tap) and page or arrow keys show a brief directional paper sweep on paginated books and PDFs, not a physical page curl. Continuous documents still scroll; seek, resume and color changes do not play the effect. System Reduce Motion disables the sweep.
+![Opened Markdown sample: 1 marks the library toggle, 2 marks Appearance, and 3 marks Notes and highlights.](docs/reader-guide/reader.webp)
 
-## Revision 4: automatic lookup
-A stable selection opens the dictionary near the selected text after one second. Escape and outside clicks dismiss it; Tab can enter an open result. A single selected word can use the online-first route. Short phrases and whole sentences use only cached dictionaries; matches give phrase definitions or a glossary, not a sentence interpretation or translation.
+1. The **double chevron** brings your shelf back on desktop. Use the library to find and reopen an imported title rather than importing it each time. On a narrow screen, use **Library**.
+2. **Aa Appearance** changes the reading colors. Light, Dark, Sepia, Rose and Slate are available. The reader remembers the choice in this browser. Scans, comics and other artwork can retain their original colors.
+3. The **page-shaped notes button** opens this book’s saved marks. It’s useful when you remember a phrase but not its page.
+
+The sample is a continuous Markdown document: scroll to read it. For paginated books, use the page controls instead. Below the reading area, progress shows how far through the document you are. Reloading the sample reopened the same book.
+
+### 3. Look up a word or mark its passage
+
+![The word orchard selected in the actual reader with a definition open, 1 highlighting the Highlight action and 2 pointing to More.](docs/reader-guide/lookup.webp)
+
+In the first paragraph of the sample, select **orchard** and leave it selected for about a second. The reader opens a definition near the word; you don’t need to open a separate dictionary first.
+
+1. **Highlight** marks the selected text. Choose **Note** beside it if you want to write something about the passage. A highlight belongs to this book and location.
+2. **More** expands the dictionary entry. **Save** in the definition card is different from Highlight: it saves a vocabulary meaning with its source passage. Hindi equivalents and synonyms depend on what the dictionary has for that sense; a missing translation isn’t filled in by guessing.
+
+### 4. Return to a highlight
+
+![Notes and highlights open on desktop, 1 pointing to the shelf toggle and 2 to Go to passage for orchard.](docs/reader-guide/notes.webp)
+
+1. Open **Notes & highlights** in the reader toolbar. Here the shelf lists the selected word under *Field notes.md*.
+2. Choose **Go to passage** to return to the marked text. Use **Add note** to add a comment, or **Remove highlight** to remove the mark.
+
+<details>
+<summary>See the same controls at phone width</summary>
+
+<img src="docs/reader-guide/phone.webp" width="300" alt="390-pixel-wide reading view; the notes sheet opens below the text and marker 1 points to Go to passage.">
+
+The notes sheet sits below the reading area. **1** is the same **Go to passage** action. This is a 390-pixel Chromium viewport, not a physical Android or iOS device test.
+
+</details>
+
+## Which files can I open?
+
+| Files | What to expect |
+| --- | --- |
+| EPUB, FB2, legacy MOBI, standalone KF8/AZW3 | Read DRM-free ebooks. Page layout and selectable text depend on the book. |
+| PDF, CBZ | Open document pages or comic images. Image-only pages have no selectable words; this reader does not perform OCR. |
+| TXT, Markdown, HTML/HTM, DOCX | Read reflowed text and supported formatting. HTM is an HTML extension, not another file type. DOCX is a reading view, not a Word layout preview. |
+
+Encrypted and DRM-protected files are unsupported. Importing byte-identical copies reopens the existing book; genuinely different files with the same name can coexist.
+
+## Storage and offline reading
+
+- Books and progress are stored in **IndexedDB**. Keep your originals: clearing site data can remove your shelf, notes and saved meanings. **Protect local storage** asks the browser to retain that data; it is not a backup.
+- Single-word online lookups can send the selected English word to FreeDictionaryAPI, not the book or surrounding passage. Phrases and sentences use cached dictionaries for local matches; this is not sentence translation.
+- Use the library’s **Dictionary** settings to prepare offline English and Hindi packs. Offline use depends on the app and dictionary data remaining in this browser. Photographed text cannot be looked up unless the file provides an actual text layer.
+
+## Run locally
+
+From the repository root:
+
+```sh
+npm ci
+npm run local
+```
+
+Open the local URL printed by Vite. To test the production build:
+
+```sh
+npm run build
+npm run preview
+```
+
+Deploy the contents of `dist/` to a static host. The reader uses Foliate.js, PDF.js, Mammoth, Marked and DOMPurify. See the [dictionary sources and licenses](public/dictionary/NOTICE.txt) and [third-party code notices](public/THIRD-PARTY-NOTICES.txt).
