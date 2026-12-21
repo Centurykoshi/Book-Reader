@@ -2,6 +2,8 @@
 
 Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Your shelf, reading positions, notes and highlights stay in the browser you used to import the book. There is no account or cross-device library.
 
+[Open Luma Book Reader](https://bookwarmlight.vercel.app/)
+
 ## Try it with a short book
 
 Save [Field notes.md](docs/reader-guide/field-notes.md) to your device, or use a DRM-free file of your own. The numbered pictures below come from a **local production build of this repository**, using that sample in an empty browser profile. They are not screenshots of a hosted deployment.
