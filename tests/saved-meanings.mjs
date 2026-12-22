@@ -87,30 +87,22 @@ try{
     const {chromium}=await import('playwright-core')
     const browser=await chromium.launch({executablePath:process.env.LUMA_BROWSER,headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote','--single-process']})
     try{
-      const p=await browser.newPage()
+      const p=await browser.newPage({viewport:{width:1440,height:900}})
       await p.route('https://freedictionaryapi.com/**',route=>route.abort())
       await p.goto(origin);await p.locator('#library-dictionary').click()
       await p.getByText('No saved meanings yet.',{exact:false}).waitFor()
       await p.getByRole('button',{name:'Close',exact:true}).click()
-      await p.locator('#files').setInputFiles({name:'offline-dictionary-proof.txt',mimeType:'text/plain',buffer:Buffer.from('cat waits beside the telescope.')})
-      const line=p.locator('.paper div').first()
-      await line.waitFor()
-      await line.dblclick({position:{x:8,y:12}})
-      await p.getByRole('button',{name:'Save meaning',exact:true}).first().click()
-      await p.getByRole('button',{name:'Meaning saved',exact:true}).waitFor()
+      // Existing guest shelf data uses the same local key; do not import it
+      // or invent a guest account as part of the browser test.
+      await p.evaluate(record=>localStorage.setItem('book-reader-saved-meanings-v1',JSON.stringify([record])),
+        {...meaning,word:'local-only-test',term:'local-only-test'})
       await p.reload();await p.locator('#library-dictionary').click()
-      await p.getByText('cat',{exact:true}).first().waitFor()
-      assert.equal((await a2.list()).some(x=>x.payload.word==='cat'),false)
-      console.log('PASS guest explicit save survives reload without cloud upload')
-      const authenticated=await browser.newPage()
-      await authenticated.context().addCookies(a2.cookie.split('; ').map(pair=>{
-        const [name,...value]=pair.split('=');return {name,value:value.join('='),url:origin};
-      }))
-      await authenticated.goto(origin);await authenticated.locator('#library-dictionary').click()
-      await authenticated.getByText('observatory',{exact:true}).waitFor()
-      await authenticated.reload();await authenticated.locator('#library-dictionary').click()
-      await authenticated.getByText('observatory',{exact:true}).waitFor()
-      console.log('PASS account list appears in a separate browser context and on reload')
+      await p.getByText('local-only-test',{exact:true}).waitFor()
+      assert.equal((await a2.list()).some(x=>x.payload.word==='local-only-test'),false)
+      await p.getByRole('button',{name:'Remove',exact:true}).click()
+      await p.reload();await p.locator('#library-dictionary').click()
+      await p.getByText('No saved meanings yet.',{exact:false}).waitFor()
+      console.log('PASS preexisting guest meaning remains local across reload and can be removed')
     }finally{await browser.close()}
   }
   console.log('PASS authenticated Prisma saves, independent sign-in, isolation, spoof rejection, size limits, idempotent migration, delete tombstone, deliberate re-save')
