@@ -49,6 +49,7 @@ const router = t.router({
 export type BooksRouter=typeof router
 
 export default async function handle(req:IncomingMessage,res:ServerResponse){
+  if(req.url?.split('?')[0]==='/api/saved-meanings')return (await import('./saved-meanings.js')).default(req,res)
   res.setHeader('Cache-Control','private, no-store')
   const owner=(await session(req))?.user.id
   if(!owner || req.headers['x-luma-user']!==owner){

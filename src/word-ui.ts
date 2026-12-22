@@ -1,21 +1,17 @@
-import {scoped} from './shelf';
+import {signedIn,accountUnknown,guestValues,saveGuest,removeGuest,cachedMeanings,fetchMeanings,migrateAccountLocal,saveAccount,removeAccount,syncMessage} from './saved-meanings';
+import type {SavedMeaning} from './saved-meaning-data';
 import { classifyText,lookup,lookupPassage,type Sense,type Definition } from './dictionary';
 import type { Book,Position,PdfRect } from './store';
 import { anchorBoxes,fitPopup,lookupRoom,makeSettler,sameRange,visualWindow,type SelectionAnchor } from './inline-lookup';
 import { captureMark,type MarkTarget,type MarksUI } from './annotations';
 import { annotationUI } from './annotation-ui';
 type Snap=SelectionAnchor&{mark?:MarkTarget;word:string;query:ReturnType<typeof classifyText>;passage:string;book:string;id:string;place:Position};
-type Saved={word:string;term:string;passage:string;book:string;id:string;place:Position;sense:Sense;stored:number;separateHindi:string[]};
 const buildEl=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:string):HTMLElementTagNameMap[K]=>{
   const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;
 };
 function createButton(label:string,run:()=>unknown,cls='plain'){
   const b=buildEl('button',label,cls);b.type='button';b.onclick=()=>void run();return b;
 }
-const k=scoped('book-reader-saved-meanings-v1');
-function local(key:string){try{return localStorage.getItem(key);}catch{return null;}}
-function loadSaved():Saved[]{try {const parsed=JSON.parse(local(k)||'[]');return Array.isArray(parsed)?parsed:[];}catch{return [];}}
-function persist(list:Saved[]){try{localStorage.setItem(k,JSON.stringify(list));return true;}catch{return false;}}
 export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:MarksUI;button:HTMLElement;libraryButton:HTMLElement;current:()=>Book|undefined;position:()=>Position;book:(id:string)=>Book|undefined;openAt:(id:string,place:Position)=>Promise<boolean>}){
   const panel=buildEl('aside',undefined,'dictionary-panel');panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-labelledby','dictionary-popup-title');panel.tabIndex=-1;
   const announcement=buildEl('div',undefined,'dictionary-sr');announcement.setAttribute('role','status');announcement.setAttribute('aria-live','polite');
@@ -121,28 +117,26 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
     if(s.hi.length){const h=buildEl('p');h.lang='hi';h.append(buildEl('strong','Hindi: '),s.hi.join(' · '));box.append(h);}
     return box;
   }
-  function save(s:Sense,source:Snap,meaning:Definition){
-    const list=loadSaved();
-    const existing=list.findIndex(x=>x.id===source.id&&x.word===source.word&&x.sense.definition===s.definition&&x.passage===source.passage);
-    if(existing>=0){
-      const old=list[existing].place;
-      if((source.place.pdfRects?.length&&!old?.pdfRects?.length)||(source.place.cfi&&!old?.cfi)){
-        list[existing]={...list[existing],place:source.place};
-        return persist(list);
-      }
-      return true;
-    }
-    const record:Saved={book:source.book,id:source.id,word:source.word,term:meaning.term,passage:source.passage,place:source.place,sense:s,stored:Date.now(),separateHindi:meaning.hi};
-    return persist([record,...list].slice(0,500));
-  }
   function saveButton(s:Sense,source:Snap,result:Definition,primary=false){
-    const button=createButton(primary?'Save':'Save meaning',()=>{
+    const button=createButton(primary?'Save':'Save meaning',async()=>{
       if(button.getAttribute('aria-disabled')==='true')return;
-      const stored=save(s,source,result);
-      button.textContent=stored?'Saved':'Try again';
-      if(primary)button.setAttribute('aria-label',stored?'Meaning saved':'Retry saving meaning');
-      // Keep the saved action focusable so keyboard users can continue to More.
-      if(stored)button.setAttribute('aria-disabled','true');
+      const record:SavedMeaning={book:source.book,id:source.id,word:source.word,term:result.term,
+        passage:source.passage,place:source.place,sense:s,stored:Date.now(),separateHindi:result.hi};
+      button.setAttribute('aria-disabled','true');
+      if(signedIn)button.textContent='Saving…';
+      try{
+        if(accountUnknown)throw Error('Account session unavailable');
+        if(signedIn)await saveAccount(record);
+        else if(!saveGuest(record))throw Error('Local storage is unavailable');
+        button.textContent='Saved';
+        if(primary)button.setAttribute('aria-label','Meaning saved');
+      }catch(error){
+        button.setAttribute('aria-disabled','false');
+        button.textContent='Try again';
+        const note=signedIn||accountUnknown?syncMessage(error):'Local storage is unavailable.';
+        button.setAttribute('aria-label',note);button.title=note;
+        if(button.isConnected)announcement.textContent=note;
+      }
       queueMove();
     },'dictionary-save');
     if(primary)button.setAttribute('aria-label','Save meaning');
@@ -343,9 +337,13 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
     const body=start('Saved meanings','');
     panel.focus({preventScroll:true});
 
-    const entries=loadSaved();
-    if(!entries.length)body.append(buildEl('p','No saved meanings yet. Select a word; when the dictionary opens, choose Save meaning.','dictionary-muted'));
-    for(const item of entries){
+    const listing=buildEl('div');body.append(listing);
+    const render=(entries:{payload:SavedMeaning,key?:string}[],note='')=>{
+    if(!listing.isConnected)return;
+    listing.replaceChildren();
+    if(note)listing.append(buildEl('p',note,'dictionary-muted'));
+    if(!entries.length&&!note)listing.append(buildEl('p','No saved meanings yet. Select a word; when the dictionary opens, choose Save meaning.','dictionary-muted'));
+    for(const {payload:item,key} of entries){
       const box=detail(item.sense);
       box.prepend(buildEl('strong',item.word,'dictionary-entry'));
       box.append(buildEl('p',item.book+' · '+item.passage,'dictionary-muted'));
@@ -364,13 +362,34 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
       open.disabled=!activeBook||!usableLocation(place);
       if(note){
         const help=buildEl('p',note,'dictionary-muted');
-        help.id='saved-location-'+item.stored+'-'+entries.indexOf(item);
+        help.id='saved-location-'+item.stored+'-'+entries.findIndex(x=>x.payload===item);
         open.setAttribute('aria-describedby',help.id);
         box.append(help);
       }
       box.append(open);
-      box.append(createButton('Remove',()=>{if(persist(loadSaved().filter(x=>x.stored!==item.stored)))savedList();},'dictionary-save'));body.append(box);
+      const remove=createButton('Remove',async()=>{
+        remove.disabled=true;
+        try{
+          if(signedIn&&key)await removeAccount(key);
+          else if(!removeGuest(item))throw Error('Local storage denied');
+          if(listing.isConnected&&!panel.hidden)savedList();
+        }catch(error){
+          remove.disabled=false;remove.textContent='Retry remove';
+          if(listing.isConnected)announcement.textContent=signedIn?syncMessage(error):'Local storage is unavailable.';
+        }
+      },'dictionary-save');
+      box.append(remove);listing.append(box);
     }
+    };
+    if(accountUnknown){render([],'Couldn’t confirm your account. Reconnect and reload to see saved meanings.');return;}
+    if(!signedIn){render(guestValues().map(payload=>({payload})));return;}
+    render(cachedMeanings(),'Checking your account…');
+    void (async()=>{
+      let migrationNote='';
+      try{await migrateAccountLocal();}catch(error){migrationNote='Previous local meanings on this device haven’t all synced. '+syncMessage(error);}
+      try{render(await fetchMeanings(),migrationNote);}
+      catch{render(cachedMeanings(),'Showing the last synced copy on this device. Reconnect to update it.');}
+    })();
   }
   args.button.onclick=savedList;
   args.libraryButton.onclick=savedList;
