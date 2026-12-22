@@ -1,3 +1,4 @@
+import {markLatinProse} from './epub-prose-spacing.mjs';
 import {pagePreviewReader,type PagePreview} from './epub-page-preview';
 import {pageZoom} from './epub-page-zoom';
 import type { RangeResolver } from './annotations';
@@ -212,6 +213,7 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
     fixedPage=ev.detail.index;
     if(fixed) host.position({page:fixedPage+1,fraction:book.sections.length>1?fixedPage/(book.sections.length-1):1});
     const source=ev.detail.doc as Document,index=ev.detail.index as number;
+    if(!fixed)markLatinProse(source);
     zoom.attach(source);
     if(epub)bindCodeKeyboardPan(source);
     const resolveMark:RangeResolver=cfi=>{
