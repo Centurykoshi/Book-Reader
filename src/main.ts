@@ -132,6 +132,7 @@ function clearWarm(){
   warmPage?.page.dispose();warmPage=undefined;
 }
 function scheduleWarm(){
+  if(disposeStTurn){clearWarm();return;}
   if(current?.ext!=='epub'||motion.matches||controls.hidden||!view||document.hidden||activeEpubScale()){clearWarm();return;}
   const key=warmKey();
   if(warmPage?.key===key)return;
@@ -145,8 +146,9 @@ function scheduleWarm(){
 function takeWarm(){
   const old=warmPage;
   warmPage=undefined;clearTimeout(warmTimer);warmTimer=0;
-  if(!activeEpubScale()&&old?.key===warmKey()&&old.page.ready())return old.page;
+  if(!activeEpubScale()&&old?.key===warmKey())return old.page;
   old?.page.dispose();
+  if(!activeEpubScale())return captureEpubOutgoing(surface);
 }
 
 const marks=readingMarks({surface,viewport:content,position:()=>position});
@@ -248,13 +250,14 @@ function turn(direction:Direction,active:View,outgoing?:OutgoingPage){
   const forward=(direction==='next')!==(current?.ext!=='epub'&&!!active.rtl);
   const layout=element.matches('.pdf-sheet')?element:surface;
   const epub=current?.ext==='epub';
-  const st=epub?startStPageFlip(layout,forward,outgoing,()=>{
-    if(turnOverlay===st?.root)stopTurn(false);
-  }):undefined;
-  if(epub)rustle.commit();
-  if(st){
-    turnElement=element;turnOverlay=st.root;disposeStTurn=st.dispose;
-    element.dataset.turn=st.root.dataset.turn!;
+  if(epub){
+    const st=startStPageFlip(layout,forward,outgoing,()=>rustle.commit(),()=>{
+      if(turnOverlay===st?.root){stopTurn(false);scheduleWarm();}
+    });
+    if(st){
+      turnElement=element;turnOverlay=st.root;disposeStTurn=st.dispose;
+      element.dataset.turn=st.root.dataset.turn!;
+    }else{outgoing?.dispose();rustle.commit();}
     return;
   }
   const effect=animatePaperTurn(layout,forward,outgoing);
