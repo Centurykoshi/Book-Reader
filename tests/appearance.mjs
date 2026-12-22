@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+import {zipSync,strToU8} from 'fflate';
+
+const url=process.env.BETTER_AUTH_URL;
+const book=Buffer.from(zipSync({
+  mimetype:[strToU8('application/epub+zip'),{level:0}],
+  'META-INF/container.xml':strToU8('<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'EPUB/package.opf':strToU8('<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="id" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>A Quieter Morning</dc:title><dc:language>en</dc:language><dc:identifier id="id">appearance-preview-epub</dc:identifier><meta property="dcterms:modified">2026-12-22T00:00:00Z</meta></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest><spine><itemref idref="chapter"/></spine></package>'),
+  'EPUB/nav.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chapter.xhtml">A quieter morning</a></li></ol></nav></body></html>'),
+  'EPUB/chapter.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>A quieter morning</title></head><body><h1>A quieter morning</h1><p>Even the city sounded softer from here.</p></body></html>'),
+}));
+const browser=await chromium.launch({executablePath:process.env.LUMA_BROWSER,headless:true});
+async function openBook(page){
+  await page.locator('#files').setInputFiles({name:'quiet-morning.epub',mimeType:'application/epub+zip',buffer:book});
+  await page.locator('foliate-view').waitFor({state:'visible'});
+}
+async function themeDialog(page){
+  if(!await page.locator('#appearance').evaluate(el=>el.open)) await page.locator('#theme').click();
+  await page.locator('#appearance-open').click();
+  await page.getByRole('dialog',{name:'Make it yours'}).waitFor({state:'visible'});
+}
+async function active(page,expected){
+  if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
+  await page.locator('#appearance-active').filter({hasText:expected}).waitFor();
+}
+async function setRange(page,id,value){
+  await page.locator(id).evaluate((el,n)=>{el.value=String(n);el.dispatchEvent(new Event('input',{bubbles:true}));},value)
+}
+function profile(response){return response.json().then(data=>data.profile);}
+try{
+  const g=await browser.newContext({viewport:{width:1366,height:900},serviceWorkers:'block'});
+  const page=await g.newPage();
+  page.setDefaultTimeout(6500);
+  await page.goto(url);
+  assert.equal((await g.request.get(url+'/api/appearance')).status(),401);
+  await themeDialog(page);
+  assert.match(await page.locator('#appearance-custom').evaluate(d=>getComputedStyle(d,'::backdrop').backdropFilter),/blur\(5px\)/);
+  assert.equal(await page.locator('#appearance-fonts input').count(),4);
+  await page.locator('#appearance-base').selectOption('sepia');
+  await page.locator('#appearance-name').fill('Evening ink');
+  await page.locator('#appearance-paper-hex').fill('#202020');
+  await page.locator('#appearance-ink-hex').fill('#222222');
+  assert.match(await page.locator('#appearance-contrast').innerText(),/Low contrast/);
+  await page.locator('#appearance-contrast-fix').click();
+  assert.match(await page.locator('#appearance-contrast').innerText(),/Good contrast/);
+  await page.getByLabel('Mono',{exact:true}).check();
+  await setRange(page,'#appearance-size',24);
+  await setRange(page,'#appearance-spacing',1.85);
+  await setRange(page,'#appearance-measure',57);
+  const live=await page.locator('#appearance-preview').evaluate(el=>{
+    const css=getComputedStyle(el);return [css.backgroundColor,css.color,css.fontSize,css.fontFamily,css.lineHeight];
+  });
+  assert.equal(live[0],'rgb(32, 32, 32)');assert.equal(live[1],'rgb(255, 255, 255)');assert.equal(live[2],'24px');
+  assert.match(live[3],/monospace/);assert.equal(live[4],'44.4px');
+  await page.locator('#appearance-save').click();
+  assert.equal(await page.locator('#appearance-custom').count(),1);
+  await active(page,'Evening ink');
+  await page.reload();await active(page,'Evening ink');
+  assert.equal(await page.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#202020');
+  await openBook(page);
+  const epub=await page.evaluate(()=>{
+    const view=document.querySelector('foliate-view');const docs=view.renderer.getContents();
+    const doc=docs.find(entry=>entry.doc?.querySelector('p')).doc;
+    const s=doc.defaultView.getComputedStyle(doc.querySelector('p'));return [s.color,s.fontFamily,s.fontSize,s.lineHeight];
+  });
+  assert.equal(epub[0],'rgb(255, 255, 255)');assert.match(epub[1],/monospace/);assert.equal(epub[2],'24px');
+  if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
+  await page.getByRole('button',{name:'Edit Evening ink'}).click();
+  assert.equal(await page.locator('#appearance-name').inputValue(),'Evening ink');
+  await page.keyboard.press('Escape');
+  await page.locator('#appearance-custom').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'theme');
+  if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
+  await page.locator('#theme-options input[value=sepia]').check();
+  assert.equal(await page.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#f3e5c8');
+  await g.close();
+  console.log('Guest: modal focus/reload, contrast fix, exact EPUB type/color and built-in independence.');
+
+  const mobile=await browser.newContext({viewport:{width:390,height:740},isMobile:true,serviceWorkers:'block'});
+  const phone=await mobile.newPage();
+  await phone.goto(url);await openBook(phone);await themeDialog(phone);
+  const sizes=await phone.locator('#appearance-custom').evaluate(el=>{
+    const controls=el.querySelector('.appearance-editor-controls').getBoundingClientRect();
+    const preview=el.querySelector('.appearance-editor-sample').getBoundingClientRect();
+    return {width:el.clientWidth,total:el.scrollWidth,stacked:controls.top>=preview.bottom,viewport:innerWidth};
+  });
+  assert(sizes.stacked&&sizes.width<=sizes.viewport&&sizes.total===sizes.width);
+  await phone.locator('#appearance-name').fill('Phone paper');
+  await phone.locator('#appearance-save').click();
+  assert(await phone.locator('#appearance-custom').isHidden());
+  await mobile.close();
+  console.log('Phone: preview stacks; modal scrolls and saves without overflow.');
+
+  async function signup(context,email){
+    const res=await context.request.post(url+'/api/auth/sign-up/email',{headers:{Origin:url},data:{email,password:'appearance-test-password',name:'Appearance Test'}});
+    assert.equal(res.status(),200,await res.text());
+  }
+  const a=await browser.newContext({viewport:{width:1200,height:880},serviceWorkers:'block'});
+  const b=await browser.newContext({serviceWorkers:'block'});
+  await signup(a,'appearance-a@example.invalid');
+  await signup(b,'appearance-b@example.invalid');
+  const client=await a.newPage();
+  await client.goto(url);await themeDialog(client);
+  await client.locator('#appearance-name').fill('Account paper');await client.locator('#appearance-paper-hex').fill('#ede4d4');
+  const saved=client.waitForResponse(r=>r.url()===url+'/api/appearance'&&r.request().method()==='POST');
+  await client.locator('#appearance-save').click();
+  assert.equal((await saved).status(),200);
+  assert.equal((await profile(await a.request.get(url+'/api/appearance'))).presets[0].name,'Account paper');
+  assert.equal(await profile(await b.request.get(url+'/api/appearance')),null);
+  const offOrigin=await a.request.post(url+'/api/appearance',{headers:{Origin:'https://example.invalid'},data:{version:1,selected:'light',presets:[]}});
+  assert.equal(offOrigin.status(),403);
+  const device=await browser.newContext({serviceWorkers:'block'});
+  const login=await device.request.post(url+'/api/auth/sign-in/email',{headers:{Origin:url},data:{email:'appearance-a@example.invalid',password:'appearance-test-password'}});
+  assert.equal(login.status(),200,await login.text());
+  const newDevice=await device.newPage();await newDevice.goto(url);
+  await active(newDevice,'Account paper');
+  assert.equal(await newDevice.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#ede4d4');
+  await device.close();await a.close();await b.close();
+  console.log('Isolated Postgres: real Better Auth signup/login, account save, fresh browser restore, owner isolation, origin validation.');
+}finally{await browser.close();}

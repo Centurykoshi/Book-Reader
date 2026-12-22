@@ -18,7 +18,9 @@ import {coverGallery} from './covers';
 import {shelfTitle} from './bookshelf';
 import {followMobileViewport} from './reader-viewport';
 import {canNavigateFrom,isRightEdge,touchTurn} from './reader-gestures';
-import { themes,isTheme,type ThemeName } from './themes';
+import {themes,type Theme,type ThemeName} from './themes';
+import {appearanceFonts} from './appearance-model';
+import {setupAppearance} from './appearance';
 import { wordUI } from './word-ui';
 import { readingMarks,type RangeResolver } from './annotations';
 import { originalPdfFile,originalPdfKeys,saveOriginalPdf,allBooks,bookFile,saveBook,updateBook,removeBook,type Book,type Position } from './store';
@@ -35,7 +37,7 @@ type PdfReimportTarget={selected:Book; retained?:Book; expectedKey?:string};
 let requestedPdfSource:PdfReimportTarget|undefined;
 const missingPdfOriginals=new Set<string>();
 const appearance=$<HTMLDetailsElement>('appearance'), original=$<HTMLInputElement>('pdf-original');
-const themeKey='book-reader-theme', originalKey='book-reader-pdf-original';
+const originalKey='book-reader-pdf-original';
 const readingView=$<HTMLInputElement>('pdf-reading-view'),fontSize=$<HTMLInputElement>('pdf-text-size');
 let readingViewOn=false, textSize=19;
 try{
@@ -83,7 +85,7 @@ zoomField.onchange=()=>{
   dict.reset();view?.reframe?.();
 };
 let palette:ThemeName='light', originalPdf=false;
-try{const stored=localStorage.getItem(themeKey);if(isTheme(stored))palette=stored;originalPdf=localStorage.getItem(originalKey)==='true';}catch{}
+try{originalPdf=localStorage.getItem(originalKey)==='true';}catch{}
 let books:Book[]=[];
 let originals=new Set<string>();
 const sessionKey=scoped('luma-last-book-v1');
@@ -186,34 +188,30 @@ function readPosition(pos:Position){
   }
 }
 function mobile(next:'library'|'reader'){app.dataset.mobile=next;}
-function applyTheme(){
-  const t=themes[palette];
-  document.body.dataset.theme=palette;
-  document.body.style.setProperty('--page',t.page);
-  document.body.style.setProperty('--ink',t.ink);
-  document.body.style.colorScheme=t.scheme;
-  for(const option of $('theme-options').querySelectorAll<HTMLInputElement>('input')){
-    option.checked=option.value===palette;
-  }
+let activeReaderTheme:Theme=themes.light;
+setupAppearance((theme,base,custom)=>{
+  activeReaderTheme=theme;
+  palette=base;
+  document.body.dataset.theme=base;
+  document.body.style.setProperty('--page',themes[base].page);
+  document.body.style.setProperty('--ink',themes[base].ink);
+  document.body.style.colorScheme=themes[base].scheme;
+  surface.style.setProperty('--page',theme.page);
+  surface.style.setProperty('--ink',theme.ink);
+  surface.toggleAttribute('data-custom-layout',custom);
+  if(theme.layout){
+    const layout=theme.layout;
+    const family=appearanceFonts[layout.font].family;
+    if(family)surface.style.setProperty('--appearance-family',family);
+    else surface.style.removeProperty('--appearance-family');
+    surface.style.setProperty('--appearance-size',layout.size+'px');
+    surface.style.setProperty('--appearance-spacing',String(layout.spacing));
+    surface.style.setProperty('--appearance-measure',layout.measure+'ch');
+  }else for(const key of ['family','size','spacing','measure'])surface.style.removeProperty('--appearance-'+key);
   original.checked=originalPdf;
   view?.recolor?.();
-}
-for(const [id,t] of Object.entries(themes)){
-  const option=document.createElement('label');option.className='theme-option';
-  const input=document.createElement('input');
-  input.type='radio';input.name='reader-theme';input.value=id;
-  const label=document.createElement('span');label.textContent=t.label;
-  const sample=document.createElement('span');sample.textContent='Aa';sample.className='theme-sample';
-  sample.setAttribute('aria-hidden','true');
-  sample.style.setProperty('--sample-page',t.page);sample.style.setProperty('--sample-ink',t.ink);
-  input.onchange=()=>{
-    if(!input.checked||!isTheme(input.value))return;
-    palette=input.value;
-    try{localStorage.setItem(themeKey,palette);}catch{}
-    applyTheme();scheduleWarm();
-  };
-  option.append(input,sample,label);$('theme-options').append(option);
-}
+  clearWarm();scheduleWarm();
+});
 original.onchange=()=>{
   originalPdf=original.checked;
   try{localStorage.setItem(originalKey,String(originalPdf));}catch{}
@@ -224,7 +222,6 @@ document.addEventListener('pointerdown',e=>{
   if(appearance.open&&!e.composedPath().includes(appearance))appearance.open=false;
   if(progress.open&&!e.composedPath().includes(progress))progress.open=false;
 });
-applyTheme();
 
 function stopTurn(stopSound=true){
   if(stopSound)rustle.stop();
@@ -678,7 +675,7 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
   statusText(job?'':'Opening '+labels[book.ext]+'…');list();
   try{
     const mounted=await mount(file,book.ext,position,{
-      surface,viewport:content,position:pos=>{if(token===opening)readPosition(pos);},ebookLocation:label=>{if(token===opening)epubLabel=label;},alive:()=>token===opening,theme:()=>themes[palette],originalPdf:()=>originalPdf,readingView:()=>readingViewOn,fit:()=>({fit,zoom}),onSource:bindSource,
+      surface,viewport:content,position:pos=>{if(token===opening)readPosition(pos);},ebookLocation:label=>{if(token===opening)epubLabel=label;},alive:()=>token===opening,theme:()=>activeReaderTheme,originalPdf:()=>originalPdf,readingView:()=>readingViewOn,fit:()=>({fit,zoom}),onSource:bindSource,
     });
     if(token!==opening||job?.controller.signal.aborted){mounted.destroy();return false;}
     view=mounted;

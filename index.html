@@ -9,6 +9,7 @@
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/src/style.css">
+<link rel="stylesheet" href="/src/appearance.css">
 <link rel="stylesheet" href="/src/cover-jackets.css">
 <link rel="stylesheet" href="/src/bookshelf.css">
 <link rel="stylesheet" href="/src/epub-editions.css">
@@ -47,7 +48,11 @@
       <details id="appearance" class="appearance">
         <summary id="theme" class="plain"><span aria-hidden="true">Aa</span><span class="appearance-label">Appearance</span></summary>
         <section class="appearance-panel" aria-label="Reader appearance">
-          <fieldset><legend>Reading color</legend><div id="theme-options" class="theme-options"></div></fieldset>
+          <div class="appearance-current"><span>Active appearance</span><strong id="appearance-active"></strong></div>
+          <fieldset><legend>Built-in themes</legend><div id="theme-options" class="theme-options"></div></fieldset>
+          <div id="appearance-presets" aria-label="Saved appearance themes"></div>
+          <button type="button" id="appearance-open" aria-haspopup="dialog">Custom appearance…</button>
+          <span id="appearance-sync" role="status"></span>
           <div id="epub-page-effects" class="epub-page-effects" hidden><label><input type="checkbox" id="epub-rustle"> Page-turn sound</label></div>
           <fieldset id="edition-tools" hidden><legend>Book editions</legend>
             <p id="edition-note"></p><div class="edition-actions"><button type="button" id="edition-switch" hidden>Read reflowable EPUB</button><button type="button" id="edition-download" hidden>Save EPUB</button><button type="button" id="edition-stop" hidden>Stop conversion</button><button type="button" id="edition-retry" hidden>Try again</button></div>
@@ -130,6 +135,53 @@
 </dialog>
 <input id="pdf-original-source-chooser" type="file" accept=".pdf,application/pdf" hidden>
 <input id="files" type="file" multiple accept=".epub,.pdf,.mobi,.azw3,.fb2,.cbz,.txt,.md,.html,.htm,.docx" hidden>
+<dialog id="appearance-custom" aria-labelledby="appearance-custom-title" aria-describedby="appearance-custom-help">
+  <form id="appearance-form">
+    <header class="appearance-editor-header">
+      <div><span class="appearance-editor-kicker">Reading room</span><h2 id="appearance-custom-title">Make it yours</h2></div>
+      <button type="button" id="appearance-close" class="appearance-editor-close" aria-label="Close custom appearance">×</button>
+      <p id="appearance-custom-help">Adjust how the page reads, then save it as your own theme.</p>
+    </header>
+    <div class="appearance-editor-grid">
+      <section class="appearance-editor-sample" aria-label="Live preview">
+        <div class="appearance-editor-sample-label"><span>Live preview</span><output id="appearance-contrast" aria-live="polite"></output></div>
+        <div id="appearance-preview" class="appearance-preview">
+          <article><span class="appearance-sample-chapter">CHAPTER ONE</span><h3>A quieter morning</h3>
+          <p>Sunlight crept across the windowsill. She opened the book again, found her place, and let the morning pass one page at a time.</p>
+          <p>Even the city sounded softer from here.</p></article>
+        </div>
+        <button type="button" id="appearance-contrast-fix" class="appearance-editor-text" hidden>Use higher-contrast text</button>
+      </section>
+      <div class="appearance-editor-controls">
+        <div class="appearance-editor-meta">
+          <label>Theme name<input id="appearance-name" type="text" maxlength="40" required autofocus></label>
+          <label>Base theme<select id="appearance-base"></select></label>
+        </div>
+        <fieldset class="appearance-editor-colors"><legend>Page colors</legend>
+          <div class="appearance-editor-color"><label for="appearance-paper">Paper</label>
+            <input id="appearance-paper" type="color"><input id="appearance-paper-hex" class="appearance-hex" aria-label="Paper hex color" maxlength="7" spellcheck="false" autocomplete="off"></div>
+          <div class="appearance-editor-color"><label for="appearance-ink">Text</label>
+            <input id="appearance-ink" type="color"><input id="appearance-ink-hex" class="appearance-hex" aria-label="Text hex color" maxlength="7" spellcheck="false" autocomplete="off"></div>
+        </fieldset>
+        <fieldset class="appearance-editor-fonts"><legend>Font</legend><div id="appearance-fonts"></div></fieldset>
+        <div class="appearance-editor-sliders">
+          <label for="appearance-size">Text size<output id="appearance-size-value"></output></label><input id="appearance-size" type="range" min="14" max="32" step="1">
+          <label for="appearance-spacing">Line height<output id="appearance-spacing-value"></output></label><input id="appearance-spacing" type="range" min="1.3" max="2.4" step=".05">
+          <label for="appearance-measure">Text width<output id="appearance-measure-value"></output></label><input id="appearance-measure" type="range" min="38" max="90" step="1">
+        </div>
+      </div>
+    </div>
+    <p id="appearance-error" class="appearance-editor-error" role="alert"></p>
+    <footer class="appearance-editor-actions">
+      <button type="button" id="appearance-delete" class="appearance-editor-text appearance-delete" hidden>Delete theme</button>
+      <button type="button" id="appearance-reset" class="appearance-editor-text">Reset draft</button>
+      <div class="appearance-editor-save">
+        <button type="button" id="appearance-cancel">Cancel</button>
+        <button type="submit" id="appearance-save">Save &amp; apply</button>
+      </div>
+    </footer>
+  </form>
+</dialog>
 <dialog id="vault" aria-labelledby="vault-title">
 <form method="dialog"><button class="vault-close" aria-label="Close">×</button></form>
 <div class="vault-brand"><img src="/mark.svg" alt="" width="30" height="30"> Luma Book Reader</div>
