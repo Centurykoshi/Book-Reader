@@ -16,7 +16,7 @@ let Engine:FlipCtor|undefined,pending:Promise<void>|undefined;
 // soft interior leaves, with 50% native shadows. The stage's geometry follows
 // our already-paginated reader rather than resizing the book to the demo ratio.
 export const stPaperTurnMs=1000;
-const maxPrepareMs=180;
+const maxPrepareMs=250;
 
 export function preloadStPageFlip(){
   if(Engine||pending)return;
@@ -39,10 +39,8 @@ function framesReady(host:HTMLElement){
  * as the upstream demo. The reader remains the single live paginator. */
 export function startStPageFlip(surface:HTMLElement,forward:boolean,old:OutgoingPage|undefined,onStart:()=>void,done:()=>void){
   if(!Engine||!old||document.hidden)return;
-  const incoming=captureEpubSnapshot(surface),outgoing=old.snapshot;
-  if(!incoming||incoming.spread!==outgoing.spread||
-    incoming.width!==outgoing.width||incoming.height!==outgoing.height)return;
-  const count=incoming.spread?2:1,width=Math.floor(incoming.width/count),height=incoming.height;
+  const outgoing=old.snapshot;
+  const count=outgoing.spread?2:1,width=Math.floor(outgoing.width/count),height=outgoing.height;
   if(width<155||height<130)return;
   const root=old.root;
   root.className='epub-corner-turn st-page-turn';
@@ -55,9 +53,6 @@ export function startStPageFlip(surface:HTMLElement,forward:boolean,old:Outgoing
   stage.style.width=width*count+'px';
   stage.setAttribute('aria-hidden','true');
   stage.inert=true;
-  const pages=(forward?[outgoing,incoming]:[incoming,outgoing])
-    .flatMap(snapshot=>Array.from({length:count},(_,index)=>createEpubLeaf(snapshot,index*width,width)));
-  stage.append(...pages);
   root.append(stage);
 
   let engine:FlipEngine|undefined,frame=0,watchdog=0,finished=false;
@@ -99,27 +94,40 @@ export function startStPageFlip(surface:HTMLElement,forward:boolean,old:Outgoing
     old.sheet.remove();
     began=true;onStart();
   }
-  try{
-    engine=new Engine(stage,{
-      width,height,size:'fixed',usePortrait:count===1,autoSize:false,
-      // These are interior pages, not the demo's separate hard book cover.
-      showCover:false,startPage:forward?0:count,
-      flippingTime:stPaperTurnMs,maxShadowOpacity:.5,drawShadow:true,
-      showPageCorners:false,useMouseEvents:false,mobileScrollSupport:false
-    });
-    engine.loadFromHTML(pages);
-    if(engine.getBoundsRect().pageWidth!==width||
-      engine.getOrientation()!==(count===2?'landscape':'portrait'))throw Error('Unexpected StPageFlip layout');
-    engine.on('flip',()=>queueMicrotask(complete));
-    // The upstream animation timestamp is set by its first frame.
-    frame=requestAnimationFrame(startWhenReady);
-    watchdog=window.setTimeout(complete,maxPrepareMs+stPaperTurnMs+160);
-    return {root,dispose};
-  }catch{
-    cancelAnimationFrame(frame);
-    clearTimeout(watchdog);
-    destroy();
-    old.sheet.classList.remove('epub-outgoing-visible');
-    root.className='epub-corner-turn epub-corner-staging';
+  function prepareIncoming(now:number){
+    if(finished||!Engine)return;
+    if(now>deadline){complete();return;}
+    // Foliate reports the new position before the incoming iframe necessarily
+    // has painted, especially on a section boundary. Keep the old spread
+    // in place and wait for the real rendered contents, bounded by the timer.
+    const incoming=captureEpubSnapshot(surface);
+    if(!incoming){
+      frame=requestAnimationFrame(prepareIncoming);
+      return;
+    }
+    if(incoming.spread!==outgoing.spread||incoming.width!==outgoing.width||incoming.height!==outgoing.height){
+      complete();return;
+    }
+    const pages=(forward?[outgoing,incoming]:[incoming,outgoing])
+      .flatMap(snapshot=>Array.from({length:count},(_,index)=>createEpubLeaf(snapshot,index*width,width)));
+    stage.append(...pages);
+    try{
+      engine=new Engine(stage,{
+        width,height,size:'fixed',usePortrait:count===1,autoSize:false,
+        // These are interior pages, not the demo's separate hard book cover.
+        showCover:false,startPage:forward?0:count,
+        flippingTime:stPaperTurnMs,maxShadowOpacity:.5,drawShadow:true,
+        showPageCorners:false,useMouseEvents:false,mobileScrollSupport:false
+      });
+      engine.loadFromHTML(pages);
+      if(engine.getBoundsRect().pageWidth!==width||
+        engine.getOrientation()!==(count===2?'landscape':'portrait'))throw Error('Unexpected StPageFlip layout');
+      engine.on('flip',()=>queueMicrotask(complete));
+      // The upstream animation timestamp is set by its first frame.
+      frame=requestAnimationFrame(startWhenReady);
+    }catch{complete();}
   }
+  frame=requestAnimationFrame(prepareIncoming);
+  watchdog=window.setTimeout(complete,maxPrepareMs+stPaperTurnMs+160);
+  return {root,dispose};
 }
