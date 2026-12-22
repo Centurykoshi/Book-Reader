@@ -6,7 +6,7 @@ import {decidePdfCopy,inspectPdfCopy,isPdfCopyKey,pdfConversionRevision,pdfCopyS
 import {bindEpubPageFlip} from './epub-page-flip';
 import {canOpenPageFlip} from './epub-edge-tap';
 import {createEpubSwipe,epubFooter,type EpubLabel} from './epub-reading';
-import {liftEpubCorner} from './epub-page-curl';
+import {animatePaperTurn} from './epub-page-curl';
 import {captureEpubOutgoing,type OutgoingPage} from './epub-outgoing-slide';
 import {epubRustle} from './epub-rustle';
 import {watchEdition,bookEditionStatus,originalId,ensureEdition,stopEdition,chosenEdition,preferEdition} from './auto-epub';
@@ -228,8 +228,8 @@ document.addEventListener('pointerdown',e=>{
 });
 applyTheme();
 
-function stopTurn(){
-  rustle.stop();
+function stopTurn(stopSound=true){
+  if(stopSound)rustle.stop();
   if(turnElement)delete turnElement.dataset.turn;
   turnElement=undefined;
   for(const effect of animation)effect.cancel();
@@ -242,46 +242,15 @@ function turn(direction:Direction,active:View,outgoing?:OutgoingPage){
   const element=surface.querySelector<HTMLElement>('.pdf-reading-text:not([hidden]), .pdf-sheet, foliate-view');
   if(!element){outgoing?.dispose();return;}
   stopTurn();
-  const forward=(direction==='next')!==!!active.rtl;
-  if(current?.ext==='epub'){
-    // The requested Next/Previous corners are physical (right and left),
-    // independent of the publisher's reading direction.
-    const corner=liftEpubCorner(surface,direction==='next',outgoing);
-    if(corner){
-      turnElement=element;turnOverlay=corner.root;animation=corner.effects;
-      element.dataset.turn=corner.root.dataset.turn!;
-      void Promise.allSettled(animation.map(effect=>effect.finished)).then(()=>{
-        if(turnOverlay===corner.root)stopTurn();
-      });
-    }
-    rustle.commit();return;
-  }
-  const overlay=document.createElement('div');
-  overlay.className='paper-turn-overlay';
-  overlay.setAttribute('aria-hidden','true');
-  const wipe=document.createElement('i'),fold=document.createElement('i');
-  wipe.className='paper-turn-wipe';fold.className='paper-turn-fold';
-  overlay.append(wipe,fold);
+  const forward=(direction==='next')!==(current?.ext!=='epub'&&!!active.rtl);
   const layout=element.matches('.pdf-sheet')?element:surface;
-  layout.append(overlay);
-  turnElement=element;turnOverlay=overlay;
-  element.dataset.turn=overlay.dataset.turn=forward?'forward':'back';
-  const sign=forward?1:-1;
-  const opts:KeyframeAnimationOptions={duration:265,easing:'cubic-bezier(.2,.65,.25,1)',fill:'both'};
-  animation=[
-    wipe.animate([
-      {transform:'perspective(700px) rotateY('+sign*9+'deg) scaleX(.98)',opacity:.95},
-      {opacity:.44,offset:.7},
-      {transform:'perspective(700px) rotateY(0deg) scaleX(.05)',opacity:0}
-    ],opts),
-    fold.animate([
-      {transform:'translateX('+sign*21+'%)',opacity:.78},
-      {opacity:.66,offset:.65},
-      {transform:'translateX('+(-sign*29)+'%)',opacity:0}
-    ],opts)
-  ];
-  void Promise.allSettled(animation.map(effect=>effect.finished)).then(()=>{
-    if(turnOverlay===overlay)stopTurn();
+  const effect=animatePaperTurn(layout,forward,outgoing);
+  if(current?.ext==='epub')rustle.commit();
+  if(!effect)return;
+  turnElement=element;turnOverlay=effect.root;animation=effect.effects;
+  element.dataset.turn=effect.root.dataset.turn!;
+  void Promise.allSettled(animation.map(motion=>motion.finished)).then(()=>{
+    if(turnOverlay===effect.root)stopTurn(false);
   });
 }
 motion.addEventListener('change',()=>{if(motion.matches){stopTurn();clearWarm();}else scheduleWarm();});
@@ -688,6 +657,7 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
   const token=++opening;
   close();current=book;visitingPassage=!!place;position=place??book.pos??{};void marks.activate(book);
   configureEpubFooter(book.ext==='epub');
+  if(book.ext==='epub')rustle.preload();
   libraryToggle.hidden=false;
   setLibraryExpanded(false);
   refreshEditionTools();mobile('reader'); surface.hidden=false; empty.hidden=true; controls.hidden=true;
