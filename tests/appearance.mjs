@@ -23,12 +23,17 @@ async function openBook(page){
 }
 async function themeDialog(page){
   if(!await page.locator('#appearance').evaluate(el=>el.open)) await page.locator('#theme').click();
-  await page.locator('#appearance-open').click();
-  await page.getByRole('dialog',{name:'Make it yours'}).waitFor({state:'visible'});
+  const custom=page.locator('#appearance-open');
+  assert.equal(await custom.locator('.theme-sample').textContent(),'Cu');
+  const geometry=await custom.evaluate(el=>[el,el.parentElement.querySelector('label.theme-option')].map(tile=>{const r=tile.getBoundingClientRect();return [r.width,r.height]}));
+  assert(Math.abs(geometry[0][0]-geometry[1][0])<1&&Math.abs(geometry[0][1]-geometry[1][1])<1,'Cu and Aa share tile geometry');
+  await custom.click();
+  await page.getByRole('dialog',{name:'Custom appearance'}).waitFor({state:'visible'});
 }
 async function active(page,expected){
   if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
   await page.locator('#appearance-active').filter({hasText:expected}).waitFor();
+  assert.equal(await page.locator('#appearance-open').getAttribute('data-active'),'true');
 }
 async function setText(page,id,value){
   await page.locator(id).evaluate((el,text)=>{el.value=text;el.dispatchEvent(new Event('input',{bubbles:true}));},value)
@@ -47,7 +52,10 @@ try{
   await themeDialog(page);
   assert.match(await page.locator('#appearance-custom').evaluate(d=>getComputedStyle(d,'::backdrop').backdropFilter),/blur\(5px\)/);
   assert.equal(await page.locator('#appearance-fonts input').count(),4);
+  await page.locator('#appearance-base').selectOption('dark');
+  assert.equal(await page.locator('#appearance-custom').evaluate(el=>getComputedStyle(el).colorScheme),'dark');
   await page.locator('#appearance-base').selectOption('sepia');
+  assert.equal(await page.locator('#appearance-custom').evaluate(el=>getComputedStyle(el).colorScheme),'light');
   await setText(page,'#appearance-name','Evening ink');
   await setText(page,'#appearance-paper-hex','#202020');
   await setText(page,'#appearance-ink-hex','#222222');
@@ -56,6 +64,7 @@ try{
   assert.match(await page.locator('#appearance-contrast').textContent(),/Good contrast/);
   await page.locator('#appearance-fonts input[value=mono]').check();
   await setRange(page,'#appearance-size',24);
+  await page.getByText('Advanced typography',{exact:true}).click();
   await setRange(page,'#appearance-spacing',1.85);
   await setRange(page,'#appearance-measure',57);
   const live=await page.locator('#appearance-preview').evaluate(el=>{
@@ -132,3 +141,4 @@ try{
   console.log('Isolated Postgres: real Better Auth signup/login, account save, fresh browser restore, owner isolation, origin validation.');
   }
 }finally{await browser.close();}
+

@@ -49,9 +49,10 @@
         <summary id="theme" class="plain"><span aria-hidden="true">Aa</span><span class="appearance-label">Appearance</span></summary>
         <section class="appearance-panel" aria-label="Reader appearance">
           <div class="appearance-current"><span>Active appearance</span><strong id="appearance-active"></strong></div>
-          <fieldset><legend>Built-in themes</legend><div id="theme-options" class="theme-options"></div></fieldset>
+          <fieldset><legend>Themes</legend><div id="theme-options" class="theme-options">
+            <button type="button" id="appearance-open" class="theme-option" aria-haspopup="dialog"><span id="appearance-custom-swatch" class="theme-sample" aria-hidden="true">Cu</span><span>Custom</span></button>
+          </div></fieldset>
           <div id="appearance-presets" aria-label="Saved appearance themes"></div>
-          <button type="button" id="appearance-open" aria-haspopup="dialog">Custom appearance…</button>
           <span id="appearance-sync" role="status"></span>
           <div id="epub-page-effects" class="epub-page-effects" hidden><label><input type="checkbox" id="epub-rustle"> Page-turn sound</label></div>
           <fieldset id="edition-tools" hidden><legend>Book editions</legend>
@@ -138,9 +139,9 @@
 <dialog id="appearance-custom" aria-labelledby="appearance-custom-title" aria-describedby="appearance-custom-help">
   <form id="appearance-form">
     <header class="appearance-editor-header">
-      <div><span class="appearance-editor-kicker">Reading room</span><h2 id="appearance-custom-title">Make it yours</h2></div>
+      <h2 id="appearance-custom-title">Custom appearance</h2>
       <button type="button" id="appearance-close" class="appearance-editor-close" aria-label="Close custom appearance">×</button>
-      <p id="appearance-custom-help">Adjust how the page reads, then save it as your own theme.</p>
+      <p id="appearance-custom-help">Make a theme for the way you like to read.</p>
     </header>
     <div class="appearance-editor-grid">
       <section class="appearance-editor-sample" aria-label="Live preview">
@@ -153,22 +154,25 @@
         <button type="button" id="appearance-contrast-fix" class="appearance-editor-text" hidden>Use higher-contrast text</button>
       </section>
       <div class="appearance-editor-controls">
-        <div class="appearance-editor-meta">
-          <label>Theme name<input id="appearance-name" type="text" maxlength="40" required autofocus></label>
-          <label>Base theme<select id="appearance-base"></select></label>
-        </div>
-        <fieldset class="appearance-editor-colors"><legend>Page colors</legend>
-          <div class="appearance-editor-color"><label for="appearance-paper">Paper</label>
-            <input id="appearance-paper" type="color"><input id="appearance-paper-hex" class="appearance-hex" aria-label="Paper hex color" maxlength="7" spellcheck="false" autocomplete="off"></div>
-          <div class="appearance-editor-color"><label for="appearance-ink">Text</label>
-            <input id="appearance-ink" type="color"><input id="appearance-ink-hex" class="appearance-hex" aria-label="Text hex color" maxlength="7" spellcheck="false" autocomplete="off"></div>
-        </fieldset>
-        <fieldset class="appearance-editor-fonts"><legend>Font</legend><div id="appearance-fonts"></div></fieldset>
-        <div class="appearance-editor-sliders">
-          <label for="appearance-size">Text size<output id="appearance-size-value"></output></label><input id="appearance-size" type="range" min="14" max="32" step="1">
-          <label for="appearance-spacing">Line height<output id="appearance-spacing-value"></output></label><input id="appearance-spacing" type="range" min="1.3" max="2.4" step=".05">
-          <label for="appearance-measure">Text width<output id="appearance-measure-value"></output></label><input id="appearance-measure" type="range" min="38" max="90" step="1">
-        </div>
+        <section class="appearance-sheet" aria-label="Theme">
+          <label class="appearance-row"><span><strong>Theme name</strong><small>Find it among your saved themes.</small></span><input id="appearance-name" type="text" maxlength="40" required autofocus></label>
+          <label class="appearance-row"><span><strong>Base theme</strong><small>Changes the starting colors.</small></span><select id="appearance-base"></select></label>
+        </section>
+        <section class="appearance-sheet" aria-label="Page colors">
+          <div class="appearance-row"><label for="appearance-paper"><strong>Paper color</strong><small>The reading page background.</small></label>
+            <div class="appearance-color-control"><input id="appearance-paper" type="color"><input id="appearance-paper-hex" type="text" class="appearance-hex" aria-label="Paper hex color" maxlength="7" spellcheck="false" autocomplete="off"></div></div>
+          <div class="appearance-row"><label for="appearance-ink"><strong>Text color</strong><small>The ink on the page.</small></label>
+            <div class="appearance-color-control"><input id="appearance-ink" type="color"><input id="appearance-ink-hex" type="text" class="appearance-hex" aria-label="Text hex color" maxlength="7" spellcheck="false" autocomplete="off"></div></div>
+        </section>
+        <section class="appearance-sheet" aria-label="Reading typography">
+          <div class="appearance-row appearance-font-row"><div id="appearance-font-label"><strong>Font</strong><small>Choose a typeface.</small></div><div id="appearance-fonts" role="radiogroup" aria-labelledby="appearance-font-label"></div></div>
+          <div class="appearance-row"><label for="appearance-size"><strong>Text size</strong><small>Make words larger or smaller.</small></label><div class="appearance-range-control"><output id="appearance-size-value" for="appearance-size"></output><input id="appearance-size" type="range" min="14" max="32" step="1"></div></div>
+          <details class="appearance-advanced">
+            <summary>Advanced typography</summary>
+            <div class="appearance-row"><label for="appearance-spacing"><strong>Line height</strong><small>Space between lines.</small></label><div class="appearance-range-control"><output id="appearance-spacing-value" for="appearance-spacing"></output><input id="appearance-spacing" type="range" min="1.3" max="2.4" step=".05"></div></div>
+            <div class="appearance-row"><label for="appearance-measure"><strong>Text width</strong><small>How long a line can be.</small></label><div class="appearance-range-control"><output id="appearance-measure-value" for="appearance-measure"></output><input id="appearance-measure" type="range" min="38" max="90" step="1"></div></div>
+          </details>
+        </section>
       </div>
     </div>
     <p id="appearance-error" class="appearance-editor-error" role="alert"></p>
@@ -213,4 +217,5 @@
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
+
 

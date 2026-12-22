@@ -85,6 +85,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   const menu=by<HTMLDetailsElement>('appearance');
   const fonts=by('appearance-fonts'),presets=by('appearance-presets');
   const quick=by('theme-options'),active=by('appearance-active'),notice=by('appearance-sync');
+  const customTile=by<HTMLButtonElement>('appearance-open'),customSwatch=by('appearance-custom-swatch');
   const base=by<HTMLSelectElement>('appearance-base');
   const name=by<HTMLInputElement>('appearance-name'),preview=by('appearance-preview');
   const size=by<HTMLInputElement>('appearance-size'),spacing=by<HTMLInputElement>('appearance-spacing'),measure=by<HTMLInputElement>('appearance-measure');
@@ -103,6 +104,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     label.append(radio,sample,title);quick.append(label);
     radio.addEventListener('change',()=>{if(radio.checked)store.set({...store.read(),selected:id});});
   }
+  quick.append(customTile);
   for(const [id,font] of Object.entries(appearanceFonts)){
     const row=document.createElement('label');
     const radio=document.createElement('input');radio.type='radio';radio.name='appearance-font';radio.value=id;radio.setAttribute('aria-label',font.label);
@@ -116,6 +118,10 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     const current=custom?customTheme(custom):themes[builtIn];
     active.textContent=custom?custom.name+' · based on '+themes[builtIn].label:current.label+' · built-in';
     quick.querySelectorAll<HTMLInputElement>('input').forEach(radio=>{radio.checked=!custom&&radio.value===builtIn;});
+    customTile.dataset.active=String(!!custom);
+    customTile.setAttribute('aria-label',custom?'Custom: '+custom.name+' (active). Open editor':'Custom appearance');
+    customSwatch.style.setProperty('--sample-page',current.page);
+    customSwatch.style.setProperty('--sample-ink',contrast(current.page,current.ink)>=4.5?current.ink:bestText(current.page));
     presets.replaceChildren();
     for(const item of state.presets){
       const row=document.createElement('div'),apply=document.createElement('button'),edit=document.createElement('button');
@@ -144,13 +150,16 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     const activeBase=activePreset?.base??(isTheme(selected)?selected:'light');
     const original=item??activePreset??draftFrom(activeBase);
     editing=item?.id;focusBack=by('theme');
+    dialog.scrollTop=0;
     name.value=item?.name??(activePreset?activePreset.name+' copy':themes[activeBase].label+' copy').slice(0,40);
     error.textContent='';
     setFields(original);
     by('appearance-delete').hidden=!editing;
     menu.open=false;
     dialog.showModal();
+    name.focus({preventScroll:true});
     name.select();
+    dialog.scrollTop=0;
   }
   function readDraft(){
     const selected=fonts.querySelector<HTMLInputElement>('input:checked')?.value;
@@ -160,6 +169,10 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   }
   function paint(){
     const theme=readDraft();
+    const palette=themes[theme.base];
+    dialog.style.setProperty('--editor-paper',palette.page);
+    dialog.style.setProperty('--editor-ink',palette.ink);
+    dialog.style.colorScheme=palette.scheme;
     preview.style.setProperty('--sample-paper',theme.paper);
     preview.style.setProperty('--sample-text',theme.text);
     preview.style.setProperty('--sample-font',appearanceFonts[theme.font].preview);
@@ -191,7 +204,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   });
   improve.onclick=()=>{ink.value=inkHex.value=bestText(paper.value);inkHex.removeAttribute('aria-invalid');paint();};
   by<HTMLButtonElement>('appearance-reset').onclick=()=>{error.textContent='';setFields(draftFrom(isTheme(base.value)?base.value:'light'));};
-  by<HTMLButtonElement>('appearance-open').onclick=()=>open();
+  customTile.onclick=()=>{const state=store.read();open(state.presets.find(p=>p.id===state.selected));};
   [by<HTMLButtonElement>('appearance-cancel'),by<HTMLButtonElement>('appearance-close')].forEach(b=>b.onclick=()=>dialog.close());
   dialog.addEventListener('close',()=>focusBack?.focus());
   by<HTMLButtonElement>('appearance-delete').onclick=()=>{
@@ -223,3 +236,4 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
       return custom?customTheme(custom):themes[isTheme(state.selected)?state.selected:'light'];}
   };
 }
+
