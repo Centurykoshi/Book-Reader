@@ -145,6 +145,7 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
     }
     credentials.onsubmit=e=>{
       e.preventDefault()
+      if(shelf.unavailable)return
       const form=new FormData(credentials)
       const email=String(form.get('email')).trim()
       void task(()=>post(signup?'sign-up/email':'sign-in/email',
@@ -152,10 +153,14 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
     }
     if(shelf.unavailable){
       toggle.textContent='Cloud sync unavailable'
-      panel.hidden=true
-      title.textContent='Reading as a guest'
-      identity.textContent='The sign-in service is unavailable. Your local library is still here.'
-      nav.append(button('Try again',async()=>{location.reload()}))
+      submit.disabled=true
+      reveal.disabled=true
+      for(const input of credentials.querySelectorAll('input'))input.disabled=true
+      const notice=document.createElement('div')
+      notice.className='auth-notice'
+      notice.textContent='Sign-in is temporarily unavailable. You can still read as a guest. '
+      notice.append(button('Retry',async()=>{location.reload()}))
+      panel.before(notice)
     }
   }
 }

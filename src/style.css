@@ -188,3 +188,9 @@ body button:focus-visible,body input:focus-visible,body summary:focus-visible{ou
 #vault[aria-busy] :is(nav,section,#auth-panel){opacity:.6;pointer-events:none}
 #vault output:not(:empty){display:block;margin-top:14px;padding:10px;border-radius:8px;background:#f1f0e6;color:#504a31}
 #vault section button{margin:10px 8px 4px 0;padding:7px 10px;background:#e5efea}
+
+#vault .auth-notice{padding:10px 13px;margin:0 0 16px;background:#f5efdf;color:#694f24;font-size:13px;border-radius:9px}
+#vault .auth-notice .plain{font-size:13px;text-decoration:underline}
+#vault input:disabled,#vault #reveal:disabled{background:#f3f6f5;color:#657473;cursor:not-allowed}
+#vault #login-submit:disabled{background:#536e6c;cursor:not-allowed}
+#vault input:disabled::placeholder{color:#667573}
