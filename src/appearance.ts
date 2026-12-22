@@ -5,7 +5,7 @@ import {
 import {scoped,shelf} from './shelf';
 import {themes,isTheme,type Theme,type ThemeName} from './themes';
 
-const endpoint='/api/auth/appearance';
+const endpoint='/api/appearance';
 const key=scoped('luma-reader-appearance-v1');
 const same=(a:AppearanceProfile,b:AppearanceProfile)=>JSON.stringify(a)===JSON.stringify(b);
 const draftFrom=(base:ThemeName)=>({

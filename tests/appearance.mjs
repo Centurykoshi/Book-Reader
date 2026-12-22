@@ -14,6 +14,12 @@ const browser=await chromium.launch({executablePath:process.env.LUMA_BROWSER,hea
 async function openBook(page){
   await page.locator('#files').setInputFiles({name:'quiet-morning.epub',mimeType:'application/epub+zip',buffer:book});
   await page.locator('foliate-view').waitFor({state:'visible'});
+  for(let tries=0;tries<50;tries++){
+    if(await page.evaluate(()=>document.querySelector('foliate-view')?.renderer?.getContents?.().some(entry=>entry.doc?.querySelector('p'))))return;
+    await new Promise(ok=>setTimeout(ok,100));
+  }
+  assert.fail('The test EPUB did not render its text.');
+
 }
 async function themeDialog(page){
   if(!await page.locator('#appearance').evaluate(el=>el.open)) await page.locator('#theme').click();
@@ -32,6 +38,7 @@ async function setRange(page,id,value){
 }
 function profile(response){return response.json().then(data=>data.profile);}
 try{
+  if(process.env.APPEARANCE_TEST_MODE!=='account'){
   const g=await browser.newContext({viewport:{width:1366,height:900},serviceWorkers:'block'});
   const page=await g.newPage();
   page.setDefaultTimeout(6500);
@@ -95,6 +102,8 @@ try{
   await mobile.close();
   console.log('Phone: preview stacks; modal scrolls and saves without overflow.');
 
+  }
+  if(process.env.APPEARANCE_TEST_MODE!=='guest'){
   async function signup(context,email){
     const res=await context.request.post(url+'/api/auth/sign-up/email',{headers:{Origin:url},data:{email,password:'appearance-test-password',name:'Appearance Test'}});
     assert.equal(res.status(),200,await res.text());
@@ -121,4 +130,5 @@ try{
   assert.equal(await newDevice.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#ede4d4');
   await device.close();await a.close();await b.close();
   console.log('Isolated Postgres: real Better Auth signup/login, account save, fresh browser restore, owner isolation, origin validation.');
+  }
 }finally{await browser.close();}
