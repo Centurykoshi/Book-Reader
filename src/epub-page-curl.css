@@ -21,17 +21,23 @@
 .epub-page-effects input{accent-color:var(--focus)}
 @media(prefers-reduced-motion:reduce){.epub-corner-turn,.epub-outgoing-sheet{display:none}}
 
-/* StPageFlip animates two visual-only leaves; Foliate remains interactive below. */
+/* The native HTML engine draws both complete soft spreads around their real spine. */
 .st-page-turn>.st-page-turn-stage{
-  position:absolute;inset:0;width:100%;height:100%;overflow:hidden;z-index:2;pointer-events:none;
+  position:absolute;inset-block:0;inset-inline-start:50%;height:100%;
+  transform:translateX(-50%);overflow:hidden;z-index:2;pointer-events:none;visibility:hidden;
 }
-.st-page-turn[data-turn=back]>.st-page-turn-stage{transform:scaleX(-1)}
+.st-page-turn>.st-page-turn-stage.st-page-turn-ready{visibility:visible}
 .st-page-turn-stage .stf__wrapper{height:100%;padding:0!important}
 .st-page-turn-stage .stf__block{height:100%}
 .st-page-turn-stage .st-page-turn-leaf{
-  background:linear-gradient(122deg,var(--page),color-mix(in srgb,var(--page) 89%,var(--ink)));
+  overflow:hidden;background:var(--page);
 }
-/* Only the actual in-motion leaf is filled. The resting page and destination
-   are transparent so the real ebook shows through instead of flashing. */
-.st-page-turn-stage .st-page-turn-leaf.--simple,
-.st-page-turn-stage .st-page-turn-under{background:transparent}
+.st-page-turn-stage .st-page-turn-leaf::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+}
+.st-page-turn-stage .st-page-turn-leaf.--left::after{
+  box-shadow:inset -7px 0 23px -10px color-mix(in srgb,var(--ink) 43%,transparent);
+}
+.st-page-turn-stage .st-page-turn-leaf.--right::after{
+  box-shadow:inset 7px 0 23px -10px color-mix(in srgb,var(--ink) 43%,transparent);
+}
