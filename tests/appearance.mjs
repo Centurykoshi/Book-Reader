@@ -47,7 +47,7 @@ try{
   const g=await browser.newContext({viewport:{width:1366,height:900},serviceWorkers:'block'});
   const page=await g.newPage();
   page.setDefaultTimeout(6500);
-  await page.goto(url);
+  await page.goto(url);await openBook(page);
   assert.equal((await g.request.get(url+'/api/appearance')).status(),401);
   await themeDialog(page);
   assert.match(await page.locator('#appearance-custom').evaluate(d=>getComputedStyle(d,'::backdrop').backdropFilter),/blur\(5px\)/);
