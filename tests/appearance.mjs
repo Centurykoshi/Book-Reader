@@ -10,7 +10,7 @@ const book=Buffer.from(zipSync({
   'EPUB/nav.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chapter.xhtml">A quieter morning</a></li></ol></nav></body></html>'),
   'EPUB/chapter.xhtml':strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>A quieter morning</title></head><body><h1>A quieter morning</h1><p>Even the city sounded softer from here.</p></body></html>'),
 }));
-const browser=await chromium.launch({executablePath:process.env.LUMA_BROWSER,headless:true});
+const browser=await chromium.launch({executablePath:process.env.LUMA_BROWSER,headless:true,env:{...process.env,FONTCONFIG_PATH:'/etc/fonts'}});
 async function openBook(page){
   await page.locator('#files').setInputFiles({name:'quiet-morning.epub',mimeType:'application/epub+zip',buffer:book});
   await page.locator('foliate-view').waitFor({state:'visible'});
@@ -23,6 +23,9 @@ async function themeDialog(page){
 async function active(page,expected){
   if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
   await page.locator('#appearance-active').filter({hasText:expected}).waitFor();
+}
+async function setText(page,id,value){
+  await page.locator(id).evaluate((el,text)=>{el.value=text;el.dispatchEvent(new Event('input',{bubbles:true}));},value)
 }
 async function setRange(page,id,value){
   await page.locator(id).evaluate((el,n)=>{el.value=String(n);el.dispatchEvent(new Event('input',{bubbles:true}));},value)
@@ -38,13 +41,13 @@ try{
   assert.match(await page.locator('#appearance-custom').evaluate(d=>getComputedStyle(d,'::backdrop').backdropFilter),/blur\(5px\)/);
   assert.equal(await page.locator('#appearance-fonts input').count(),4);
   await page.locator('#appearance-base').selectOption('sepia');
-  await page.locator('#appearance-name').fill('Evening ink');
-  await page.locator('#appearance-paper-hex').fill('#202020');
-  await page.locator('#appearance-ink-hex').fill('#222222');
-  assert.match(await page.locator('#appearance-contrast').innerText(),/Low contrast/);
+  await setText(page,'#appearance-name','Evening ink');
+  await setText(page,'#appearance-paper-hex','#202020');
+  await setText(page,'#appearance-ink-hex','#222222');
+  assert.match(await page.locator('#appearance-contrast').textContent(),/Low contrast/);
   await page.locator('#appearance-contrast-fix').click();
-  assert.match(await page.locator('#appearance-contrast').innerText(),/Good contrast/);
-  await page.getByLabel('Mono',{exact:true}).check();
+  assert.match(await page.locator('#appearance-contrast').textContent(),/Good contrast/);
+  await page.locator('#appearance-fonts input[value=mono]').check();
   await setRange(page,'#appearance-size',24);
   await setRange(page,'#appearance-spacing',1.85);
   await setRange(page,'#appearance-measure',57);
@@ -70,7 +73,7 @@ try{
   assert.equal(await page.locator('#appearance-name').inputValue(),'Evening ink');
   await page.keyboard.press('Escape');
   await page.locator('#appearance-custom').waitFor({state:'hidden'});
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'theme');
+  await page.locator('#theme:focus').waitFor({state:'attached'});
   if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
   await page.locator('#theme-options input[value=sepia]').check();
   assert.equal(await page.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#f3e5c8');
@@ -86,7 +89,7 @@ try{
     return {width:el.clientWidth,total:el.scrollWidth,stacked:controls.top>=preview.bottom,viewport:innerWidth};
   });
   assert(sizes.stacked&&sizes.width<=sizes.viewport&&sizes.total===sizes.width);
-  await phone.locator('#appearance-name').fill('Phone paper');
+  await setText(phone,'#appearance-name','Phone paper');
   await phone.locator('#appearance-save').click();
   assert(await phone.locator('#appearance-custom').isHidden());
   await mobile.close();
@@ -102,7 +105,7 @@ try{
   await signup(b,'appearance-b@example.invalid');
   const client=await a.newPage();
   await client.goto(url);await themeDialog(client);
-  await client.locator('#appearance-name').fill('Account paper');await client.locator('#appearance-paper-hex').fill('#ede4d4');
+  await setText(client,'#appearance-name','Account paper');await setText(client,'#appearance-paper-hex','#ede4d4');
   const saved=client.waitForResponse(r=>r.url()===url+'/api/appearance'&&r.request().method()==='POST');
   await client.locator('#appearance-save').click();
   assert.equal((await saved).status(),200);

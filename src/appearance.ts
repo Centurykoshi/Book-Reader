@@ -105,7 +105,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   }
   for(const [id,font] of Object.entries(appearanceFonts)){
     const row=document.createElement('label');
-    const radio=document.createElement('input');radio.type='radio';radio.name='appearance-font';radio.value=id;
+    const radio=document.createElement('input');radio.type='radio';radio.name='appearance-font';radio.value=id;radio.setAttribute('aria-label',font.label);
     const text=document.createElement('span');text.textContent=font.label;text.style.fontFamily=font.preview;
     const mark=document.createElement('span');mark.textContent='✓';mark.setAttribute('aria-hidden','true');
     row.append(radio,text,mark);fonts.append(row);
