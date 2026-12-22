@@ -16,7 +16,7 @@ let Engine:FlipCtor|undefined,pending:Promise<void>|undefined;
 // soft interior leaves, with 50% native shadows. The stage's geometry follows
 // our already-paginated reader rather than resizing the book to the demo ratio.
 export const stPaperTurnMs=1000;
-const maxPrepareMs=250;
+const maxPrepareMs=450;
 
 export function preloadStPageFlip(){
   if(Engine||pending)return;
@@ -27,11 +27,12 @@ export function preloadStPageFlip(){
 
 function framesReady(host:HTMLElement){
   const frames=host.querySelectorAll('iframe');
-  // about:blank is also "complete"; the marker only exists once srcdoc
-  // is parsed. Includes the engine's native temporary portrait copy.
+  // about:blank is also complete; the marker confirms this is our srcdoc.
+  // An interactive document can already paint; don't wait for fonts or
+  // other iframe load work. Includes the native temporary portrait copy.
   return frames.length>0&&[...frames].every(frame=>{
     const doc=frame.contentDocument;
-    return doc?.readyState==='complete'&&!!doc.querySelector('meta[name="luma-turn-snapshot"]');
+    return !!doc&&doc.readyState!=='loading'&&!!doc.querySelector('meta[name="luma-turn-snapshot"]');
   });
 }
 
