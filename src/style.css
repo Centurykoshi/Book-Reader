@@ -163,30 +163,159 @@ body button:focus-visible,body input:focus-visible,body summary:focus-visible{ou
 
 #cloud{padding:4px 0;background:none;color:var(--shell-ink);border:0;font-weight:650;display:block;text-align:left}
 #cloud:hover{color:var(--accent)}
-#vault{color-scheme:light;width:min(424px,calc(100vw - 28px));max-height:92dvh;overflow:auto;border:1px solid #d9e3df;border-radius:22px;padding:clamp(21px,5vw,34px);color:#1c2e38;background:#fbfcfa;box-shadow:0 25px 80px #101e3040;overflow-wrap:anywhere;text-align:left;font:14px/1.5 system-ui,sans-serif}
-#vault::backdrop{background:#101d2d88;backdrop-filter:blur(5px)}
-#vault .vault-brand{display:flex;align-items:center;gap:10px;color:#33585a;font:600 17px Georgia,serif}
-#vault h2{font:normal 32px/1.14 Georgia,serif;letter-spacing:-.9px;margin:24px 0 7px}
-#vault p{color:#53646d;margin:0 0 21px;line-height:1.5}
-#vault button{background:none;color:#196159;border:none;font-weight:650;border-radius:9px;padding:0}
-#vault button:enabled:hover{filter:brightness(.88);text-decoration:underline}
-#vault button:focus-visible,#vault input:focus{outline:3px solid #78baaf70;outline-offset:2px}
-#vault .vault-close{position:absolute;top:19px;right:19px;font:24px/32px system-ui;width:32px;background:#eef2ef;color:#46585f;border-radius:50%}
-#vault #google-login,#vault #login-submit{display:flex;gap:11px;align-items:center;justify-content:center;width:100%;min-height:45px;border:1px solid #ccd7d5;background:white;color:#23343e}
-#vault #google-login:disabled{color:#61717b;cursor:default;background:#f3f6f5}
-#vault .or-email{display:flex;align-items:center;gap:13px;margin:17px 0;color:#63717a;font-size:12px}
-#vault .or-email:before,#vault .or-email:after{content:"";height:1px;background:#dce4df;flex:1}
-#vault label{display:block;margin:13px 0 6px;font-size:13px;font-weight:600}
-#vault input{width:100%;padding:11px 13px;border:1px solid #c9d5d3;border-radius:9px;color:#193037;background:white;font-size:16px}
+/* Keep the sheet anchored while its copy or validation message changes. */
+#vault{
+  --vault-gutter:clamp(18px,5vw,28px);
+  --vault-top:clamp(12px,9vh,88px);
+  --vault-top:clamp(12px,9dvh,88px);
+  color-scheme:light;
+  position:fixed;
+  inset:0 0 auto;
+  margin:var(--vault-top) auto 0;
+  width:min(424px,calc(100% - 24px));
+  max-height:calc(100vh - var(--vault-top) - 12px);
+  max-height:calc(100dvh - var(--vault-top) - 12px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-gutter:stable both-edges;
+  border:1px solid #d9e3df;
+  border-radius:22px;
+  padding:var(--vault-gutter);
+  color:#1c2e38;
+  background:#fbfcfa;
+  box-shadow:0 25px 80px #101e3040;
+  overflow-wrap:anywhere;
+  text-align:left;
+  font:14px/1.5 system-ui,sans-serif;
+}
+#vault::backdrop{background:#101d2d88}
+@media(prefers-reduced-motion:no-preference){
+  #vault[open]{animation:vault-appear 120ms ease-out}
+  @keyframes vault-appear{from{opacity:.65}to{opacity:1}}
+}
+@media(max-height:700px){#vault{--vault-top:12px}}
+#vault .vault-brand{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-height:40px;
+  padding-inline-end:52px;
+  color:#33585a;
+  font:600 16px/1.2 Georgia,serif;
+}
+#vault .vault-brand img{flex:none;width:28px;height:28px}
+#vault h2{
+  font:normal clamp(26px,6vw,32px)/1.16 Georgia,serif;
+  letter-spacing:-.025em;
+  margin:14px 0 5px;
+}
+#vault p{color:#53646d;margin:0 0 17px;line-height:1.5}
+#vault button{
+  background:none;
+  color:#196159;
+  border:0;
+  border-radius:9px;
+  padding:0;
+  font-weight:650;
+  transform:none;
+}
+#vault button:focus-visible,#vault input:focus-visible{outline:2px solid #277970;outline-offset:2px}
+#vault .vault-close{
+  position:absolute;
+  inset-block-start:var(--vault-gutter);
+  inset-inline-end:var(--vault-gutter);
+  display:grid;
+  width:40px;
+  height:40px;
+  place-items:center;
+  background:#eef2ef;
+  color:#46585f;
+  border-radius:50%;
+  font:24px/1 system-ui,sans-serif;
+}
+#vault #google-login,#vault #login-submit{
+  display:grid;
+  place-items:center;
+  min-width:0;
+  width:100%;
+  min-height:46px;
+  padding:10px 12px;
+  text-align:center;
+  line-height:1.35;
+}
+#vault #google-login{
+  grid-template-columns:20px minmax(0,1fr) 20px;
+  gap:8px;
+  border:1px solid #ccd7d5;
+  background:white;
+  color:#23343e;
+}
+#vault #google-login svg{width:18px;height:18px}
+#vault #google-login:disabled{color:#556570;cursor:default;background:#f3f6f5;opacity:1}
+#vault .or-email{display:flex;align-items:center;gap:10px;margin:12px 0;color:#63717a;font-size:12px}
+#vault .or-email::before,#vault .or-email::after{content:"";height:1px;background:#dce4df;flex:1}
+#vault #credentials{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+#vault label{display:block;margin:0;font-size:13px;font-weight:600}
+#vault label:not(:first-child){margin-top:7px}
+#vault input{
+  display:block;
+  width:100%;
+  min-width:0;
+  min-height:46px;
+  padding:10px 12px;
+  border:1px solid #c9d5d3;
+  border-radius:9px;
+  color:#193037;
+  background:white;
+  font-size:16px;
+  line-height:1.4;
+}
 #vault .password-wrap{position:relative}
-#vault #login-password{padding-right:64px}
-#vault #reveal{position:absolute;right:13px;top:50%;transform:translateY(-50%);font-size:13px}
-#vault #login-submit,#vault nav button{color:white;background:#16685f;margin-top:20px;border:0;padding:12px 18px}
-#vault nav button{margin:0 0 12px}
-#vault .auth-switch{text-align:center;margin-top:17px;color:#56676f}
-#vault small{display:block;border-top:1px solid #dce4df;margin-top:20px;padding-top:15px;font-size:12px;line-height:1.55;color:#596a71}
-#vault[aria-busy] :is(nav,section,#auth-panel){opacity:.6;pointer-events:none}
-#vault output:not(:empty){display:block;margin-top:14px;padding:10px;border-radius:8px;background:#f1f0e6;color:#504a31}
+#vault #login-password{padding-inline-end:66px}
+#vault #reveal{
+  position:absolute;
+  inset-block-start:4px;
+  inset-inline-end:4px;
+  min-height:38px;
+  min-width:52px;
+  font-size:13px;
+}
+#vault #login-submit,#vault nav button{color:white;background:#16685f}
+#vault #login-submit{margin-top:9px}
+#vault nav:empty,#vault section:empty{display:none}
+#vault nav button{margin:0 0 12px;padding:9px 14px}
+#vault :is(#google-login,.vault-close,#reveal):enabled:hover{background:#edf4f0}
+#vault :is(#login-submit,nav button):enabled:hover{background:#10564f}
+#vault .auth-switch{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  justify-content:center;
+  gap:0 5px;
+  margin-top:10px;
+  text-align:center;
+  color:#56676f;
+}
+#vault .auth-switch button{min-height:32px;text-underline-offset:3px}
+#vault :is(.auth-switch button,.auth-notice .plain):enabled:hover{text-decoration:underline}
+#vault small{
+  display:block;
+  border-top:1px solid #dce4df;
+  margin-top:12px;
+  padding-top:11px;
+  font-size:12px;
+  line-height:1.45;
+  color:#596a71;
+}
+#vault[aria-busy] :is(nav,section,#auth-panel){cursor:progress;pointer-events:none}
+#vault output:not(:empty){
+  display:block;
+  margin-top:10px;
+  padding:8px 10px;
+  border-radius:8px;
+  background:#f1f0e6;
+  color:#504a31;
+}
 #vault section button{margin:10px 8px 4px 0;padding:7px 10px;background:#e5efea}
 
 #vault .auth-notice{padding:10px 13px;margin:0 0 16px;background:#f5efdf;color:#694f24;font-size:13px;border-radius:9px}
