@@ -1,0 +1,35 @@
+import net from 'node:net'
+import {readFileSync} from 'node:fs'
+import {PGlite} from '@electric-sql/pglite'
+import {randomBytes} from 'node:crypto'
+import {preview} from 'vite'
+const pg=await PGlite.create()
+for(const file of ['luma','auth'])await pg.exec(readFileSync('prisma/'+file+'.sql','utf8'))
+const bridge=net.createServer(socket=>{
+  let startup=true,buffer=Buffer.alloc(0),work=Promise.resolve()
+  socket.on('error',()=>{})
+  socket.on('data',chunk=>{
+    buffer=Buffer.concat([buffer,chunk])
+    while(buffer.length>=5){
+      const length=startup?buffer.readUInt32BE(0):1+buffer.readUInt32BE(1)
+      if(buffer.length<length)return
+      const frame=buffer.subarray(0,length)
+      buffer=buffer.subarray(length)
+      if(startup){
+        startup=false
+        socket.write(Buffer.from('5200000008000000005a0000000549','hex'))
+      }else if(frame[0]!==88){
+        work=work.then(async()=>{const output=await pg.execProtocolRaw(frame);if(output.length)socket.write(output)}).catch(e=>{console.error(e.message);socket.destroy()})
+      }
+    }
+  })
+})
+await new Promise(ok=>bridge.listen(0,'127.0.0.1',ok))
+process.env.DATABASE_URL='postgresql://postgres@127.0.0.1:'+bridge.address().port+'/postgres'
+process.env.BETTER_AUTH_SECRET=randomBytes(40).toString('hex')
+process.env.BETTER_AUTH_URL='http://127.0.0.1:4191'
+await preview({preview:{host:'127.0.0.1',port:4191,strictPort:true}})
+console.log('Luma isolated test ready')
+
+try{await import('./ui.mjs');process.exit(0)}catch(e){console.error(e);process.exit(1)}
+

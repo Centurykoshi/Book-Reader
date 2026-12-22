@@ -1,8 +1,9 @@
+import {scoped} from './shelf';
 export type PdfRect = {x:number;y:number;w:number;h:number};
 export type Position = {page?:number; cfi?:string; fraction?:number; pdfRects?:PdfRect[]};
 export type Book = { id:string; name:string; ext:string; size:number; added:number; opened:number; pos?:Position; pdfSourceKey?:string; pdfConversionRevision?:string; pdfOriginalLibraryId?:string };
 const db = new Promise<IDBDatabase>((ok, no) => {
-  const req = indexedDB.open('book-reader-v1', 1);
+  const req = indexedDB.open(scoped('book-reader-v1'), 1);
   req.onupgradeneeded = () => {
     req.result.createObjectStore('library', {keyPath:'id'});
     req.result.createObjectStore('files');
@@ -148,3 +149,4 @@ export const removeBook=(id:string)=>change(['library','files'],t=>{
   };
  files.delete(id);if(convertedEpub(id))files.delete(partRange(id));files.delete(editionId(id));files.delete(['edition-book',id]);files.delete(['edition-state',id]);
 });
+

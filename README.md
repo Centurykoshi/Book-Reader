@@ -1,6 +1,6 @@
 # Luma Book Reader
 
-Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Your shelf, reading positions, notes and highlights stay in the browser you used to import the book. There is no account or cross-device library.
+Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Your shelf, reading positions, notes and highlights stay in the browser you used to import the book. See BACKUP.md for optional Better Auth accounts and per-user cloud file backups.
 
 [Open Luma Book Reader](https://bookwarmlight.vercel.app/)
 
@@ -84,3 +84,5 @@ npm run preview
 ```
 
 Deploy the contents of `dist/` to a static host. The reader uses Foliate.js, PDF.js, Mammoth, Marked and DOMPurify. See the [dictionary sources and licenses](public/dictionary/NOTICE.txt) and [third-party code notices](public/THIRD-PARTY-NOTICES.txt).
+
+

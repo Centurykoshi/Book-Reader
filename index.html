@@ -30,7 +30,7 @@
     <div class="lib-tools"><label for="query">Your books <span id="count">0</span></label><input id="query" placeholder="Find a book…" type="search" autocomplete="off"></div>
     <div id="books" class="books bookshelf" role="list" aria-label="Books"></div>
     <button id="library-dictionary" class="library-settings" type="button">Dictionary</button>
-    <footer class="privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><div>Files stay in this browser.<br><button type="button" id="local-info" title="Ask this browser to protect local data from automatic cleanup">Protect local storage</button></div></footer>
+    <footer class="privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><div><button type="button" id="cloud">Sign in to sync</button><br><button type="button" id="local-info" title="Ask this browser to protect local data from automatic cleanup">Protect local storage</button></div></footer>
   </aside>
   <main id="reading" class="reading" aria-label="Reader">
     <header class="reader-top">
@@ -127,7 +127,21 @@
 </dialog>
 <input id="pdf-original-source-chooser" type="file" accept=".pdf,application/pdf" hidden>
 <input id="files" type="file" multiple accept=".epub,.pdf,.mobi,.azw3,.fb2,.cbz,.txt,.md,.html,.htm,.docx" hidden>
+<dialog id="vault" aria-labelledby="vault-title">
+<form method="dialog" style="float:right"><button class="plain">Close</button></form>
+<h2 id="vault-title">My library</h2>
+<p id="identity"></p>
+<p>Signed-in imports up to 10 MB are backed up automatically. Larger books and reading notes stay in this browser. Guest books stay separate.</p>
+<form id="credentials">
+<input name="email" type="email" autocomplete="email" placeholder="Email" aria-label="Email" required>
+<input name="password" type="password" autocomplete="current-password" placeholder="Password (10+ characters)" aria-label="Password" minlength="10" required>
+<button class="plain" value="sign-in">Sign in</button>
+<button class="plain" value="sign-up">Create account</button>
+</form>
+<nav></nav><output aria-live="polite"></output><section></section>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
+

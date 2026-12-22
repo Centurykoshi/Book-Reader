@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && node scripts/write-worker.mjs",
-    "preview": "vite preview --host 0.0.0.0",
-    "local": "vite --host 0.0.0.0"
+    "build": "prisma generate && vite build && node scripts/write-worker.mjs",
+    "preview": "vite preview --host localhost --strictPort",
+    "local": "vite --host localhost",
+    "test:backup": "node --test tests/backup.test.mjs",
+    "test:local": "node tests/local.mjs",
+    "test:ui": "node tests/ui-run.mjs"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.7.57",
@@ -16,11 +19,20 @@
     "mammoth": "^1.9.1",
     "marked": "^16.2.1",
     "pdfjs-dist": "^5.4.149",
-    "prismjs": "1.30.0"
+    "prismjs": "1.30.0",
+    "@prisma/client": "6.19.3",
+    "better-auth": "1.6.9",
+    "@trpc/client": "11.4.4",
+    "@trpc/server": "11.4.4",
+    "zod": "4.3.6",
+    "@prisma/adapter-pg": "6.19.3"
   },
   "devDependencies": {
     "playwright-core": "^1.56.1",
     "typescript": "^5.9.2",
-    "vite": "^7.2.2"
+    "vite": "^7.2.2",
+    "prisma": "6.19.3",
+    "@types/node": "20.19.39",
+    "@electric-sql/pglite": "0.4.1"
   }
 }

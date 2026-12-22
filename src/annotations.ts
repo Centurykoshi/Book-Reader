@@ -1,3 +1,4 @@
+import {scoped} from './shelf';
 import type { Book, PdfRect, Position } from './store';
 export type Offset={start:number;end:number;quote:string};
 export type MarkAnchor=
@@ -11,7 +12,7 @@ type Input={range:Range;document:Document;place:Position};
 let db:Promise<IDBDatabase>|undefined;
 function marksDb(){
   return db??=new Promise((resolve,reject)=>{
-    const r=indexedDB.open('luma-reading-marks-v1',1);
+    const r=indexedDB.open(scoped('luma-reading-marks-v1'),1);
     r.onupgradeneeded=()=>{
       const s=r.result.createObjectStore('marks',{keyPath:'id'});
       s.createIndex('bookId','bookId');
@@ -236,3 +237,4 @@ export function readingMarks(args:{surface:HTMLElement;viewport:HTMLElement;posi
   };
 }
 export type MarksUI=ReturnType<typeof readingMarks>;
+

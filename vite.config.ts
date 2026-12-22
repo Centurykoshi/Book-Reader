@@ -1,9 +1,22 @@
-import { defineConfig } from 'vite';
+import { defineConfig,loadEnv,type Connect } from 'vite';
+function installApi(server:{middlewares:Connect.Server,config:{mode:string}}){
+  const env=loadEnv(server.config.mode,process.cwd(),'')
+  for(const k of ['DATABASE_URL','BETTER_AUTH_URL','BETTER_AUTH_SECRET','GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET'])
+    if(env[k])process.env[k]=env[k]
+  server.middlewares.use((req,res,next)=>{
+    if(!req.url?.startsWith('/api/'))return next()
+    const route=req.url.startsWith('/api/auth/')?import('./server/auth'):import('./server/books')
+    void route.then(m=>m.default(req,res)).catch((err)=>{
+      console.error('Luma service error',err.name,err.code)
+      res.statusCode=500;res.end()
+    })
+  })
+}
 import { readFileSync } from 'node:fs';
 const codecs=['jbig2_nowasm_fallback.js','openjpeg_nowasm_fallback.js'];
 const codecSource=(file:string)=>readFileSync(new URL('./node_modules/pdfjs-dist/wasm/'+file,import.meta.url));
 export default defineConfig({
-  plugins: [{
+  plugins: [{name:'luma-api',configureServer:installApi,configurePreviewServer:installApi},{
     name:'bundled-pdf-image-decoders',
     generateBundle(){
       for(const file of codecs)this.emitFile({type:'asset',fileName:'pdf-codecs/'+file,source:codecSource(file)});
@@ -37,3 +50,4 @@ export default defineConfig({
   build: { target: 'es2022' },
   optimizeDeps: { exclude: ['foliate-js/view.js'] },
 });
+

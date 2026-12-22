@@ -1,0 +1,26 @@
+import {chromium} from 'playwright-core'
+const browser=await chromium.launch({executablePath:process.env.LUMA_BROWSER,headless:true})
+try{
+const page=await browser.newPage({viewport:{width:1440,height:900}})
+page.setDefaultTimeout(15000)
+page.on('pageerror',e=>console.error(e.message))
+page.on('response',r=>{if(r.status()>=400)console.log(r.status(),r.url().split('?')[0])})
+await page.goto(process.env.BETTER_AUTH_URL)
+await page.locator('#cloud').click()
+await page.locator('#credentials input[type=email]').fill('reader@example.com')
+await page.locator('#credentials input[type=password]').fill('test-a-good-password')
+await page.locator('#credentials button[value=sign-up]').click()
+await page.waitForSelector('#cloud:has-text("My cloud library")')
+console.log('PASS browser signup')
+await page.locator('#files').setInputFiles({name:'test.txt',mimeType:'text/plain',buffer:Buffer.from('In my own library. '.repeat(30))})
+await page.waitForSelector('#cloud:has-text("Backed up")',{state:'attached'})
+await page.reload()
+await page.locator('#cloud').click()
+await page.waitForSelector('#vault section p:has-text("test.txt")')
+console.log('PASS browser import and cloud list')
+await page.locator('#vault nav button').click()
+await page.waitForSelector('#cloud:has-text("Sign in")')
+if(await page.locator('#books').innerText().then(s=>s.includes('test.txt')))throw Error('Guest sees private book')
+console.log('PASS guest shelf after logout')
+}finally{await browser.close()}
+

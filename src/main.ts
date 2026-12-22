@@ -1,3 +1,5 @@
+import {backupImported,setupBackup} from './backup';
+import {scoped} from './shelf';
 import {keepDictionaryOnDevice} from './dictionary-cache';
 import {pdfReimportDialog} from './pdf-reimport-dialog';
 import {decidePdfCopy,inspectPdfCopy,isPdfCopyKey,pdfConversionRevision,pdfCopyShelfBadges} from './pdf-reimport';
@@ -83,7 +85,7 @@ let palette:ThemeName='light', originalPdf=false;
 try{const stored=localStorage.getItem(themeKey);if(isTheme(stored))palette=stored;originalPdf=localStorage.getItem(originalKey)==='true';}catch{}
 let books:Book[]=[];
 let originals=new Set<string>();
-const sessionKey='luma-last-book-v1';
+const sessionKey=scoped('luma-last-book-v1');
 function rememberReader(book?:Book){
   try{
     if(book)localStorage.setItem(sessionKey,book.id);
@@ -702,7 +704,7 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
     if(!isStored){
       try {
         if(job){job.saving=true;$('pdf-import-cancel').hidden=true;}
-        await saveBook(book,file,!!job);books.push(book);persisted=true;
+        await saveBook(book,file,!!job);backupImported(book,file);books.push(book);persisted=true;
       }catch(error){
         if(job&&databaseErrorNamed(error,'ConstraintError')){
           // A tab without Web Locks can lose the atomic add race. Reopen
@@ -1067,3 +1069,6 @@ void Promise.all([allBooks(),originalPdfKeys().catch(()=>new Set<string>())]).th
 if(import.meta.env.PROD && import.meta.env.VITE_BOOK_QA!=='1' && 'serviceWorker' in navigator){
   navigator.serviceWorker.register('/reader-worker.js').catch(()=>{});
 }
+
+setupBackup(files=>intake(files));
+

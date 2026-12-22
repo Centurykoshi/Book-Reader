@@ -1,3 +1,4 @@
+import {scoped} from './shelf';
 import { classifyText,lookup,lookupPassage,type Sense,type Definition } from './dictionary';
 import type { Book,Position,PdfRect } from './store';
 import { anchorBoxes,fitPopup,lookupRoom,makeSettler,sameRange,visualWindow,type SelectionAnchor } from './inline-lookup';
@@ -11,7 +12,7 @@ const buildEl=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:st
 function createButton(label:string,run:()=>unknown,cls='plain'){
   const b=buildEl('button',label,cls);b.type='button';b.onclick=()=>void run();return b;
 }
-const k='book-reader-saved-meanings-v1';
+const k=scoped('book-reader-saved-meanings-v1');
 function local(key:string){try{return localStorage.getItem(key);}catch{return null;}}
 function loadSaved():Saved[]{try {const parsed=JSON.parse(local(k)||'[]');return Array.isArray(parsed)?parsed:[];}catch{return [];}}
 function persist(list:Saved[]){try{localStorage.setItem(k,JSON.stringify(list));return true;}catch{return false;}}
@@ -378,3 +379,4 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
   bind(document);
   return {bind,reset:()=>{marksUI.closeAll();reset();},refresh:queueMove,showMarks:()=>{if(args.current())marksUI.showShelf();}};
 }
+
