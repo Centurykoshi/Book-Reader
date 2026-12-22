@@ -30,6 +30,7 @@ model User {
   accounts Account[]
   sessions Session[]
   books LumaPart[]
+  savedMeanings LumaSavedMeaning[]
   @@map("luma_users")
 }
 
@@ -90,3 +91,15 @@ model Session {
   @@map("luma_sessions")
 }
 
+
+model LumaSavedMeaning {
+  user User @relation(fields: [owner], references: [id], onDelete: Cascade)
+  owner String
+  key String
+  deleted Boolean @default(false)
+  position DateTime @default(now())
+  payload Json?
+  @@id([owner,key])
+  @@index([owner,deleted,position])
+  @@map("luma_saved_meanings")
+}
