@@ -7,6 +7,7 @@ import {bindEpubPageFlip} from './epub-page-flip';
 import {canOpenPageFlip} from './epub-edge-tap';
 import {createEpubSwipe,epubFooter,type EpubLabel} from './epub-reading';
 import {animatePaperTurn} from './epub-page-curl';
+import {preloadStPageFlip,startStPageFlip} from './st-page-flip';
 import {captureEpubOutgoing,type OutgoingPage} from './epub-outgoing-slide';
 import {epubRustle} from './epub-rustle';
 import {watchEdition,bookEditionStatus,originalId,ensureEdition,stopEdition,chosenEdition,preferEdition} from './auto-epub';
@@ -118,6 +119,7 @@ const rustle=epubRustle($<HTMLInputElement>('epub-rustle'),motion);
 type Direction='prev'|'next';
 type Command={direction:Direction}|{fraction:number}|{sourcePage:number};
 let navigation:Command[]=[], draining:View|undefined, turnElement:HTMLElement|undefined, turnOverlay:HTMLElement|undefined, animation:Animation[]=[];
+let disposeStTurn:(()=>void)|undefined;
 let warmTimer=0,warmPage:{key:string;page:OutgoingPage}|undefined;
 let committedEpub:{view:View;before:Position;direction:Direction;outgoing?:OutgoingPage;played:boolean}|undefined;
 const didMove=(a:Position,b:Position)=>a.page!==b.page||a.cfi!==b.cfi||Math.abs((a.fraction??0)-(b.fraction??0))>1e-8;
@@ -234,6 +236,7 @@ function stopTurn(stopSound=true){
   turnElement=undefined;
   for(const effect of animation)effect.cancel();
   animation=[];
+  disposeStTurn?.();disposeStTurn=undefined;
   turnOverlay?.remove();
   turnOverlay=undefined;
 }
@@ -244,8 +247,17 @@ function turn(direction:Direction,active:View,outgoing?:OutgoingPage){
   stopTurn();
   const forward=(direction==='next')!==(current?.ext!=='epub'&&!!active.rtl);
   const layout=element.matches('.pdf-sheet')?element:surface;
+  const epub=current?.ext==='epub';
+  const st=epub?startStPageFlip(layout,forward,outgoing,()=>{
+    if(turnOverlay===st?.root)stopTurn(false);
+  }):undefined;
+  if(epub)rustle.commit();
+  if(st){
+    turnElement=element;turnOverlay=st.root;disposeStTurn=st.dispose;
+    element.dataset.turn=st.root.dataset.turn!;
+    return;
+  }
   const effect=animatePaperTurn(layout,forward,outgoing);
-  if(current?.ext==='epub')rustle.commit();
   if(!effect)return;
   turnElement=element;turnOverlay=effect.root;animation=effect.effects;
   element.dataset.turn=effect.root.dataset.turn!;
@@ -253,7 +265,7 @@ function turn(direction:Direction,active:View,outgoing?:OutgoingPage){
     if(turnOverlay===effect.root)stopTurn(false);
   });
 }
-motion.addEventListener('change',()=>{if(motion.matches){stopTurn();clearWarm();}else scheduleWarm();});
+motion.addEventListener('change',()=>{if(motion.matches){stopTurn();clearWarm();}else {if(current?.ext==='epub')preloadStPageFlip();scheduleWarm();}});
 window.visualViewport?.addEventListener('resize',scheduleWarm,{passive:true});
 function request(command:Command){
   const active=view;
@@ -334,7 +346,7 @@ function bindSource(doc:Document,frame?:Element,getRangePlace?: (r:Range)=>Posit
     appearance.open=false;
   });
 }
-content.addEventListener('pointerdown',stopTurn,{capture:true});
+content.addEventListener('pointerdown',()=>stopTurn(),{capture:true});
 
 function bindGestures(scope:HTMLElement|Document,doc:Document,frame?:Element,nativeSwipe=false){
   let start:{x:number;y:number;at:number;id:number;target:EventTarget|null;scroll:number}|undefined;
@@ -657,7 +669,7 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
   const token=++opening;
   close();current=book;visitingPassage=!!place;position=place??book.pos??{};void marks.activate(book);
   configureEpubFooter(book.ext==='epub');
-  if(book.ext==='epub')rustle.preload();
+  if(book.ext==='epub'){rustle.preload();if(!motion.matches)preloadStPageFlip();}
   libraryToggle.hidden=false;
   setLibraryExpanded(false);
   refreshEditionTools();mobile('reader'); surface.hidden=false; empty.hidden=true; controls.hidden=true;
