@@ -20,3 +20,18 @@
 .epub-page-effects label{display:flex;gap:7px;align-items:center;cursor:pointer}
 .epub-page-effects input{accent-color:var(--focus)}
 @media(prefers-reduced-motion:reduce){.epub-corner-turn,.epub-outgoing-sheet{display:none}}
+
+/* StPageFlip animates two visual-only leaves; Foliate remains interactive below. */
+.st-page-turn>.st-page-turn-stage{
+  position:absolute;inset:0;width:100%;height:100%;overflow:hidden;z-index:2;pointer-events:none;
+}
+.st-page-turn[data-turn=back]>.st-page-turn-stage{transform:scaleX(-1)}
+.st-page-turn-stage .stf__wrapper{height:100%;padding:0!important}
+.st-page-turn-stage .stf__block{height:100%}
+.st-page-turn-stage .st-page-turn-leaf{
+  background:linear-gradient(122deg,var(--page),color-mix(in srgb,var(--page) 89%,var(--ink)));
+}
+/* Only the actual in-motion leaf is filled. The resting page and destination
+   are transparent so the real ebook shows through instead of flashing. */
+.st-page-turn-stage .st-page-turn-leaf.--simple,
+.st-page-turn-stage .st-page-turn-under{background:transparent}
