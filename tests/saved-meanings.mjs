@@ -103,6 +103,19 @@ try{
       await p.reload();await p.locator('#library-dictionary').click()
       await p.getByText('No saved meanings yet.',{exact:false}).waitFor()
       console.log('PASS preexisting guest meaning remains local across reload and can be removed')
+      // Real app sign-in, not a cookie transplanted from the node HTTP client.
+      const authenticated=await browser.newPage({viewport:{width:1440,height:900}})
+      authenticated.on('pageerror',e=>console.error('Authenticated browser:',e.message))
+      await authenticated.goto(origin)
+      await authenticated.locator('#cloud').click()
+      await authenticated.locator('#login-email').fill('meaning-a@example.com')
+      await authenticated.locator('#login-password').fill('Isolated-Meaning-123')
+      await authenticated.locator('#login-submit').click()
+      await authenticated.getByText('My cloud library',{exact:true}).waitFor({timeout:8000})
+      await authenticated.locator('#library-dictionary').click()
+      try{await authenticated.getByText('observatory',{exact:true}).waitFor({timeout:8000})}
+      catch(e){console.error(await authenticated.locator('#dictionary-popup-title').locator('..').locator('..').locator('..').innerText());throw e;}
+      console.log('PASS independent real app login shows account’s synced meaning')
     }finally{await browser.close()}
   }
   console.log('PASS authenticated Prisma saves, independent sign-in, isolation, spoof rejection, size limits, idempotent migration, delete tombstone, deliberate re-save')
