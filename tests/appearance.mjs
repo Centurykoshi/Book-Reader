@@ -64,7 +64,12 @@ try{
   assert.match(await page.locator('#appearance-contrast').textContent(),/Good contrast/);
   await page.locator('#appearance-fonts input[value=mono]').check();
   await setRange(page,'#appearance-size',24);
-  await page.getByText('Advanced typography',{exact:true}).click();
+  await page.locator('.appearance-advanced summary').click();
+  assert.equal(await page.locator('#appearance #epub-rustle').count(),0);
+  const sound=page.getByRole('checkbox',{name:/Page-turn sound/});
+  await sound.waitFor({state:'visible'});
+  await sound.uncheck();
+  assert(!await sound.isChecked());
   await setRange(page,'#appearance-spacing',1.85);
   await setRange(page,'#appearance-measure',57);
   const live=await page.locator('#appearance-preview').evaluate(el=>{
@@ -76,6 +81,7 @@ try{
   assert.equal(await page.locator('#appearance-custom').count(),1);
   await active(page,'Evening ink');
   await page.reload();await active(page,'Evening ink');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('book-reader-epub-rustle-v1')),'muted');
   assert.equal(await page.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#202020');
   await openBook(page);
   const epub=await page.evaluate(()=>{
@@ -141,4 +147,5 @@ try{
   console.log('Isolated Postgres: real Better Auth signup/login, account save, fresh browser restore, owner isolation, origin validation.');
   }
 }finally{await browser.close();}
+
 
