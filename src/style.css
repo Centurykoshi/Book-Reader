@@ -161,11 +161,30 @@ body button:focus-visible,body input:focus-visible,body summary:focus-visible{ou
 }
 #local-info{color:var(--accent);font-size:inherit;background:none;border:none;padding:4px 0;text-align:left}#local-info:hover{text-decoration:underline}
 
-#vault{width:min(28rem,90vw);max-height:80vh;overflow:auto;border:0;border-radius:16px;padding:1.5rem;background:Canvas;color:CanvasText;overflow-wrap:anywhere}
-#vault::backdrop{background:#12182580}
-#vault p{margin:1em 0;line-height:1.5}
-#vault input{display:block;width:100%;padding:.75rem;margin:.6rem 0;border-radius:8px;border:1px solid #8888;color:inherit;background:transparent}
-#vault button{padding:.5rem .7rem;margin:.25rem;color:inherit;border:1px solid #8886;border-radius:8px}
-#vault[aria-busy] section,#vault[aria-busy] nav{opacity:.5;pointer-events:none}
-#vault output{display:block;margin:.5rem 0}
-
+#cloud{padding:4px 0;background:none;color:var(--shell-ink);border:0;font-weight:650;display:block;text-align:left}
+#cloud:hover{color:var(--accent)}
+#vault{color-scheme:light;width:min(424px,calc(100vw - 28px));max-height:92dvh;overflow:auto;border:1px solid #d9e3df;border-radius:22px;padding:clamp(21px,5vw,34px);color:#1c2e38;background:#fbfcfa;box-shadow:0 25px 80px #101e3040;overflow-wrap:anywhere;text-align:left;font:14px/1.5 system-ui,sans-serif}
+#vault::backdrop{background:#101d2d88;backdrop-filter:blur(5px)}
+#vault .vault-brand{display:flex;align-items:center;gap:10px;color:#33585a;font:600 17px Georgia,serif}
+#vault h2{font:normal 32px/1.14 Georgia,serif;letter-spacing:-.9px;margin:24px 0 7px}
+#vault p{color:#53646d;margin:0 0 21px;line-height:1.5}
+#vault button{background:none;color:#196159;border:none;font-weight:650;border-radius:9px;padding:0}
+#vault button:enabled:hover{filter:brightness(.88);text-decoration:underline}
+#vault button:focus-visible,#vault input:focus{outline:3px solid #78baaf70;outline-offset:2px}
+#vault .vault-close{position:absolute;top:19px;right:19px;font:24px/32px system-ui;width:32px;background:#eef2ef;color:#46585f;border-radius:50%}
+#vault #google-login,#vault #login-submit{display:flex;gap:11px;align-items:center;justify-content:center;width:100%;min-height:45px;border:1px solid #ccd7d5;background:white;color:#23343e}
+#vault #google-login:disabled{color:#61717b;cursor:default;background:#f3f6f5}
+#vault .or-email{display:flex;align-items:center;gap:13px;margin:17px 0;color:#63717a;font-size:12px}
+#vault .or-email:before,#vault .or-email:after{content:"";height:1px;background:#dce4df;flex:1}
+#vault label{display:block;margin:13px 0 6px;font-size:13px;font-weight:600}
+#vault input{width:100%;padding:11px 13px;border:1px solid #c9d5d3;border-radius:9px;color:#193037;background:white;font-size:16px}
+#vault .password-wrap{position:relative}
+#vault #login-password{padding-right:64px}
+#vault #reveal{position:absolute;right:13px;top:50%;transform:translateY(-50%);font-size:13px}
+#vault #login-submit,#vault nav button{color:white;background:#16685f;margin-top:20px;border:0;padding:12px 18px}
+#vault nav button{margin:0 0 12px}
+#vault .auth-switch{text-align:center;margin-top:17px;color:#56676f}
+#vault small{display:block;border-top:1px solid #dce4df;margin-top:20px;padding-top:15px;font-size:12px;line-height:1.55;color:#596a71}
+#vault[aria-busy] :is(nav,section,#auth-panel){opacity:.6;pointer-events:none}
+#vault output:not(:empty){display:block;margin-top:14px;padding:10px;border-radius:8px;background:#f1f0e6;color:#504a31}
+#vault section button{margin:10px 8px 4px 0;padding:7px 10px;background:#e5efea}

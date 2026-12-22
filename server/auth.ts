@@ -9,7 +9,7 @@ const { DATABASE_URL, BETTER_AUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
 const previewOrigins=process.env.VERCEL_ENV==='preview'
   ? [process.env.VERCEL_BRANCH_URL,process.env.VERCEL_URL].filter(Boolean).map(host=>'https://'+host)
   : []
-const BETTER_AUTH_URL=previewOrigins[0] || process.env.BETTER_AUTH_URL
+const BETTER_AUTH_URL=previewOrigins[0] || process.env.BETTER_AUTH_URL || (process.env.VERCEL_ENV==='production'?'https://bookwarmlight.vercel.app':undefined)
 if(!DATABASE_URL || !BETTER_AUTH_URL || !BETTER_AUTH_SECRET || BETTER_AUTH_SECRET.length<32)
   throw Error('Set DATABASE_URL, BETTER_AUTH_URL and a strong BETTER_AUTH_SECRET on the server')
 export const db=new PrismaClient({adapter:new PrismaPg({connectionString:DATABASE_URL,max:3})})

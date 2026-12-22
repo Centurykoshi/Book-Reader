@@ -86,27 +86,76 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
   toggle.onclick=()=>{dialog.showModal();void task(refresh)}
   const nav=dialog.querySelector('nav')!
   const identity=dialog.querySelector('#identity')!
-  credentials.hidden=!!session
-  identity.textContent=shelf.user?.email??'Guest library'
+  const title=dialog.querySelector('h2')!
+  const panel=dialog.querySelector<HTMLElement>('#auth-panel')!
+  const google=dialog.querySelector<HTMLButtonElement>('#google-login')!
+  const submit=dialog.querySelector<HTMLButtonElement>('#login-submit')!
+  const password=dialog.querySelector<HTMLInputElement>('#login-password')!
+  const reveal=dialog.querySelector<HTMLButtonElement>('#reveal')!
+  const mode=dialog.querySelector<HTMLButtonElement>('#switch-mode')!
+  let signup=false
+  panel.hidden=!!session
   async function post(path:string,data:object){
+    status.textContent=''
     const r=await fetch('/api/auth/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
-    if(!r.ok){status.textContent='Could not complete this request. Check your credentials or connection.';return}
-    const response=await r.json()
-    if(response.url){location.assign(response.url);return}
+    const body=await r.json().catch(()=>null)
+    if(!r.ok||!body){
+      status.textContent=r.status===404?'The sign-in service could not be found. Please try again later.':
+        r.status===429?'Too many attempts. Please wait a few minutes.':
+        r.status>=500||!body?'Sign-in is temporarily unavailable. You can still read as a guest.':
+        body.code==='INVALID_EMAIL_OR_PASSWORD'?'The email or password is incorrect.':
+        r.status===403?'This sign-in request was blocked. Reopen the reader and try again.':
+        signup?'Account creation failed. Check your email address or try signing in.':'Unable to sign in. Please try again.'
+      return
+    }
+    if(body.url){location.assign(body.url);return}
     switched()
   }
   if(session){
+    title.textContent='My library'
+    identity.textContent=shelf.user?.email??''
     toggle.textContent='My cloud library'
     nav.append(button('Sign out',()=>post('sign-out',{})))
   }else{
+    google.disabled=!shelf.google
+    if(google.disabled)google.querySelector('span')!.textContent='Google sign-in unavailable'
+    google.onclick=()=>void task(()=>post('sign-in/social',{provider:'google',callbackURL:'/'}))
+    reveal.onclick=()=>{
+      password.type=password.type==='password'?'text':'password'
+      reveal.textContent=password.type==='password'?'Show':'Hide'
+    }
+    dialog.addEventListener('close',()=>{
+      password.value=''
+      password.type='password'
+      reveal.textContent='Show'
+      status.textContent=''
+    })
+    mode.onclick=()=>{
+      signup=!signup
+      title.textContent=signup?'Create your account':'Welcome back'
+      identity.textContent=signup?'Keep a private shelf of your favorite books.':'Sign in to access your books on any device.'
+      mode.textContent=signup?'Sign in':'Create account'
+      dialog.querySelector('.auth-switch span')!.textContent=signup?'Already have an account?':'New to Luma?'
+      submit.textContent=signup?'Create account':'Sign in'
+      submit.value=signup?'sign-up':'sign-in'
+      password.autocomplete=signup?'new-password':'current-password'
+      password.minLength=signup?10:1
+      password.placeholder=signup?'At least 10 characters':'Enter your password'
+      status.textContent=''
+    }
     credentials.onsubmit=e=>{
       e.preventDefault()
       const form=new FormData(credentials)
       const email=String(form.get('email')).trim()
-      void task(()=>post((e.submitter as HTMLButtonElement)?.value==='sign-up'?'sign-up/email':'sign-in/email',
-        {email,password:form.get('password'),name:email.split('@')[0]}))
+      void task(()=>post(signup?'sign-up/email':'sign-in/email',
+        {email,password:form.get('password'),...(signup?{name:email.split('@')[0]}:{})}))
     }
-    if(shelf.google)nav.append(button('Continue with Google',()=>post('sign-in/social',{provider:'google',callbackURL:'/'})))
+    if(shelf.unavailable){
+      toggle.textContent='Cloud sync unavailable'
+      panel.hidden=true
+      title.textContent='Reading as a guest'
+      identity.textContent='The sign-in service is unavailable. Your local library is still here.'
+      nav.append(button('Try again',async()=>{location.reload()}))
+    }
   }
 }
-

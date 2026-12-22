@@ -5,7 +5,7 @@ function installApi(server:{middlewares:Connect.Server,config:{mode:string}}){
     if(env[k])process.env[k]=env[k]
   server.middlewares.use((req,res,next)=>{
     if(!req.url?.startsWith('/api/'))return next()
-    const route=req.url.startsWith('/api/auth/')?import('./server/auth'):import('./server/books')
+    const route=req.url.startsWith('/api/auth/')?import('./server/entry'):import('./server/books')
     void route.then(m=>m.default(req,res)).catch((err)=>{
       console.error('Luma service error',err.name,err.code)
       res.statusCode=500;res.end()

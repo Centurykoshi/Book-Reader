@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="A private reading space for books already on your device.">
 <meta name="theme-color" content="#181f28">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob: https://freedictionaryapi.com; worker-src 'self' blob:; frame-src blob:; media-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob: https://freedictionaryapi.com; worker-src 'self' blob:; frame-src blob:; media-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/src/style.css">
@@ -128,17 +128,31 @@
 <input id="pdf-original-source-chooser" type="file" accept=".pdf,application/pdf" hidden>
 <input id="files" type="file" multiple accept=".epub,.pdf,.mobi,.azw3,.fb2,.cbz,.txt,.md,.html,.htm,.docx" hidden>
 <dialog id="vault" aria-labelledby="vault-title">
-<form method="dialog" style="float:right"><button class="plain">Close</button></form>
-<h2 id="vault-title">My library</h2>
-<p id="identity"></p>
-<p>Signed-in imports up to 10 MB are backed up automatically. Larger books and reading notes stay in this browser. Guest books stay separate.</p>
+<form method="dialog"><button class="vault-close" aria-label="Close">×</button></form>
+<div class="vault-brand"><img src="/mark.svg" alt="" width="30" height="30"> Luma Book Reader</div>
+<h2 id="vault-title">Welcome back</h2>
+<p id="identity">Sign in to access your books on any device.</p>
+<div id="auth-panel">
+<button type="button" id="google-login">
+<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+<path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z"/>
+<path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.99.66-2.25 1.05-3.71 1.05a6.6 6.6 0 0 1-6.16-4.56H2.15v2.84A11 11 0 0 0 12 23Z"/>
+<path fill="#FBBC05" d="M5.84 14.07a6.6 6.6 0 0 1 0-4.14V7.09H2.15a11 11 0 0 0 0 9.82Z"/>
+<path fill="#EA4335" d="M12 5.37c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.54 10.54 0 0 0 12 1a11 11 0 0 0-9.85 6.09l3.69 2.84A6.6 6.6 0 0 1 12 5.37Z"/></svg>
+<span>Continue with Google</span></button>
+<div class="or-email">or use email</div>
 <form id="credentials">
-<input name="email" type="email" autocomplete="email" placeholder="Email" aria-label="Email" required>
-<input name="password" type="password" autocomplete="current-password" placeholder="Password (10+ characters)" aria-label="Password" minlength="10" required>
-<button class="plain" value="sign-in">Sign in</button>
-<button class="plain" value="sign-up">Create account</button>
+<label for="login-email">Email address</label>
+<input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+<label for="login-password">Password</label>
+<div class="password-wrap"><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+<button type="button" id="reveal">Show</button></div>
+<button type="submit" id="login-submit" value="sign-in">Sign in</button>
 </form>
+<div class="auth-switch"><span>New to Luma?</span> <button id="switch-mode" type="button">Create account</button></div>
+</div>
 <nav></nav><output aria-live="polite"></output><section></section>
+<small>Books up to 10 MB sync when signed in. Larger files and notes stay on this device.</small>
 </dialog>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="/src/main.ts"></script>

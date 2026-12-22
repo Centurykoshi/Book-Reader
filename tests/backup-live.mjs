@@ -20,7 +20,20 @@ async function reader(name){
 }
 const page=await fetch(origin)
 assert.equal(page.status,200)
-assert.match(await page.text(),/My library/)
+const html=await page.text()
+assert.match(html,/id="vault-title">Welcome back/)
+assert.match(html,/manifest-src 'self'/)
+assert.match(html,/id="google-login"/)
+const keys=['DATABASE_URL','BETTER_AUTH_SECRET']
+for(const k of keys){
+  const old=process.env[k]
+  delete process.env[k]
+  const r=await fetch(origin+'/api/auth/shelf')
+  assert.equal(r.status,503)
+  assert.deepEqual((await r.json()).missing,[k])
+  process.env[k]=old
+}
+console.log('PASS login markup, manifest policy and missing configuration diagnostics')
 console.log('PASS production HTML served')
 const a=await reader('one'),b=await reader('two')
 assert.notEqual(a.id,b.id)
