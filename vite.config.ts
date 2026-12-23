@@ -5,7 +5,9 @@ function installApi(server:{middlewares:Connect.Server,config:{mode:string}}){
     if(env[k])process.env[k]=env[k]
   server.middlewares.use((req,res,next)=>{
     if(!req.url?.startsWith('/api/'))return next()
-    const route=req.url.split('?')[0]==='/api/appearance'?import('./server/appearance-entry'):
+    const path=req.url.split('?')[0];
+    const route=path==='/api/shelf'?import('./server/shelf-entry'):
+      path==='/api/appearance'?import('./server/appearance-entry'):
       req.url.startsWith('/api/auth/')?import('./server/entry'):import('./server/books')
     void route.then(m=>m.default(req,res)).catch((err)=>{
       console.error('Luma service error',err.name,err.code)
@@ -75,4 +77,3 @@ export default defineConfig({
   build: { target: 'es2022' },
   optimizeDeps: { exclude: ['foliate-js/view.js','page-flip'] },
 });
-

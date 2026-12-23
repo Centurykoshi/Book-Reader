@@ -24,3 +24,12 @@
 .bookshelf .shelf-actions .remove-book:hover{background:var(--shell-hover)}
 @media(min-width:360px) and (max-width:760px){.books.bookshelf{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 12px}}
 @media(min-width:580px) and (max-width:760px){.books.bookshelf{grid-template-columns:repeat(4,minmax(0,1fr));gap:17px 14px}}
+
+.shelf-sync-note{font-size:.77rem;color:var(--muted);margin:0}
+.bookshelf .book-row.shelf-remote{grid-column:1/-1;display:grid;gap:9px;padding:12px 13px;border:1px solid var(--shell-line);background:var(--shell-input)}
+.shelf-remote-info{display:grid;min-width:0;gap:2px}
+.shelf-remote-info strong{overflow-wrap:anywhere;font-size:.88rem;color:var(--shell-ink)}
+.shelf-remote-info small{font-size:.75rem;color:var(--muted)}
+.shelf-attach{justify-self:start;max-width:100%;min-height:34px;padding:5px 9px;border:1px solid var(--shell-line);border-radius:7px;color:var(--shell-ink);background:var(--shell);font:650 .75rem/1.25 system-ui,sans-serif;text-align:left}
+.shelf-attach:hover{background:var(--shell-hover)}
+.shelf-attach:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

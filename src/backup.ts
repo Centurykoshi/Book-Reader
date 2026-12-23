@@ -43,22 +43,13 @@ async function save(book:Book,file:Blob){
   if(await upload(file,book.name,(input:Parameters<typeof api.put.mutate>[0])=>api.put.mutate(input)))
     say('Backed up · manage')
 }
-let queue=Promise.resolve()
-export function backupImported(book:Book,file:Blob){
-  if(!session)return
-  if(file.size>limit){say('Over 10 MB · local only');return}
-  const api=session
-  queue=queue.then(async()=>{
-    if(session===api)await save(book,file)
-  }).catch(()=>say('Local only · retry backup'))
-}
 export function setupBackup(restore:(files:File[])=>Promise<void>){
   async function refresh(){
     list.replaceChildren()
     const api=session
     if(!api)return
     const rows=await api.list.query()
-    say('Cloud backup on')
+    say('File backups · manage')
     for(const row of rows){
       const p=document.createElement('p')
       p.textContent=row.name+(row.complete?' ':' · incomplete ')
@@ -74,7 +65,8 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
       }))
       list.append(p)
     }
-    list.prepend(button('Back up existing books up to 10 MB',async()=>{
+    list.prepend(button('Back up local files (up to 10 MB each)',async()=>{
+      if(!window.confirm('Upload a copy of each eligible book to your account? Titles and progress already sync without the files.'))return;
       for(const b of await allBooks()){
         if(b.size>limit)continue
         const blob=await bookFile(b.id)
@@ -133,7 +125,7 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
     mode.onclick=()=>{
       signup=!signup
       title.textContent=signup?'Create your account':'Welcome back'
-      identity.textContent=signup?'Keep a private shelf of your favorite books.':'Sign in to access your books on any device.'
+      identity.textContent=signup?'Keep a private shelf of your favorite books.':'Sign in to sync EPUB and PDF titles and reading progress.'
       mode.textContent=signup?'Sign in':'Create account'
       dialog.querySelector('.auth-switch span')!.textContent=signup?'Already have an account?':'New to Luma?'
       submit.textContent=signup?'Create account':'Sign in'
