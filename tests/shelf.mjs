@@ -114,14 +114,14 @@ try{
  await openFile(fresh,'Across the Morning (2).epub',exact);
  await fresh.getByText('This exact file is already in your library.').waitFor();
  assert.equal(await fresh.locator('#books .book-row').count(),1);
- await openFile(fresh,'Across the Morning.epub',other);
- await until(async()=> (await get(device,owner)).length===2);
- assert.equal(await fresh.locator('#books .book-row').count(),2,'different bytes stay separate');
  const phone=await context({width:390,height:844});await auth(phone,signed);
  const mobile=await phone.newPage();await mobile.goto(url);
  await mobile.getByRole('button',{name:'Add file on this device for Across the Morning'}).first().waitFor();
  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
  await screenshot(mobile,'04-phone-account-title');
+ await openFile(fresh,'Across the Morning.epub',other);
+ await until(async()=> (await get(device,owner)).length===2);
+ assert.equal(await fresh.locator('#books .book-row').count(),2,'different bytes stay separate');
  console.log('EPUB: opposite device sees account metadata, rejects mismatched bytes, attaches renamed exact bytes, resumes reading and deduplicates. Accounts isolated, stale progress rejected and no automatic bytes.');
  await openFile(page,'Riverside Notes.pdf',pdfBytes);
  try{await page.locator('#booktitle',{hasText:'Riverside Notes'}).waitFor({timeout:30000});await opened(page);}
@@ -159,6 +159,8 @@ try{
  await queued.unroute('**/api/shelf*');
  await queued.evaluate(()=>window.dispatchEvent(new Event('online')));
  await until(async()=> (await get(rival,otherId)).some(r=>r.name==='Offline Notes.epub'));
+ console.log('Shelf changes queued offline and synced on reconnect.');
+ const remoteBefore=(await get(a,owner)).length;
  const legacy=await context();await auth(legacy,signed);
  const old=await legacy.newPage();await old.goto(url);
  await old.locator('.shelf-attach').first().waitFor();
@@ -172,7 +174,7 @@ try{
  },{owner,bytes:[...exact]});
  await old.reload();
  await old.getByRole('button',{name:/Old local filename/}).waitFor();
- await until(async()=> (await old.locator('.shelf-attach').filter({hasText:'Add file'}).count())===2);
+ await until(async()=> (await old.locator('.shelf-attach').filter({hasText:'Add file'}).count())===remoteBefore-1);
  console.log('Offline metadata uploads after reconnect; pre-feature local copies match by exact digest without deleting the original.');
  const guest=await context();
  const g=await guest.newPage();const guestTraffic=[];g.on('request',r=>{if(r.url().includes('/api/shelf'))guestTraffic.push(r.url());});
