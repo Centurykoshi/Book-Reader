@@ -29,7 +29,9 @@
     <header class="brand"><img src="/mark.svg" alt="" width="42" height="42"><div><h1>Luma Book Reader</h1><span>PERSONAL LIBRARY</span></div></header>
     <button id="import" class="import"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Import books</button>
     <div class="lib-tools"><label for="query">Your books <span id="count">0</span></label><input id="query" placeholder="Find a book…" type="search" autocomplete="off"></div>
+    <p id="shelf-sync-note" class="shelf-sync-note" role="status" hidden>Shelf sync unavailable. You can still use books on this device.</p>
     <div id="books" class="books bookshelf" role="list" aria-label="Books"></div>
+    <input id="shelf-file" type="file" hidden>
     <button id="library-dictionary" class="library-settings" type="button">Dictionary</button>
     <footer class="privacy" aria-label="Library and storage">
       <button type="button" id="cloud">Sign in to sync</button>
@@ -82,7 +84,7 @@
       <div id="empty" class="empty">
         <div class="book-art" aria-hidden="true"><i></i><i></i><i></i></div>
         <h2>A space for your books.</h2>
-        <p>Open downloaded books, comics, or documents. Your library and reading position are saved on this device.</p>
+        <p>Open downloaded books, comics, or documents. <span id="reader-storage-copy">Your library and reading position are saved on this device.</span></p>
         <button id="empty-import" class="dark-button">Choose a file</button>
         <p class="drop-hint">or drop files anywhere in the reading room</p>
         <details class="formats"><summary>See accepted file types</summary><div id="format-chips"></div><p>For DRM-free files. Word documents are shown in a readable layout, not exact print pages.</p></details>
@@ -211,12 +213,9 @@
 <div class="auth-switch"><span>New to Luma?</span> <button id="switch-mode" type="button">Create account</button></div>
 </div>
 <nav></nav><output aria-live="polite"></output><section></section>
-<small>Books up to 10 MB sync when signed in. Larger files and notes stay on this device.</small>
+<small>Signing in syncs EPUB and PDF titles and reading progress. Files stay on this device unless you choose to back them up. Backups support files up to 10 MB.</small>
 </dialog>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
-
-
-
