@@ -53,7 +53,7 @@ async function until(run){
  throw Error('Condition not reached');
 }
 const testFile=(name,buffer)=>({name,buffer,mimeType:name.endsWith('.pdf')?'application/pdf':'application/epub+zip'});
-async function openFile(page,name,buffer){await page.locator('#files').setInputFiles(testFile(name,buffer));}
+async function openFile(page,name,buffer){await page.locator('#theme-options input').first().waitFor({state:'attached'});await page.locator('#files').setInputFiles(testFile(name,buffer));}
 async function opened(page){
  await page.locator('foliate-view').waitFor({timeout:45000});
  await page.locator('#controls').waitFor({state:'visible',timeout:45000});
@@ -127,12 +127,15 @@ try{
  try{await page.locator('#booktitle',{hasText:'Riverside Notes'}).waitFor({timeout:30000});await opened(page);}
  catch(error){console.error('PDF import state:',await page.locator('#toast').textContent(),await page.locator('#booktitle').textContent());throw error;}
  await until(async()=> (await get(a,owner)).some(item=>item.ext==='pdf'));
+ await page.keyboard.press('ArrowRight');
+ const pdfProgress=await until(async()=>{const pdf=(await get(a,owner)).find(item=>item.ext==='pdf');return pdf?.progress?.fraction>0.001?pdf.progress.fraction:undefined;});
  const pdfDevice=await context();await auth(pdfDevice,signed);
  const pdfPage=await pdfDevice.newPage();await pdfPage.goto(url);
  const pdfAdd=pdfPage.getByRole('button',{name:'Add file on this device for Riverside Notes'});
  await pdfAdd.waitFor();
  await attach(pdfPage,pdfAdd,'Riverside Notes (1).pdf',pdfBytes);
  await pdfPage.locator('#booktitle',{hasText:'Riverside Notes'}).waitFor();await opened(pdfPage);
+ await until(async()=> (await pdfPage.locator('#seek').inputValue())===String(Math.round(pdfProgress*100)));
  assert.equal(await pdfPage.locator('.shelf-remote').filter({hasText:'Riverside Notes'}).count(),0);
  assert.equal((await get(pdfDevice,owner)).filter(item=>item.ext==='pdf').length,1);
  assert.equal(blobs.length,0,'PDF import did not upload');
