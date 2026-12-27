@@ -1,4 +1,4 @@
-import {appearanceFonts,type AppearancePreset} from './appearance-model';
+import {appearanceFamily,type AppearancePreset} from './appearance-model';
 import {apostropheFallbackCSS} from './epub-apostrophe-fallback.mjs';
 import {proseWidthCSS} from './epub-prose-spacing.mjs';
 import {technicalTheme} from './epub-technical-style';
@@ -14,17 +14,22 @@ export const themes = {
 export type ThemeName=keyof typeof themes;
 export type Theme={
   label:string;page:string;ink:string;link:string;scheme:'light'|'dark';
-  layout?:Pick<AppearancePreset,'font'|'size'|'spacing'|'measure'>;
+  layout?:Pick<AppearancePreset,'font'|'size'|'spacing'|'measure'|'fontFamily'|'margin'|'letterSpacing'|'wordSpacing'|'paragraphSpacing'|'alignment'>;
 };
 export const isTheme=(s:string|null):s is ThemeName=>s!==null&&Object.hasOwn(themes,s);
 
 export function ebookTheme(t:Theme) {
   const l=t.layout;
-  const family=l?appearanceFonts[l.font].family:'';
+  const family=l?appearanceFamily(l):'';
   const textStyle=l?`
     html { font-size:${l.size}px !important; }
     body { font-size:${l.size}px !important; line-height:${l.spacing} !important; }
     body :where(p,li,blockquote) { max-inline-size:${l.measure}ch; font-size:1rem; line-height:inherit; }
+    ${l.margin!==undefined?`body { padding-inline:${l.margin}px !important; box-sizing:border-box; }`:''}
+    ${l.letterSpacing!==undefined?`body :where(p,li,blockquote){letter-spacing:${l.letterSpacing}em !important;}`:''}
+    ${l.wordSpacing!==undefined?`body :where(p,li,blockquote){word-spacing:${l.wordSpacing}em !important;}`:''}
+    ${l.paragraphSpacing!==undefined?`body :where(p,blockquote){margin-block-end:${l.paragraphSpacing}em !important;}`:''}
+    ${l.alignment?`body :where(p,li,blockquote){text-align:${l.alignment} !important;}`:''}
     ${family?`body :where(p,li,span,div,blockquote,h1,h2,h3,h4,h5,h6,em,strong){font-family:${family} !important;}`:''}
   `:'';
   return `

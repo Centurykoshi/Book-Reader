@@ -15,7 +15,14 @@ export const appearancePreset=z.object({
   paper:color,text:color,font:z.enum(['default','georgia','sans','mono']),
   size:z.number().int().min(14).max(32),
   spacing:z.number().min(1.3).max(2.4),
-  measure:z.number().int().min(38).max(90)
+  measure:z.number().int().min(38).max(90),
+  // Optional v1 extensions: old profiles parse byte-for-byte as before.
+  fontFamily:z.string().trim().min(1).max(80).regex(/^[\p{L}\p{M}\p{N} ._-]+$/u).optional(),
+  margin:z.number().int().min(0).max(48).optional(),
+  letterSpacing:z.number().min(-.03).max(.16).optional(),
+  wordSpacing:z.number().min(0).max(.4).optional(),
+  paragraphSpacing:z.number().min(0).max(2).optional(),
+  alignment:z.enum(['start','center','justify']).optional()
 });
 export const appearanceProfile=z.object({
   version:z.literal(1),
@@ -30,6 +37,14 @@ export type AppearancePreset=z.infer<typeof appearancePreset>;
 export type AppearanceProfile=z.infer<typeof appearanceProfile>;
 export type FontName=AppearancePreset['font'];
 export const maxAppearanceBytes=14_000;
+export function appearanceFamily(layout:Pick<AppearancePreset,'font'|'fontFamily'>,preview=false){
+  const named=layout.fontFamily;
+  if(named&&/^[\p{L}\p{M}\p{N} ._-]{1,80}$/u.test(named))return '"'+named+'", '+(appearanceFonts[layout.font].family||appearanceFonts.default.preview);
+  return preview?appearanceFonts[layout.font].preview:appearanceFonts[layout.font].family;
+}
+export const availableFontFamilies=[
+  'Arial','Arial Nova','Arial Rounded MT Bold','Aptos','Aptos Display','Aptos Narrow','Bahnschrift','Baskerville','Book Antiqua','Bookman Old Style','Calibri','Cambria','Candara','Century Gothic','Charter','Comic Sans MS','Consolas','Constantia','Corbel','Courier New','DejaVu Sans','DejaVu Serif','Didot','Franklin Gothic Medium','Garamond','Geneva','Georgia','Gill Sans','Helvetica','Helvetica Neue','Hoefler Text','IBM Plex Mono','IBM Plex Serif','Inter','Lucida Bright','Lucida Console','Lucida Grande','Lucida Sans Unicode','Menlo','Microsoft Sans Serif','Nirmala UI','Noto Sans','Noto Serif','Palatino','Palatino Linotype','Roboto','Roboto Slab','Segoe UI','Sitka Text','Tahoma','Times New Roman','Trebuchet MS','Verdana'
+] as const;
 
 export function cleanColor(input:string){
   const value=input.trim().toLowerCase().replace(/^#/,'');

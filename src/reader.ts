@@ -430,6 +430,7 @@ async function pdf(file:File,pos:Position,host:Host):Promise<View>{
     return result;
   }
   const chosen=(entry:Rendered)=>!host.originalPdf()&&host.theme()!==themes.light?host.theme():undefined;
+  const paletteIdentity=(theme:Theme|undefined)=>theme?JSON.stringify([theme.page,theme.ink]):'Original';
   function announce(mode:string){
     sheet.dataset.pdfColors=mode==='theme'||mode==='mixed'?'theme':'original';
     sheet.dataset.pdfPalette=mode;
@@ -457,19 +458,19 @@ async function pdf(file:File,pos:Position,host:Host):Promise<View>{
       }
       return theme?'protected':'original';
     });
-    return {canvas,task,key:theme?.label??'Original',ready};
+    return {canvas,task,key:paletteIdentity(theme),ready};
   }
   const recolor=()=>{
     const entry=visible;
     if(rendering||!entry)return;
     const theme=chosen(entry);
     paletteJob?.cancel();paletteJob=undefined;
-    if(entry.key===(theme?.label??'Original'))return;
+    if(entry.key===(paletteIdentity(theme)))return;
     // A protected page is painted from the original PDF in either setting.
     // Don't redraw its photo/scanned pixels merely to change the notice.
     if(entry.plan.kind==='original'||entry.mode==='protected'){
       entry.plan={kind:'original',images:0};
-      entry.key=theme?.label??'Original';
+      entry.key=paletteIdentity(theme);
       entry.mode=theme?'protected':'original';
       announce(entry.mode);
       return;

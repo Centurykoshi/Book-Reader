@@ -61,17 +61,18 @@ try{
   await setText(page,'#appearance-ink-hex','#222222');
   assert.match(await page.locator('#appearance-contrast').textContent(),/Low contrast/);
   await page.locator('#appearance-contrast-fix').click();
-  assert.match(await page.locator('#appearance-contrast').textContent(),/Good contrast/);
+  assert(await page.locator('#appearance-contrast').isHidden());
   await page.locator('#appearance-fonts input[value=mono]').check();
   await setRange(page,'#appearance-size',24);
   await page.locator('.appearance-advanced summary').click();
-  assert.equal(await page.locator('#appearance #epub-rustle').count(),0);
-  const sound=page.getByRole('checkbox',{name:/Page-turn sound/});
-  await sound.waitFor({state:'visible'});
-  await sound.uncheck();
-  assert(!await sound.isChecked());
+  assert.equal(await page.locator('#appearance #epub-rustle').count(),1);
   await setRange(page,'#appearance-spacing',1.85);
   await setRange(page,'#appearance-measure',57);
+  await setRange(page,'#appearance-margin',12);
+  await setRange(page,'#appearance-letter',.04);
+  await setRange(page,'#appearance-word',.12);
+  await setRange(page,'#appearance-paragraph',1.2);
+  await page.locator('#appearance-alignment').selectOption('justify');
   const live=await page.locator('#appearance-preview').evaluate(el=>{
     const css=getComputedStyle(el);return [css.backgroundColor,css.color,css.fontSize,css.fontFamily,css.lineHeight];
   });
@@ -80,17 +81,24 @@ try{
   await page.locator('#appearance-save').click();
   assert.equal(await page.locator('#appearance-custom').count(),1);
   await active(page,'Evening ink');
+  const sound=page.getByRole('checkbox',{name:/Page-turn sound/});await sound.waitFor({state:'visible'});await sound.uncheck();assert(!await sound.isChecked());
   await page.reload();await active(page,'Evening ink');
   assert.equal(await page.evaluate(()=>localStorage.getItem('book-reader-epub-rustle-v1')),'muted');
   assert.equal(await page.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#202020');
+  const chrome=await page.evaluate(()=>{
+    const s=getComputedStyle(document.body);return {work:s.getPropertyValue('--work'),shell:s.getPropertyValue('--shell'),footer:s.getPropertyValue('--footer'),scheme:s.colorScheme,page:s.getPropertyValue('--page'),custom:document.body.hasAttribute('data-custom-appearance')};
+  });
+  assert.equal(chrome.page,'#202020');assert.equal(chrome.scheme,'dark');assert(chrome.custom);
+  assert.notEqual(chrome.work,'#e7d7b7');assert.notEqual(chrome.shell,'#392a20');assert.notEqual(chrome.footer,'#f5e8ce');
   await openBook(page);
   const epub=await page.evaluate(()=>{
     const view=document.querySelector('foliate-view');const docs=view.renderer.getContents();
     const doc=docs.find(entry=>entry.doc?.querySelector('p')).doc;
-    const s=doc.defaultView.getComputedStyle(doc.querySelector('p'));return [s.color,s.fontFamily,s.fontSize,s.lineHeight];
+    const s=doc.defaultView.getComputedStyle(doc.querySelector('p'));return [s.color,s.fontFamily,s.fontSize,s.lineHeight,s.letterSpacing,s.wordSpacing,s.textAlign,s.marginBlockEnd];
   });
-  assert.equal(epub[0],'rgb(255, 255, 255)');assert.match(epub[1],/monospace/);assert.equal(epub[2],'24px');
+  assert.equal(epub[0],'rgb(255, 255, 255)');assert.match(epub[1],/monospace/);assert.equal(epub[2],'24px');assert.equal(epub[4],'0.96px');assert.equal(epub[5],'2.88px');assert.equal(epub[6],'justify');
   if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
+  await page.locator('#appearance-saved summary').click();
   await page.getByRole('button',{name:'Edit Evening ink'}).click();
   assert.equal(await page.locator('#appearance-name').inputValue(),'Evening ink');
   await page.keyboard.press('Escape');
@@ -99,6 +107,7 @@ try{
   if(!await page.locator('#appearance').evaluate(el=>el.open))await page.locator('#theme').click();
   await page.locator('#theme-options input[value=sepia]').check();
   assert.equal(await page.locator('#surface').evaluate(el=>el.style.getPropertyValue('--page')),'#f3e5c8');
+  assert(await page.evaluate(()=>!document.body.hasAttribute('data-custom-appearance')&&document.body.style.getPropertyValue('--work')===''&&getComputedStyle(document.body).getPropertyValue('--work')==='#e7d7b7'));
   await g.close();
   console.log('Guest: modal focus/reload, contrast fix, exact EPUB type/color and built-in independence.');
 
