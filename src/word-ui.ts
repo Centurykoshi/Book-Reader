@@ -1,4 +1,6 @@
 import {scoped} from './shelf';
+import {createVocabularySync} from './vocabulary-sync';
+import {vocabularyIdentity,vocabularyMeaning} from './vocabulary-model';
 import { classifyText,lookup,lookupPassage,type Sense,type Definition } from './dictionary';
 import type { Book,Position,PdfRect } from './store';
 import { anchorBoxes,fitPopup,lookupRoom,makeSettler,sameRange,visualWindow,type SelectionAnchor } from './inline-lookup';
@@ -22,6 +24,10 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
   const caret=buildEl('span',undefined,'dictionary-caret');caret.hidden=true;caret.setAttribute('aria-hidden','true');
   document.body.append(panel,caret,announcement);
   let controller:AbortController|undefined,generation=0,frameRequest=0;
+  let showingSaved=false;
+  const vocab=createVocabularySync(loadSaved,()=>{if(showingSaved&&!panel.hidden)savedList(false);});
+  void vocab.refresh();
+  const identityFor=(item:Saved):string=>{const parsed=vocabularyMeaning.safeParse({term:item?.term,sense:item?.sense,separateHindi:item?.separateHindi??[]});return parsed.success?vocabularyIdentity(parsed.data):'legacy:'+JSON.stringify([item?.stored,item?.id,item?.word,item?.sense?.definition]);};
   let from:HTMLElement|undefined;
   let interactingUntil=0,dismissed:SelectionAnchor|undefined;
   const bound=new WeakSet<Document>();
@@ -31,6 +37,7 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
     controller?.abort();++generation;panel.hidden=caret.hidden=true;panel.style.visibility='';announcement.textContent='';marksUI.hide();
   }});
   function reset(restore=false){
+    showingSaved=false;
     const source=settle.current();if(source)dismissed=source;
     if(restore&&panel.contains(document.activeElement)){
       if(panel.dataset.mode==='inline')args.viewport.focus({preventScroll:true});
@@ -87,6 +94,7 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
     frameRequest=requestAnimationFrame(()=>{frameRequest=0;const s=settle.current();if(s)move(s);});
   }
   function start(title:string,subtitle:string,source?:Snap){
+    showingSaved=false;
     const restore=panel.contains(document.activeElement);
     if(!source){panel.removeAttribute('style');caret.hidden=true;}
     panel.dataset.mode=source?'inline':'settings';delete panel.dataset.details;
@@ -123,17 +131,17 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
   }
   function save(s:Sense,source:Snap,meaning:Definition){
     const list=loadSaved();
-    const existing=list.findIndex(x=>x.id===source.id&&x.word===source.word&&x.sense.definition===s.definition&&x.passage===source.passage);
+    const existing=list.findIndex(x=>x?.id===source.id&&x.word===source.word&&x.sense?.definition===s.definition&&x.passage===source.passage);
     if(existing>=0){
       const old=list[existing].place;
       if((source.place.pdfRects?.length&&!old?.pdfRects?.length)||(source.place.cfi&&!old?.cfi)){
         list[existing]={...list[existing],place:source.place};
-        return persist(list);
+        const ok=persist(list);if(ok)void vocab.save(list[existing]);return ok;
       }
-      return true;
+      void vocab.save(list[existing]);return true;
     }
     const record:Saved={book:source.book,id:source.id,word:source.word,term:meaning.term,passage:source.passage,place:source.place,sense:s,stored:Date.now(),separateHindi:meaning.hi};
-    return persist([record,...list].slice(0,500));
+    const ok=persist([record,...list].slice(0,500));if(ok)void vocab.save(record);return ok;
   }
   function saveButton(s:Sense,source:Snap,result:Definition,primary=false){
     const button=createButton(primary?'Save':'Save meaning',()=>{
@@ -337,22 +345,31 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
       (typeof place.cfi==='string'&&place.cfi.startsWith('epubcfi(')&&place.cfi.length<5000)||
       (typeof place.fraction==='number'&&Number.isFinite(place.fraction)&&place.fraction>=0&&place.fraction<=1));
   }
-  function savedList(){
+  function savedList(refresh=true){
     from=document.activeElement instanceof HTMLElement&&!panel.contains(document.activeElement)?document.activeElement:args.button;
     reset();
     const body=start('Saved meanings','');
-    panel.focus({preventScroll:true});
-
-    const entries=loadSaved();
+    panel.focus({preventScroll:true});showingSaved=true;
+    const local=loadSaved();
+    const entries:Saved[]=vocab.enabled?Array.from(new Map(local.filter(x=>vocab.visible(x)).map(x=>[identityFor(x),x])).values()):local;
+    if(vocab.enabled){
+      const found=new Set(entries.map(identityFor));
+      for(const v of vocab.remote()){if(found.has(vocabularyIdentity(v)))continue;entries.push({word:v.term,term:v.term,passage:'',book:'',id:'',place:{},sense:v.sense,stored:v.at,separateHindi:v.separateHindi});}
+      body.append(buildEl('p',vocab.status(),'dictionary-muted'));
+      if(refresh)void vocab.refresh();
+    }
     if(!entries.length)body.append(buildEl('p','No saved meanings yet. Select a word; when the dictionary opens, choose Save meaning.','dictionary-muted'));
     for(const item of entries){
+      const valid=vocabularyMeaning.safeParse({term:item?.term,sense:item?.sense,separateHindi:item?.separateHindi??[]});
+      if(!valid.success){const old=buildEl('div',undefined,'dictionary-muted');old.append(buildEl('strong',item?.word||item?.term||'Older saved meaning'),buildEl('p',item?.sense?.definition||'This older local entry has no readable definition.'));body.append(old);continue;}
       const box=detail(item.sense);
       box.prepend(buildEl('strong',item.word,'dictionary-entry'));
-      box.append(buildEl('p',item.book+' · '+item.passage,'dictionary-muted'));
+      if(item.book)box.append(buildEl('p',item.book+' · '+item.passage,'dictionary-muted'));
+      else box.append(buildEl('p','Saved to your dictionary','dictionary-muted'));
       if(item.separateHindi?.length)box.append(buildEl('p','Hindi word equivalents: '+item.separateHindi.join(' · '),'dictionary-muted'));
       links(box,item.term,item.sense.source==='Wiktionary'?'online':'offline');
       const activeBook=args.book(item.id), place=item.place;
-      const note= !activeBook ? 'The original book is no longer in this library.' :
+      const note= !item.id ? 'This meaning syncs without its original book or passage.' : !activeBook ? 'The original book is no longer in this library.' :
         !usableLocation(place) ? 'This older entry has no known saved location.' :
         place.page&&!place.pdfRects?.length ? 'Opens the saved page. This entry did not record the exact word position.' :
         !place.page&&!place.cfi ? 'Opens near the saved passage.' : '';
@@ -368,12 +385,12 @@ export function wordUI(args:{surface:HTMLElement;viewport:HTMLElement;marks:Mark
         open.setAttribute('aria-describedby',help.id);
         box.append(help);
       }
-      box.append(open);
-      box.append(createButton('Remove',()=>{if(persist(loadSaved().filter(x=>x.stored!==item.stored)))savedList();},'dictionary-save'));body.append(box);
+      if(item.id)box.append(open);
+      box.append(createButton('Remove',()=>{if(vocab.enabled){void vocab.remove(item);savedList(false);}else if(persist(loadSaved().filter(x=>x.stored!==item.stored)))savedList(false);},'dictionary-save'));body.append(box);
     }
   }
-  args.button.onclick=savedList;
-  args.libraryButton.onclick=savedList;
+  args.button.onclick=()=>savedList();
+  args.libraryButton.onclick=()=>savedList();
   window.visualViewport?.addEventListener('resize',queueMove);
   window.visualViewport?.addEventListener('scroll',queueMove);
   bind(document);

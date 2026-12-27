@@ -7,6 +7,7 @@ function installApi(server:{middlewares:Connect.Server,config:{mode:string}}){
     if(!req.url?.startsWith('/api/'))return next()
     const path=req.url.split('?')[0];
     const route=path==='/api/shelf'?import('./server/shelf-entry'):
+      path==='/api/vocabulary'?import('./server/vocabulary-entry'):
       path==='/api/appearance'?import('./server/appearance-entry'):
       req.url.startsWith('/api/auth/')?import('./server/entry'):import('./server/books')
     void route.then(m=>m.default(req,res)).catch((err)=>{

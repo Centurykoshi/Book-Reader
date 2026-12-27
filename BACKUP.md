@@ -18,7 +18,7 @@ Deploy the project root including api/ to a Node-capable host such as Vercel. A 
 
 ## Reader behavior
 
-Sign in from the library footer. EPUB and PDF titles and reading progress sync using exact file-content identity; the book bytes remain on your device. On another device choose **Add file on this device** and select the same original file, even renamed. New full-file uploads are disabled. Existing cloud file backups can still be restored or deleted. Notes, highlights and dictionary meanings remain local to the device. Local deletion and cloud deletion are independent.
+Sign in from the library footer. New book files stay on the importing device regardless of cloud backup size. EPUB/PDF titles and reading position are synced using exact file identity; saved dictionary words and meanings sync independently across devices. On another device choose **Add file on this device** and select the matching original file, including a renamed copy. Existing cloud copies can still be restored or deleted. New full-file uploads are disabled. Notes, highlights, book files and original saved-meaning passage locations remain local. An additive `prisma/vocabulary.sql` creates the owner-scoped dictionary after `prisma/auth.sql`; apply it to an authorized database only.
 
 Guest data remains in the original guest shelf. Signed-in books, notes and saved words use separate browser storage per account. Sign in again to regain access to the local shelf after logout. If the session cannot be verified at startup the app opens the guest shelf. A loaded reader can keep working offline. Notes and annotations do not sync. Browser storage is not encrypted or protected from a person with access to the browser profile.
 

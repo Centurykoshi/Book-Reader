@@ -1,6 +1,6 @@
 # Luma Book Reader
 
-Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Book files, notes, highlights and saved meanings stay in the browser you used to import the book. Signed-in EPUB/PDF shelf titles and reading positions sync to your account. See BACKUP.md for account setup and existing file backups.
+Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Book files, notes, highlights and original saved-meaning locations stay in the browser. Signed-in titles, reading progress and dictionary meanings sync without book files. See BACKUP.md for account setup and restore of existing file backups.
 
 [Open Luma Book Reader](https://bookwarmlight.vercel.app/)
 

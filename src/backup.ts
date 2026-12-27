@@ -109,7 +109,7 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
     mode.onclick=()=>{
       signup=!signup
       title.textContent=signup?'Create your account':'Welcome back'
-      identity.textContent=signup?'Keep a private shelf of your favorite books.':'Sign in to sync EPUB and PDF titles and reading progress.'
+      identity.textContent=signup?'Keep a private shelf of your favorite books.':'Sign in to sync titles, reading progress and saved dictionary meanings.'
       mode.textContent=signup?'Sign in':'Create account'
       dialog.querySelector('.auth-switch span')!.textContent=signup?'Already have an account?':'New to Luma?'
       submit.textContent=signup?'Create account':'Sign in'
