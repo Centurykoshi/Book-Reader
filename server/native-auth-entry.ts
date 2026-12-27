@@ -1,4 +1,3 @@
-import {db,session} from './auth.js';
 import {createHmac} from 'node:crypto';
 import {isIP} from 'node:net';
 import {nativeBridgeEnabled} from './native-auth-model.js';
@@ -7,13 +6,17 @@ import type {IncomingMessage,ServerResponse} from 'node:http';
 import {NativeAuthStore,type NativeSql} from './native-auth-store.js';
 import {nativeAuthRoute} from './native-auth-route.js';
 
+// The ordinary web auth module opens the Prisma adapter and validates server
+// environment on import. Never initialize it on previews, unknown hosts or
+// unauthenticated/invalid requests that can be rejected without a database.
+const loadAuth=()=>import('./auth.js');
 // Raw SQL is static and reviewed; every input is a bound positional value.
 export const nativeDb:NativeSql={
-  query:<T extends object>(sql:string,values:readonly unknown[]=[])=>db.$queryRawUnsafe<T[]>(sql,...values),
-  transaction:<T>(work:(tx:NativeSql)=>Promise<T>)=>db.$transaction(tx=>work({
+  query:async <T extends object>(sql:string,values:readonly unknown[]=[])=>{const {db}=await loadAuth();return db.$queryRawUnsafe<T[]>(sql,...values);},
+  transaction:async <T>(work:(tx:NativeSql)=>Promise<T>)=>{const {db}=await loadAuth();return db.$transaction(tx=>work({
     query:<R extends object>(sql:string,values:readonly unknown[]=[])=>tx.$queryRawUnsafe<R[]>(sql,...values),
     transaction:async()=>{throw Error('Nested native transaction not supported');}
-  }))
+  }));}
 };
 export const nativeStore=new NativeAuthStore(nativeDb);
 // Native authorization is explicitly isolated to the canonical existing production origin.
@@ -34,6 +37,7 @@ export default async function handler(req:IncomingMessage,res:ServerResponse){
     res.end(JSON.stringify({code:'NATIVE_AUTH_UNAVAILABLE'}));return;
   }
   return nativeAuthRoute(req,res,nativeStore,async req=>{
+    const {session}=await loadAuth();
     const s=await session(req);
     return s?.user&&s.session?.id?{id:s.user.id,email:s.user.email,sessionId:s.session.id}:null;
   },rateKey);
