@@ -42,7 +42,17 @@ export async function nativeAuthRoute(req:IncomingMessage,res:ServerResponse,sto
     const u=new URL(req.url??'',nativeOrigin),m=/^\/api\/native-auth\/(start|authorize|exchange|refresh|session|revoke)$/.exec(u.pathname);
     if(u.origin!==nativeOrigin||!m||u.hash)return json(res,404,{code:'UNKNOWN_NATIVE_ROUTE'});
     const route=m[1];
-    if(!(route==='authorize'&&req.method==='GET')&&u.search)return json(res,400,{code:'UNEXPECTED_QUERY'});
+    // Vercel's dynamic [action] function may append its route parameter to
+    // req.url. It is only routing metadata: the allowlisted path remains
+    // authoritative. Consume exactly one identical value, never duplicates,
+    // mismatches, credentials, or other unexpected query keys.
+    const actions=u.searchParams.getAll('action');
+    if(actions.length>1||(actions.length===1&&actions[0]!==route))return json(res,400,{code:'UNEXPECTED_QUERY'});
+    u.searchParams.delete('action');
+    if(route==='authorize'&&req.method==='GET'){
+      if(u.searchParams.getAll('flowId').length>1||[...u.searchParams.keys()].some(k=>k!=='flowId'))
+        return json(res,400,{code:'UNEXPECTED_QUERY'});
+    }else if(u.search)return json(res,400,{code:'UNEXPECTED_QUERY'});
     if(route==='authorize'){
       if(req.headers.authorization!==undefined)return json(res,400,{code:'MIXED_AUTH'});
       if(req.method==='GET'){
