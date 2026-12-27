@@ -595,6 +595,10 @@ class _LumaShellState extends State<LumaShell> {
             right: 1,
             top: 1,
             child: PopupMenuButton<String>(
+              // Flutter calls the current widget.onSelected after the menu
+              // Future returns. Dispose this state on account lifetime change
+              // so an old open menu cannot call a newly scoped callback.
+              key: ValueKey((s.accountScope, s.signedIn, b.id)),
               tooltip: 'Book actions',
               padding: EdgeInsets.zero,
               color: p.shell,

@@ -22,10 +22,13 @@ const browser=await chromium.launch({headless:true,executablePath,args:['--no-sa
 try{
  const context=await browser.newContext({viewport:{width:1170,height:720},offline:true});
  const page=await context.newPage(),token='1'.repeat(32),events=[],errors=[],external=[];
- page.on('pageerror',e=>errors.push(String(e)));
+ const sanitize=value=>String(value).replace(/(?:blob:|file:|https?:)[^\s"']+/gi,'[local/resource]').replace(/\b[a-f0-9]{32,}\b/gi,'[redacted]').slice(0,240);
+ const log=[];
+ page.on('pageerror',e=>{errors.push(sanitize(e));console.log('READER PAGE ERROR',sanitize(e));});
+ page.on('console',m=>{if(m.text().startsWith('LUMA_EPUB_TRACE')||m.type()==='error'||m.type()==='warning'){const line=sanitize(m.text());if(log.length<50)log.push(line);console.log('READER CONSOLE',m.type(),line);}});
  page.on('request',r=>{if(/^https?:/.test(r.url()))external.push(r.url());});
  await page.exposeFunction('__trustedEpubBridge',(handler,event)=>{
-  assert.equal(handler,'lumaEpubEvent');assert.equal(event.token,token);events.push(event);return true;
+  assert.equal(handler,'lumaEpubEvent');assert.equal(event.token,token);events.push(event);console.log('READER EVENT',event.type);return true;
  });
  // Loader must reject handing any bytes to a module without a native bridge.
  await page.goto(pathToFileURL(asset).href);
@@ -38,6 +41,19 @@ try{
  assert.equal(await page.evaluate(()=>window.lumaEpub.finish()),true);
  const deadline=Date.now()+22000;
  while(Date.now()<deadline&&!events.some(e=>e.type==='fixturePaint')&&!events.some(e=>e.type==='error'))await new Promise(r=>setTimeout(r,50));
+ if(!events.some(e=>e.type==='ready')){
+   const capability=await page.evaluate(async()=>{
+    const blob=URL.createObjectURL(new Blob(['<!doctype html><p>Local inert control</p>'],{type:'text/html'}));
+    let fetched=false,loaded=false,sameOrigin=false,bodyPresent=false,fetchError=null;
+    try{fetched=(await (await fetch(blob)).text()).includes('Local inert control');}catch(e){fetchError=e.name;}
+    const f=document.createElement('iframe');f.setAttribute('sandbox','allow-same-origin');
+    const done=new Promise(r=>{f.addEventListener('load',()=>{loaded=true;r();},{once:true});setTimeout(r,1500);});
+    f.src=blob;document.body.append(f);await done;
+    try{sameOrigin=Boolean(f.contentDocument);bodyPresent=f.contentDocument?.body?.textContent.includes('Local inert control')===true;}catch{}
+    f.remove();URL.revokeObjectURL(blob);return {fetched,loaded,sameOrigin,bodyPresent,fetchError};
+   }).catch(e=>({controlError:sanitize(e)}));
+   console.log('READER_DIAG_SUMMARY',JSON.stringify({events:events.map(e=>e.type),errors,log,externalRequests:external.length,capability,frameSchemes:page.frames().map(f=>f.url().split(':',1)[0])}));
+ }
  assert.ok(events.some(e=>e.type==='ready'&&e.sections===1&&e.fixed===false&&e.positionIntent===1),'real reader ready');
  assert.ok(events.some(e=>e.type==='position'&&e.cfi?.startsWith('epubcfi(')&&e.userMoved===false),'real initial CFI relocation');
  assert.ok(events.some(e=>e.type==='fixturePaint'&&e.visible===true),'actual visible synthetic text range');

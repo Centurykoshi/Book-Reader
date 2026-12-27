@@ -29,6 +29,23 @@ import { PositionIntent } from './position-intent.mjs';
 let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
 let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false;
 const positionIntent=new PositionIntent();
+let tracePhase='not-started';
+function trace(phase){if(!hostedFixtureProbe)return;tracePhase=phase;console.info('LUMA_EPUB_TRACE '+phase);}
+function traceError(error){
+ if(!hostedFixtureProbe)return;
+ const name=typeof error?.name==='string'&&/^[A-Za-z]{1,40}$/.test(error.name)?error.name:'Error';
+ console.info('LUMA_EPUB_TRACE failure-after '+tracePhase+' '+name);
+}
+function bindCspTrace(doc){
+ // Only known synthetic hosted probes. Fixed directive and resource scheme,
+ // never raw URLs, paths, user text or tokens.
+ if(!hostedFixtureProbe)return;
+ doc.addEventListener('securitypolicyviolation',e=>{
+  const directive=String(e.effectiveDirective||'').replace(/[^a-z-]/g,'').slice(0,40);
+  const scheme=String(e.blockedURI||'').split(':',1)[0];
+  console.info('LUMA_EPUB_TRACE CSP '+directive+' '+(['blob','data','file','http','https','inline','eval','wasm-eval'].includes(scheme)?scheme:'other'));
+ });
+}
 let rawRelocationReason=null;
 const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let nav=[],draining=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
@@ -178,13 +195,18 @@ function wrapSections(b){
     const original=section.load.bind(section), unload=section.unload?.bind(section);
     section.load=()=>{
       if(!sanitizedURLs.has(section)) sanitizedURLs.set(section,(async()=>{
+        trace('section-loader-start');
         const url=await original();
+        trace('section-loader-returned');
         if(typeof url!=='string'||!url.startsWith('blob:'))throw Error('Section not local.');
+        trace('section-blob-fetch');
         const raw=await(await fetch(url)).text();
+        trace('section-blob-read');
         const cleaned=DOMPurify.sanitize(raw,cleanOpts);
         const csp='<meta http-equiv="Content-Security-Policy" content="'+sectionPolicy+'">';
         const html=/<head\b[^>]*>/i.test(cleaned)?cleaned.replace(/<head\b[^>]*>/i,m=>m+csp):csp+cleaned;
-        return URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+        const cleanUrl=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+        trace('section-sanitized-blob-created');return cleanUrl;
       })());
       return sanitizedURLs.get(section);
     };
@@ -291,8 +313,8 @@ async function finish(){
   try{
     const file=new File(chunks,'book.epub',{type:'application/epub+zip'});
     chunks=[];
-    await validateEpub(file);
-    book=await makeBook(file);
+    trace('zip-preflight-start');await validateEpub(file);trace('zip-preflight-pass');
+    trace('makeBook-start');book=await makeBook(file);trace('makeBook-pass');
     if(!book.sections?.length)throw Error('This EPUB has no readable sections.');
     wrapSections(book);
     const v=document.createElement('foliate-view');
@@ -302,6 +324,8 @@ async function finish(){
     v.addEventListener('load',e=>{
       const {doc,index}=e.detail;
       loadedSection=Boolean(doc?.body);
+      trace(loadedSection?'actual-chapter-document-loaded':'chapter-document-unavailable');
+      if(doc)bindCspTrace(doc);
       bindSelection(doc,index);
       if(v.isFixedLayout) {
         lastPosition={page:index+1,fraction:book.sections.length>1?index/(book.sections.length-1):1,cfi:v.getCFI(index),chapter:null};
@@ -309,30 +333,30 @@ async function finish(){
       }
     });
     v.addEventListener('relocate',progress);
-    await v.open(book);
+    trace('view-open-start');await v.open(book);trace('view-open-pass');
     if(!v.isFixedLayout)v.renderer?.setAttribute('data-luma-epub-turn','');
     // Foliate view's public relocate omits raw reason. Capture the original
     // renderer event before its regular listener synchronously emits view
     // relocate, so resize/anchor and selection events stay non-user.
     v.renderer.addEventListener('relocate',e=>{rawRelocationReason=e.detail?.reason??null;},true);
     bindMovement(v.renderer);
-    theme(config);
+    theme(config);trace('theme-applied');
     try{
       const cfi=typeof position.cfi==='string'&&position.cfi.startsWith('epubcfi(')?position.cfi:null;
       const page=v.isFixedLayout&&Number.isInteger(position.page)&&position.page>0?Math.min(position.page-1,book.sections.length-1):null;
       const loc=cfi??page??(position.fraction>0?{fraction:bound(position.fraction,0,.999999,0)}:null);
-      await v.init({lastLocation:loc,showTextStart:true});
-    }catch{await v.init({showTextStart:true});}
+      trace('initial-location-start');await v.init({lastLocation:loc,showTextStart:true});trace('initial-location-pass');
+    }catch(error){traceError(error);trace('initial-fallback-start');await v.init({showTextStart:true});trace('initial-fallback-pass');}
     if(!loadedSection)throw Error('No readable chapter loaded.');
     ready=true;
     syncSpread();touchPolicy();
     if(!reduced()){preloadStPageFlip();rustle.preload();scheduleWarm();}
     positionIntent.start(lastPosition);
-    emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
-    if(lastPosition)emit('position',{...lastPosition,userMoved:false});
+    trace('ready-emitting');emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
+    if(lastPosition){trace('initial-position-emitting');emit('position',{...lastPosition,userMoved:false});}
     scheduleHostedFixturePaint(v);
   }catch(e){
-    close();document.querySelector('#content').replaceChildren();
+    traceError(e);close();document.querySelector('#content').replaceChildren();
     emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
   }finally{opening=false;}
 }
@@ -340,7 +364,7 @@ window.lumaEpub=Object.freeze({
   begin(t,count,p,appearance,smoke=false){
     if(started||typeof t!=='string'||!/^[a-f0-9]{32}$/.test(t)||!Number.isSafeInteger(count)||count<=0||count>MAX_FILE)return false;
     if(typeof window.flutter_inappwebview?.callHandler!=='function')return false;
-    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;theme(appearance);return true;
+    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;bindCspTrace(document);trace('begin-accepted');theme(appearance);return true;
   },
   append(payload){
     if(!started||opening||ready||typeof payload!=='string'||payload.length>512*1024)return false;
