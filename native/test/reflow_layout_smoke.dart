@@ -119,7 +119,92 @@ void main() {
         hyphen.blocks.map((b) => b.text).join(' ').contains('long-term'),
     'hyphen lost',
   );
+  final formatted = layoutPdfLines(7, const [
+    ReflowLine('Chapter Three', 245, 365, 755, 21),
+    ReflowLine(
+      'The morning colors are changing across the whole garden.',
+      40,
+      550,
+      720,
+      12,
+    ),
+    ReflowLine(
+      'The painter studies them from the window of the studio.',
+      40,
+      550,
+      703,
+      12,
+    ),
+    ReflowLine(
+      'A sketch records the first pale shades upon the leaves.',
+      60,
+      550,
+      670,
+      12,
+    ),
+    ReflowLine(
+      'The ordinary book keeps the memory of the quiet day.',
+      40,
+      550,
+      653,
+      12,
+    ),
+    ReflowLine(
+      '"A little detail can change the whole picture',
+      85,
+      480,
+      620,
+      12,
+    ),
+    ReflowLine('when the artist pays close attention."', 85, 480, 603, 12),
+    ReflowLine('1. Collect a few colors for the painting.', 58, 500, 570, 12),
+    ReflowLine('and observe them in the ordinary room.', 75, 500, 553, 12),
+    ReflowLine('2. Draw the shape of the leaves.', 58, 500, 536, 12),
+    ReflowLine('Figure 1: Morning colors', 214, 390, 500, 9),
+    ReflowLine(
+      'The final painting is an observation of the passing light.',
+      40,
+      550,
+      465,
+      12,
+    ),
+    ReflowLine(
+      'The colors become warmer as the day goes on in the garden.',
+      40,
+      550,
+      448,
+      12,
+    ),
+  ], 612);
+  expect(formatted.supported, 'formatted text unexpectedly fixed');
+  expect(
+    formatted.blocks.first.heading && formatted.blocks.first.centered,
+    'measured chapter heading',
+  );
+  expect(
+    formatted.blocks.any(
+      (b) => b.indentEm >= 1 && b.text.startsWith('A sketch'),
+    ),
+    'indent lost',
+  );
+  expect(
+    formatted.blocks.any((b) => b.quote && b.text.contains('artist pays')),
+    'quoted passage not retained',
+  );
+  expect(
+    formatted.blocks.any(
+      (b) =>
+          b.list && b.text.startsWith('1.') && b.text.contains('ordinary room'),
+    ),
+    'list marker or continuation lost',
+  );
+  expect(
+    formatted.blocks.any(
+      (b) => b.caption && b.text == 'Figure 1: Morning colors',
+    ),
+    'explicit caption lost',
+  );
   print(
-    'Pure layout smoke: 8 assertions passed (prose headings, merged lines, paragraphs, source, synchronized/staggered columns, image and empty fallback, hyphen).',
+    'Pure layout smoke: 14 assertions passed (prose headings, merged lines, paragraphs, source, synchronized/staggered columns, image and empty fallback, hyphen, source indentation, quote, numbered list and caption).',
   );
 }

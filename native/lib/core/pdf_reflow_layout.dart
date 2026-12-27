@@ -4,8 +4,19 @@ import 'dart:math' as math;
 /// library identity. Unsupported pages keep their actual PDF representation.
 class ReflowBlock {
   final String text;
-  final bool heading;
-  const ReflowBlock(this.text, {this.heading = false});
+  final bool heading, centered, quote, list, caption;
+
+  /// Only measured source geometry; not guessed font weight or italic.
+  final double indentEm;
+  const ReflowBlock(
+    this.text, {
+    this.heading = false,
+    this.centered = false,
+    this.quote = false,
+    this.list = false,
+    this.caption = false,
+    this.indentEm = 0,
+  });
 }
 
 class ReflowPage {
@@ -129,8 +140,12 @@ ReflowPage layoutPdfLines(
     return original(
       'Page is primarily a title or label; original layout preserved.',
     );
-  final baseLeft = _median(prose.map((l) => l.left).toList(), 0);
-  final endRight = _median(prose.map((l) => l.right).toList(), pageWidth);
+  // Robust body margins: median may drift inward when a page has many
+  // intentionally indented quote/list lines. Quartiles keep that structure.
+  final leftMargins = prose.map((l) => l.left).toList()..sort();
+  final rightMargins = prose.map((l) => l.right).toList()..sort();
+  final baseLeft = leftMargins[(leftMargins.length - 1) ~/ 4];
+  final endRight = rightMargins[((rightMargins.length - 1) * 3) ~/ 4];
   final step = _median([
     for (var i = 1; i < merged.length; i++)
       if (merged[i - 1].y - merged[i].y > em * .4 &&
@@ -140,36 +155,101 @@ ReflowPage layoutPdfLines(
   final blocks = <ReflowBlock>[];
   ReflowLine? prev;
   String body = '';
-  bool prevWasBullet = false;
+  bool bodyList = false, bodyQuote = false;
+  double bodyIndent = 0;
+  bool captionLike(ReflowLine l) =>
+      RegExp(
+        r'^(?:figure|fig[.]|table|plate)\s+\d+[a-z]?(?:[. :–—]|$)',
+        caseSensitive: false,
+      ).hasMatch(l.text) &&
+      (l.height < em * .93 || l.right - l.left < pageWidth * .58);
+  bool openingQuote(String s) =>
+      s.startsWith('“') ||
+      s.startsWith('"') ||
+      s.startsWith('‘') ||
+      s.startsWith('«');
+  bool endingQuote(String s) =>
+      s.endsWith('”') || s.endsWith('"') || s.endsWith('’') || s.endsWith('»');
+  double indent(ReflowLine l) =>
+      ((l.left - baseLeft) / em).clamp(0, 4).toDouble();
+  bool centered(ReflowLine l) =>
+      ((l.left + l.right) / 2 - pageWidth * .5).abs() < em * 1.6;
   void flush() {
     if (body.isNotEmpty) {
-      blocks.add(ReflowBlock(body));
+      blocks.add(
+        ReflowBlock(
+          body,
+          list: bodyList,
+          quote: bodyQuote,
+          indentEm: bodyIndent,
+        ),
+      );
       body = '';
+      bodyList = false;
+      bodyQuote = false;
+      bodyIndent = 0;
     }
   }
 
   for (final l in merged) {
+    if (captionLike(l)) {
+      flush();
+      blocks.add(ReflowBlock(l.text, caption: true, centered: centered(l)));
+      prev = l;
+      continue;
+    }
     if (_heading(l, em, pageWidth)) {
       flush();
-      blocks.add(ReflowBlock(l.text, heading: true));
+      final chapter = RegExp(
+        r'^(chapter|part)\s+',
+        caseSensitive: false,
+      ).hasMatch(l.text);
+      blocks.add(
+        ReflowBlock(l.text, heading: true, centered: centered(l) || chapter),
+      );
       prev = l;
-      prevWasBullet = false;
       continue;
     }
     final bullet = _bullet(l.text);
     final indented = l.left > baseLeft + em * .7;
     final lastShort = prev != null && prev.right < endRight - em * 1.7;
+    final insetQuote = indented && l.right < endRight - em * .4;
+    // Only promote an unmistakably quoted and inset passage; plain prose
+    // first-line indents and dialogue remain prose.
+    final startsQuote = insetQuote && openingQuote(l.text);
+    final continuesQuote =
+        bodyQuote &&
+        prev != null &&
+        !endingQuote(prev.text.trim()) &&
+        insetQuote &&
+        (l.left - prev.left).abs() < em * .8 &&
+        prev.y - l.y < step * 1.6;
+    final continuesList =
+        bodyList &&
+        !bullet &&
+        prev != null &&
+        l.left >= baseLeft + bodyIndent * em - em * .3 &&
+        prev.y - l.y < step * 1.5;
     final split =
         prev != null &&
         (prev.y - l.y > step * 1.55 ||
-            (indented && l.left - prev.left > em * .7) ||
             bullet ||
-            prevWasBullet && l.left < prev.left ||
-            lastShort && RegExp(r'[.!?][”’"\)]?$').hasMatch(prev.text.trim()));
+            bodyQuote && !continuesQuote ||
+            startsQuote && !bodyQuote ||
+            bodyList && !continuesList ||
+            !continuesQuote &&
+                !continuesList &&
+                ((indented && l.left - prev.left > em * .7) ||
+                    lastShort &&
+                        RegExp(r'[.!?][”’"\)]?$').hasMatch(prev.text.trim())));
     if (split) flush();
+    if (body.isEmpty) {
+      bodyList = bullet;
+      bodyQuote = startsQuote;
+      bodyIndent = indent(l);
+    }
     body = _join(body, l.text).trim();
     prev = l;
-    prevWasBullet = bullet;
   }
   flush();
   return ReflowPage(sourcePage, List.unmodifiable(blocks));

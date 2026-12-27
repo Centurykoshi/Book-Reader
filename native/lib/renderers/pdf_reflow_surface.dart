@@ -416,7 +416,9 @@ class _ReflowCellState extends State<_ReflowCell> {
         height: math.max(300, MediaQuery.sizeOf(context).height * .7),
         child: Center(child: Text('Preparing source page ${widget.page}…')),
       );
-    final margin = (a.margin ?? 24).clamp(8, 72).toDouble();
+    final margin = (a.margin ?? 24)
+        .clamp(0, math.min(100, MediaQuery.sizeOf(context).width * .24))
+        .toDouble();
     final style = TextStyle(
       fontFamily: a.fontFamily.isEmpty ? null : a.fontFamily,
       fontSize: a.fontSize,
@@ -431,7 +433,7 @@ class _ReflowCellState extends State<_ReflowCell> {
       child: LayoutBuilder(
         builder: (context, box) {
           final available = math.max(80.0, box.maxWidth);
-          final width = math.min(available, math.max(180.0, a.contentWidth));
+          final width = math.min(available, math.max(80.0, a.contentWidth));
           return Center(
             child: ConstrainedBox(
               constraints: BoxConstraints(
@@ -464,17 +466,44 @@ class _ReflowCellState extends State<_ReflowCell> {
                       Padding(
                         padding: EdgeInsets.only(
                           bottom: (a.paragraphSpacing ?? .75) * a.fontSize,
+                          left: block.quote || block.list
+                              ? math.min(
+                                      3,
+                                      block.indentEm + (block.quote ? 1 : 0),
+                                    ) *
+                                    a.fontSize
+                              : 0,
+                          right: block.quote ? a.fontSize : 0,
                         ),
-                        child: Text(
-                          block.text,
-                          textAlign: block.heading
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              if (!block.heading &&
+                                  !block.quote &&
+                                  !block.list &&
+                                  !block.caption &&
+                                  block.indentEm >= .65)
+                                // Visual source first-line indent; no fabricated word.
+                                WidgetSpan(
+                                  child: SizedBox(
+                                    width: block.indentEm * a.fontSize,
+                                  ),
+                                ),
+                              TextSpan(text: block.text),
+                            ],
+                          ),
+                          textAlign: block.centered
                               ? TextAlign.center
+                              : block.heading || block.list
+                              ? TextAlign.start
                               : _align(a),
                           style: block.heading
                               ? style.copyWith(
                                   fontSize: a.fontSize * 1.35,
                                   fontWeight: FontWeight.w600,
                                 )
+                              : block.caption
+                              ? style.copyWith(fontSize: a.fontSize * .85)
                               : style,
                         ),
                       ),

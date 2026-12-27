@@ -36,7 +36,17 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
     if (count < 1) return;
     final fraction = count == 1 ? 1.0 : (page - 1) / (count - 1);
     await widget.session.setPosition(
-      ReaderPosition(page: page, fraction: fraction, pageCount: count),
+      ReaderPosition(
+        page: page,
+        fraction: fraction,
+        pageCount: count,
+        // Same source page retains the locally saved reflow anchor when the
+        // user temporarily views Original. Moving to another original page
+        // intentionally starts that page's reflow at its beginning.
+        pageOffset: widget.session.position.page == page
+            ? widget.session.position.pageOffset
+            : null,
+      ),
     );
   }
 

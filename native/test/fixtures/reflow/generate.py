@@ -51,6 +51,21 @@ cols=[]
 for i in range(6):
     cols.extend([line(52,710-i*17,f'Left column line {i+1} has text.'),line(330,710-i*17,f'Right column line {i+1} has text.')])
 pdf('columns.pdf',b''.join(cols))
+formatting=[
+ line(245,755,'Chapter Three',21),
+ line(40,720,'The morning colors are changing across the whole garden.'),
+ line(40,703,'The painter studies them from the window of the studio.'),
+ line(60,670,'A sketch records the first pale shades upon the leaves.'),
+ line(40,653,'The ordinary book keeps the memory of the quiet day.'),
+ line(85,620,'"A little detail can change the whole picture'),
+ line(85,603,'when the artist pays close attention."'),
+ line(58,570,'1. Collect a few colors for the painting.'),
+ line(75,553,'and observe them in the ordinary room.'),
+ line(58,536,'2. Draw the shape of the leaves.'),
+ line(214,500,'Figure 1: Morning colors',9),
+ line(40,465,'The final painting is an observation of the passing light.'),
+ line(40,448,'The colors become warmer as the day goes on in the garden.')]
+pdf('formatting.pdf',b''.join(formatting))
 pdf('image.pdf',b'q 450 0 0 480 72 160 cm /Im1 Do Q',bytes([210,120,80,80,120,210,80,160,80,245,230,180]))
 pdf('mixed.pdf',b''.join(prose)+b'q 100 0 0 90 72 460 cm /Im1 Do Q',bytes([210,120,80,80,120,210,80,160,80,245,230,180]))
 (root/'broken.pdf').write_bytes(b'%PDF-1.4\ntruncated')

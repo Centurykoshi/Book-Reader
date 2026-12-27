@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luma_book_reader_native/core/pdf_reflow.dart';
 import 'package:luma_book_reader_native/core/book.dart';
@@ -114,6 +116,14 @@ void main() {
   // mocked screenshots. The actual native PDFium runtime must be available.
   TestWidgetsFlutterBinding.ensureInitialized();
   test('actual local PDF extraction and source-page fallback', () async {
+    // The Flutter test host has no native path_provider plugin. pdfrx's
+    // documented cacheDirectoryPath is a real filesystem path; configure it
+    // directly, then initialize and exercise the actual native PDFium engine.
+    final cache = await Directory.systemTemp.createTemp('luma-pdfium-test-');
+    Pdfrx.cacheDirectoryPath = cache.path;
+    addTearDown(() async {
+      if (await cache.exists()) await cache.delete(recursive: true);
+    });
     await pdfrxFlutterInitialize();
     Future<PdfDocument> open(String name) =>
         PdfDocument.openFile('test/fixtures/reflow/$name.pdf');
@@ -156,6 +166,35 @@ void main() {
       expect(second.blocks.map((b) => b.text).join(' '), contains('long-term'));
     } finally {
       await two.dispose();
+    }
+    final formatting = await open('formatting');
+    try {
+      final p = await extractReflowPage(formatting.pages.first);
+      expect(p.supported, isTrue, reason: p.originalReason);
+      expect(p.blocks.first.heading, isTrue);
+      expect(
+        p.blocks.any((b) => b.indentEm >= .65 && b.text.startsWith('A sketch')),
+        isTrue,
+      );
+      expect(
+        p.blocks.any((b) => b.quote && b.text.contains('artist pays')),
+        isTrue,
+      );
+      expect(
+        p.blocks.any(
+          (b) =>
+              b.list &&
+              b.text.startsWith('1.') &&
+              b.text.contains('ordinary room'),
+        ),
+        isTrue,
+      );
+      expect(
+        p.blocks.any((b) => b.caption && b.text.contains('Figure 1')),
+        isTrue,
+      );
+    } finally {
+      await formatting.dispose();
     }
     await expectLater(open('broken'), throwsA(anything));
   });
