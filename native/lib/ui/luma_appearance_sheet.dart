@@ -274,6 +274,28 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                   child: const Text('Typography & layout'),
                 ),
               ],
+              if (capabilities.pageTurnEffects) ...[
+                Divider(color: p.line),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    'Page-turn sound',
+                    style: TextStyle(
+                      color: p.ink,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Play a paper rustle when you turn an EPUB page.',
+                    style: TextStyle(color: p.dim, fontSize: 11.5),
+                  ),
+                  value: initial.pageTurnSound,
+                  onChanged: (v) =>
+                      Navigator.pop(dialog, initial.copyWith(pageTurnSound: v)),
+                ),
+              ],
               if (capabilities.pdfReflow && setPdfMode != null) ...[
                 Divider(color: p.line),
                 Text(
@@ -324,6 +346,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
     ),
   );
   if (!context.mounted || selection == null) return null;
+  if (selection is LumaAppearance) return selection;
   if (selection == 'typography')
     return showLumaAppearance(context, initial, capabilities);
   if (selection == LumaThemeId.custom)

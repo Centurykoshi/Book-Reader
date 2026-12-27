@@ -1,5 +1,10 @@
 import DOMPurify from 'dompurify';
 import { makeBook } from 'foliate-js/view.js';
+import { captureEpubOutgoing } from './epub-outgoing-slide.ts';
+import { preloadStPageFlip,startStPageFlip } from './st-page-flip.ts';
+import { createEpubSwipe } from './epub-reading.ts';
+import { nativeRustle } from './native-rustle.mjs';
+import { shouldTurn } from './turn-intent.mjs';
 
 const MiB = 1024 * 1024, MAX_FILE = 150 * MiB;
 const sectionPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
@@ -25,6 +30,96 @@ let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=nul
 let lastPosition=null, selectionTimer=null, loadedSection=false;
 const positionIntent=new PositionIntent();
 let rawRelocationReason=null;
+const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
+let nav=[],draining=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
+const reduced=()=>motion.matches||config.reduceMotion===true;
+const zoomed=()=> (window.visualViewport?.scale??1)>1.025;
+const usable=()=>ready&&!reduced()&&!document.hidden&&!zoomed();
+const rustle=nativeRustle(()=>usable()&&config.pageTurnSound!==false);
+const turnSources=new WeakSet();
+function stopTurn(sound=true){if(sound)rustle.stop();const active=turnEffect;turnEffect=null;active?.dispose();}
+function clearWarm(){clearTimeout(warmTimer);warmTimer=0;warm?.page.dispose();warm=null;}
+function warmKey(){
+ const r=content.getBoundingClientRect(),p=lastPosition??{};
+ return [token,p.cfi,p.page,p.fraction,visualKey,Math.round(r.width),Math.round(r.height)].join('|');
+}
+function scheduleWarm(){
+ if(turnEffect||committed||draining||!usable()||!view){clearWarm();return;}
+ const key=warmKey();if(warm?.key===key)return;clearWarm();
+ warmTimer=setTimeout(()=>{warmTimer=0;if(key!==warmKey()||!usable()||!view||draining||turnEffect)return;
+   const page=captureEpubOutgoing(content);if(page)warm={key,page};},65);
+}
+function takeWarm(){const old=warm;warm=null;clearTimeout(warmTimer);warmTimer=0;
+ if(usable()&&old?.key===warmKey())return old.page;
+ old?.page.dispose();return usable()?captureEpubOutgoing(content):undefined;
+}
+function showTurn(direction,old){
+ if(!usable()){old?.dispose();return;}
+ stopTurn();
+ const effect=startStPageFlip(content,direction==='next',old,()=>rustle.commit(),()=>{
+   if(turnEffect===effect){stopTurn(false);scheduleWarm();}
+ });
+ if(effect)turnEffect=effect;else{old?.dispose();rustle.commit();}
+}
+function syncSpread(){if(view)view.toggleAttribute('data-spread',!view.isFixedLayout&&view.renderer?.heads?.length===2);}
+function touchPolicy(){
+ const active=ready&&!zoomed();content.style.touchAction=active?'pan-y pinch-zoom':'';
+ if(!active)swipe.reset();
+ for(const {doc} of (view?.renderer?.getContents?.()??[])){
+   if(doc?.documentElement)doc.documentElement.style.touchAction=active?'pan-y pinch-zoom':'';
+ }
+}
+const swipe=createEpubSwipe(direction=>{requestTurn(direction,null,false);});
+function bindTurnGestures(scope,doc){
+ if(turnSources.has(scope))return;turnSources.add(scope);
+ const allowed=()=>ready&&!!view&&!zoomed()&&(doc.defaultView?.visualViewport?.scale??1)<=1.025;
+ swipe.bind(scope,doc,allowed,()=>({top:content.scrollTop,left:content.scrollLeft+(view?.renderer?.scrollLeft??0)}),()=>view);
+ scope.addEventListener('pointerdown',e=>{if(e.isTrusted){stopTurn();rustle.prime(false);}}, {capture:true,passive:true});
+ scope.addEventListener('touchstart',e=>{if(e.isTrusted)rustle.prime(false);},{capture:true,passive:true});
+ scope.addEventListener('keydown',e=>{
+  if(!e.isTrusted||!allowed()||e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||e.isComposing)return;
+  const el=e.target;if(el?.closest?.('input,textarea,select,button,summary,a,[contenteditable]:not([contenteditable=false])'))return;
+  if(doc.getSelection()?.toString().trim())return;
+  if(!['ArrowLeft','PageUp','ArrowRight','PageDown'].includes(e.key))return;
+  e.preventDefault();e.stopPropagation();
+  const prev=e.key==='ArrowLeft'||e.key==='PageUp';requestTurn(prev?'prev':'next',null,false);
+ },true);
+}
+motion.addEventListener('change',()=>{if(reduced()){stopTurn();clearWarm();}else{preloadStPageFlip();scheduleWarm();}});
+window.visualViewport?.addEventListener('resize',()=>{stopTurn();clearWarm();touchPolicy();scheduleWarm();},{passive:true});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopTurn();clearWarm();}else scheduleWarm();});
+window.addEventListener('pagehide',()=>{stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();});
+bindTurnGestures(content,document);
+function requestTurn(action,arg,trustedNative=true){
+ if(!ready||!['prev','next','seek','cfi'].includes(action))return false;
+ if(action==='seek'&&(typeof arg!=='number'||!Number.isFinite(arg)))return false;
+ if(action==='cfi'&&(typeof arg!=='string'||!arg.startsWith('epubcfi(')||arg.length>4096))return false;
+ const directional=action==='prev'||action==='next';
+ if(directional){if(nav.length>=6)return false;rustle.prime(trustedNative);nav.push({action,arg});}
+ else nav=[{action,arg}];
+ const active=view;if(draining===active)return true;draining=active;
+ void (async()=>{
+  try{while(ready&&view===active&&nav.length){
+   const job=nav.shift();stopTurn();
+   const turn=job.action==='prev'||job.action==='next',before=lastPosition;
+   let outgoing=turn?takeWarm():undefined;
+   if(!turn)clearWarm();
+   committed=outgoing;
+   if(outgoing?.ready()){outgoing.root.classList.remove('epub-corner-staging');outgoing.sheet.classList.add('epub-outgoing-visible');}
+   positionIntent.beginCommand();
+   try{
+    if(job.action==='prev')await active.prev();else if(job.action==='next')await active.next();
+    else if(job.action==='seek'){const f=bound(job.arg,0,.999999,0);if(active.isFixedLayout)await active.goTo(Math.round(f*(book.sections.length-1)));else await active.goToFraction(f);}
+    else if(job.action==='cfi')await active.goTo(job.arg);
+   }catch(error){outgoing?.dispose();throw error;}
+   finally{positionIntent.endCommand();if(committed===outgoing)committed=null;}
+   if(view===active&&shouldTurn({ready,action:job.action,before,after:lastPosition,remaining:nav.length,disabled:!usable()}))showTurn(job.action,outgoing);
+   else outgoing?.dispose();
+  }}catch(_){if(ready&&view===active){nav=[];emit('error',{message:'This reading position could not be opened.'});}}
+  finally{if(draining===active)draining=null;if(view===active)scheduleWarm();}
+ })();
+ return true;
+}
 function emit(type,payload={}){
   if(!token)return;
   const data={token,type,...payload};
@@ -33,8 +128,15 @@ function emit(type,payload={}){
 const bound=(v,lo,hi,f)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):f;
 const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${(v&0xFFFFFF).toString(16).padStart(6,'0')}`:null;
 function theme(raw){
-  positionIntent.clearGesture();
+  const beforeReduced=reduced(),beforeSound=config.pageTurnSound;
   config=raw&&typeof raw==='object'?raw:{};
+  const key=JSON.stringify(['background','foreground','selection','fontFamily','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
+  const changed=visualKey!==key||themeAppliedView!==view;
+  if(config.pageTurnSound===false&&beforeSound!==false)rustle.stop();
+  if(reduced()){stopTurn();clearWarm();}
+  else if(beforeReduced){preloadStPageFlip();scheduleWarm();}
+  if(!changed)return true;
+  visualKey=key;themeAppliedView=view;positionIntent.clearGesture();stopTurn();clearWarm();
   const background=rgba(config.background)||'#fffef9', foreground=rgba(config.foreground)||'#202927', selection=rgba(config.selection)||'#e5c97f';
   const fonts={'Georgia':'Georgia,serif','Serif':'serif','Literata':'Georgia,serif','Merriweather':'Georgia,serif','sans-serif':'sans-serif','Sans Serif':'sans-serif','Arial':'Arial,sans-serif','System':'system-ui,sans-serif','Monospace':'monospace','OpenDyslexic':'sans-serif'};
   const selectedFont=typeof config.fontFamily==='string'?config.fontFamily.trim():'';
@@ -48,6 +150,7 @@ function theme(raw){
   const para=typeof config.paragraphSpacing==='number'?bound(config.paragraphSpacing,0,48,0):null;
   document.documentElement.style.backgroundColor=background;
   document.documentElement.style.color=foreground;
+  content.style.setProperty('--page',background);content.style.setProperty('--ink',foreground);
   if(!view)return true;
   if(!view.isFixedLayout){
     if(typeof config.margin==='number')view.renderer?.setAttribute('margin',String(bound(config.margin,0,100,26))+'px');
@@ -59,10 +162,10 @@ function theme(raw){
       body{font-size:${size}px!important;line-height:${line}!important;${extras}}
       ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:${selection}!important} img,svg{max-width:100%;height:auto}`);
   }
-  return true;
+  scheduleWarm();return true;
 }
 function close(){
-  ready=false;
+  ready=false;nav=[];swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
   if(selectionTimer)clearTimeout(selectionTimer);
   try{view?.close();}catch{}
   try{book?.destroy?.();}catch{}
@@ -110,7 +213,7 @@ function bindMovement(target){
   target.addEventListener('click',e=>{if(e.target?.closest?.('a[href]'))mark(e);},true);
 }
 function bindSelection(doc,index){
-  bindMovement(doc);
+  bindMovement(doc);bindTurnGestures(doc,doc);if(doc.documentElement)doc.documentElement.style.touchAction=ready&&!zoomed()?'pan-y pinch-zoom':'';touchPolicy();
   // No authored JS in the book runs. This listener belongs only to the trusted renderer.
   const selection=()=>{
     if(selectionTimer)clearTimeout(selectionTimer);
@@ -130,13 +233,13 @@ function bindSelection(doc,index){
   doc.addEventListener('auxclick',e=>{if(e.target?.closest?.('a'))e.preventDefault();},true);
 }
 function progress(e){
-  const d=e.detail||{};
+  syncSpread();const d=e.detail||{};
   const cfi=typeof d.cfi==='string'&&d.cfi.startsWith('epubcfi(')&&d.cfi.length<=4096?d.cfi:null;
   const chapter=typeof d.tocItem?.label==='string'?d.tocItem.label.slice(0,512):null;
   const fraction=bound(d.fraction,0,1,0);
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
   lastPosition={fraction,cfi,chapter,page:current};
-  if(ready)emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});
+  if(ready){emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});scheduleWarm();}
 }
 async function finish(){
   if(opening||ready||!started||bytes!==expected){emit('error',{message:'Incomplete book data.'});return;}
@@ -163,6 +266,7 @@ async function finish(){
     });
     v.addEventListener('relocate',progress);
     await v.open(book);
+    if(!v.isFixedLayout)v.renderer?.setAttribute('data-luma-epub-turn','');
     // Foliate view's public relocate omits raw reason. Capture the original
     // renderer event before its regular listener synchronously emits view
     // relocate, so resize/anchor and selection events stay non-user.
@@ -177,6 +281,8 @@ async function finish(){
     }catch{await v.init({showTextStart:true});}
     if(!loadedSection)throw Error('No readable chapter loaded.');
     ready=true;
+    syncSpread();touchPolicy();
+    if(!reduced()){preloadStPageFlip();rustle.preload();scheduleWarm();}
     positionIntent.start(lastPosition);
     emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
     if(lastPosition)emit('position',{...lastPosition,userMoved:false});
@@ -201,23 +307,6 @@ window.lumaEpub=Object.freeze({
   },
   finish(){void finish();return true;},
   theme,
-  command(action,arg){
-    if(!ready||!['prev','next','seek','cfi'].includes(action))return false;
-    if(action==='seek'&&(typeof arg!=='number'||!Number.isFinite(arg)))return false;
-    if(action==='cfi'&&(typeof arg!=='string'||!arg.startsWith('epubcfi(')||arg.length>4096))return false;
-    positionIntent.beginCommand();
-    const run=async()=>{
-      if(action==='prev')await view.prev();
-      else if(action==='next')await view.next();
-      else if(action==='seek'&&typeof arg==='number'&&Number.isFinite(arg)){
-        const f=bound(arg,0,.999999,0);
-        if(view.isFixedLayout)await view.goTo(Math.round(f*(book.sections.length-1)));
-        else await view.goToFraction(f);
-      }
-      else if(action==='cfi'&&typeof arg==='string'&&arg.startsWith('epubcfi(')&&arg.length<=4096)await view.goTo(arg);
-    };
-    void run().catch(()=>emit('error',{message:'This reading position could not be opened.'})).finally(()=>positionIntent.endCommand());
-    return true;
-  },
+  command(action,arg){return requestTurn(action,arg,true);},
   close(){close();return true;}
 });

@@ -125,6 +125,7 @@ class _EpubContentState extends State<_EpubContent>
   bool _started = false;
   bool _ready = false;
   bool _failed = false;
+  bool _reduceMotion = false;
   Timer? _deadline;
   String? _message;
   int _sections = 0;
@@ -260,7 +261,7 @@ class _EpubContentState extends State<_EpubContent>
         source:
             'window.lumaEpub.begin(${jsonEncode(_token)},$length,'
             '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
-            '${jsonEncode(widget.appearance.toJson())})',
+            '${jsonEncode(_appearancePayload())})',
       );
       if (!_trueResult(began))
         throw const FormatException('Book engine unavailable.');
@@ -321,28 +322,52 @@ class _EpubContentState extends State<_EpubContent>
   Future<void> seek(double fraction) =>
       fraction.isFinite ? _command('seek', fraction) : Future.value();
 
+  Map<String, dynamic> _appearancePayload() => {
+    ...widget.appearance.toJson(),
+    'reduceMotion': _reduceMotion,
+  };
+  void _sendTheme() {
+    final c = _controller;
+    if (!_started || _failed || c == null) return;
+    unawaited(
+      c
+          .evaluateJavascript(
+            source:
+                'window.lumaEpub.theme(${jsonEncode(_appearancePayload())})',
+          )
+          .then<void>((_) {}, onError: (Object _) {}),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (_reduceMotion != reduced) {
+      _reduceMotion = reduced;
+      _sendTheme();
+    }
+  }
+
   @override
   void didUpdateWidget(covariant _EpubContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_started && !_failed && oldWidget.appearance != widget.appearance) {
-      final c = _controller;
-      if (c != null) {
-        unawaited(
-          c
-              .evaluateJavascript(
-                source:
-                    'window.lumaEpub.theme(${jsonEncode(widget.appearance.toJson())})',
-              )
-              .then<void>((_) {}, onError: (Object _) {}),
-        );
-      }
-    }
+    if (jsonEncode(oldWidget.appearance.toJson()) !=
+        jsonEncode(widget.appearance.toJson()))
+      _sendTheme();
   }
 
   @override
   void dispose() {
     _deadline?.cancel();
     widget.session.detach(this);
+    final c = _controller;
+    if (c != null && _started)
+      unawaited(
+        c
+            .evaluateJavascript(source: 'window.lumaEpub.close()')
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
     super.dispose();
   }
 
@@ -366,7 +391,10 @@ class _EpubContentState extends State<_EpubContent>
           thirdPartyCookiesEnabled: false,
           cacheEnabled: false,
           incognito: true,
-          mediaPlaybackRequiresUserGesture: true,
+          // This WebView only loads the local trusted EPUB bundle. The only
+          // audio source is the embedded CC0 rustle, gated by actual user
+          // page navigation; authored chapter scripts/media stay blocked.
+          mediaPlaybackRequiresUserGesture: false,
           useHybridComposition: true,
         ),
         onWebViewCreated: (controller) {

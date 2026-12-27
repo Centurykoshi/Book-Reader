@@ -25,6 +25,7 @@ const _layoutDefaults = <String, Object?>{
   'alignment': 'bookDefault',
 };
 const _perDevice = {
+  'pageTurnSound',
   'primary',
   'selection',
   'pdfZoom',

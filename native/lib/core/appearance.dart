@@ -7,7 +7,7 @@ class ReaderAppearance {
   final double? margin, letterSpacing, wordSpacing, paragraphSpacing;
   final Color background, foreground, selection, highlight, customHighlight;
   final Color? primary;
-  final bool originalPdf;
+  final bool originalPdf, pageTurnSound;
   double get contentWidth => measure * fontSize * .55;
   const ReaderAppearance({
     this.theme = 'light',
@@ -28,6 +28,7 @@ class ReaderAppearance {
     this.highlight = const Color(0xffe5b744),
     this.customHighlight = const Color(0xffd8b6ee),
     this.originalPdf = true,
+    this.pageTurnSound = true,
   });
   Map<String, dynamic> toJson() => {
     'theme': theme,
@@ -48,6 +49,7 @@ class ReaderAppearance {
     'highlight': highlight.toARGB32(),
     'customHighlight': customHighlight.toARGB32(),
     'originalPdf': originalPdf,
+    'pageTurnSound': pageTurnSound,
   };
   factory ReaderAppearance.fromJson(Map<String, dynamic> x) {
     const d = ReaderAppearance();
@@ -84,13 +86,19 @@ class ReaderAppearance {
       originalPdf: x['originalPdf'] is bool
           ? x['originalPdf'] as bool
           : d.originalPdf,
+      pageTurnSound: x['pageTurnSound'] is bool
+          ? x['pageTurnSound'] as bool
+          : d.pageTurnSound,
     );
   }
-  ReaderAppearance copyWith({Color? highlight, Color? customHighlight}) =>
-      ReaderAppearance.fromJson({
-        ...toJson(),
-        if (highlight != null) 'highlight': highlight.toARGB32(),
-        if (customHighlight != null)
-          'customHighlight': customHighlight.toARGB32(),
-      });
+  ReaderAppearance copyWith({
+    Color? highlight,
+    Color? customHighlight,
+    bool? pageTurnSound,
+  }) => ReaderAppearance.fromJson({
+    ...toJson(),
+    if (highlight != null) 'highlight': highlight.toARGB32(),
+    if (pageTurnSound != null) 'pageTurnSound': pageTurnSound,
+    if (customHighlight != null) 'customHighlight': customHighlight.toARGB32(),
+  });
 }

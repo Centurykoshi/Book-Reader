@@ -55,6 +55,7 @@ class LumaAppearance {
     this.paragraphSpacing,
     this.alignment = LumaTextAlignment.bookDefault,
     this.originalPdfColors = false,
+    this.pageTurnSound = true,
   });
   final LumaThemeId theme;
   final Color paper, ink;
@@ -63,7 +64,7 @@ class LumaAppearance {
   final double fontSize, lineHeight, measure;
   final double? margin, letterSpacing, wordSpacing, paragraphSpacing;
   final LumaTextAlignment alignment;
-  final bool originalPdfColors;
+  final bool originalPdfColors, pageTurnSound;
 
   static const presets = <LumaThemeId, LumaAppearance>{
     LumaThemeId.light: LumaAppearance(),
@@ -104,6 +105,7 @@ class LumaAppearance {
     Object? paragraphSpacing = _unsetAppearanceValue,
     LumaTextAlignment? alignment,
     bool? originalPdfColors,
+    bool? pageTurnSound,
   }) => LumaAppearance(
     theme: theme ?? this.theme,
     paper: paper ?? this.paper,
@@ -129,6 +131,7 @@ class LumaAppearance {
         : (paragraphSpacing as num?)?.toDouble(),
     alignment: alignment ?? this.alignment,
     originalPdfColors: originalPdfColors ?? this.originalPdfColors,
+    pageTurnSound: pageTurnSound ?? this.pageTurnSound,
   );
 }
 
@@ -163,6 +166,7 @@ class LumaUiCapabilities {
     this.pdfOriginal = false,
     this.pdfZoom = false,
     this.pdfReflow = false,
+    this.pageTurnEffects = false,
     this.seek = false,
     this.notes = false,
   });
@@ -176,6 +180,7 @@ class LumaUiCapabilities {
       pdfOriginal,
       pdfZoom,
       pdfReflow,
+      pageTurnEffects,
       seek,
       notes;
 }

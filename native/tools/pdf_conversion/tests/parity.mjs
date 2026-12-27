@@ -6,6 +6,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
 import {prepareSources} from '../prepare_sources.mjs';
+const overall=setTimeout(()=>{console.error('PDF parity overall hard deadline exceeded; no pass claimed.');process.exit(1);},8*60*1000);overall.unref();
 const manifest=await prepareSources();
 const root=path.resolve('.');
 const fixtureRoot=path.resolve(process.env.LUMA_PDF_FIXTURES||'../../test/fixtures/reflow');
@@ -40,22 +41,31 @@ function semantic(data){
  }
  return o;
 }
+async function within(label,promise,ms=60000){
+ let timer;
+ try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' exceeded '+ms+'ms')),ms);})]);}
+ finally{clearTimeout(timer);}
+}
 let produced=0,fallback=0;
 try{
  for(const name of ['prose.pdf','two-prose.pdf','formatting.pdf','columns.pdf','mixed.pdf','image.pdf','text-and-image.pdf','broken.pdf']){
   const file=path.join(fixtureRoot,name);
   const buf=await fs.readFile(file); // every listed fixture is required
   const id=identity(buf);
+  console.log('PARITY START',name,'original web reference');
   const ref=await browser.newPage();
   await ref.route('**/*',r=>r.request().url().startsWith('http://127.0.0.1:5178')||/^(blob|data):/.test(r.request().url())?r.continue():r.abort());
   ref.on('pageerror',e=>console.warn('Reference page error',e.message));
+  ref.on('console',m=>{if(m.text().startsWith('WEB PROGRESS')||m.type()==='error')console.log(name,m.text().slice(0,300));});
   await ref.goto('http://127.0.0.1:5178/reference.html');
   await ref.locator('#pdf').setInputFiles(file);
   await ref.waitForFunction(()=>typeof globalThis.webReferenceConvert==='function');
-  const web=await ref.evaluate(({id,name})=>globalThis.webReferenceConvert(id,name),{id,name});
+  const web=await within(name+' original web conversion',ref.evaluate(({id,name})=>globalThis.webReferenceConvert(id,name),{id,name}));
+  console.log('PARITY WEB RESULT',name,web.status,web.pages,web.fixed);
   await ref.close();
+  console.log('PARITY START',name,'native local conversion');
   const native=await browser.newPage();
-  let nativeResult,readCalls=0,maxRead=0,total=0;const writes=[];
+  let nativeResult,readCalls=0,maxRead=0,total=0,lastPhase='initialization';const writes=[];
   await native.route('**/*',r=>/^(file|blob|data):/.test(r.request().url())?r.continue():r.abort());
   native.on('pageerror',e=>console.warn('Native page error',e.message));
   native.on('console',m=>{if(m.type()==='error')console.warn('Native console',m.text().slice(0,350));});
@@ -65,13 +75,17 @@ try{
    if(method==='pdfWriteChunk'){const [offset,s]=args;if(offset!==total)throw Error('Bad output offset');const bytes=Buffer.from(s,'base64');if(bytes.length>131072)throw Error('Oversized chunk');writes.push(bytes);total+=bytes.length;return true;}
    if(method==='pdfComplete'){nativeResult={status:'ok',...args[0]};return true;}
    if(method==='pdfFailed'){nativeResult={status:'fallback',message:args[0]};return true;}
-   if(method==='pdfProgress')return true;
+   if(method==='pdfProgress'){lastPhase=args.join(' ');console.log(name,'NATIVE PROGRESS',lastPhase);return true;}
    throw Error('unexpected bridge method');
   });
   await native.addInitScript(()=>{globalThis.flutter_inappwebview={callHandler:(...a)=>globalThis.__localPdfBridge(...a)};});
   await native.goto(pathToFileURL(path.resolve(root,'../../assets/pdf_conversion/converter.html')).href);
   await native.waitForFunction(()=>typeof globalThis.lumaNativePdfConverter?.start==='function');
-  await native.evaluate(({id,name,size})=>globalThis.lumaNativePdfConverter.start({id,name,size,token:'0123456789abcdef0123456789abcdef'}),{id,name,size:buf.length});
+  try{
+   await within(name+' native local conversion',native.evaluate(({id,name,size})=>globalThis.lumaNativePdfConverter.start({id,name,size,token:'0123456789abcdef0123456789abcdef'}),{id,name,size:buf.length}));
+  }catch(error){
+   throw Error(String(error)+'; last native phase '+lastPhase+'; range calls '+readCalls+'; max read '+maxRead+'; emitted bytes '+total);
+  }
   await native.close();
   if(!nativeResult)throw Error(name+': no native result');
   if(['prose.pdf','two-prose.pdf','formatting.pdf','text-and-image.pdf'].includes(name)&&web.status!=='ok')throw Error(name+': reference did not produce required actual EPUB: '+web.message);
@@ -99,4 +113,4 @@ try{
  }
  if(produced<4||fallback<2)throw Error('Required actual conversion/fallback coverage missing');
  console.log('REAL ORIGINAL/NATIVE EPUB PARITY '+produced+' generated EPUB pairs; '+fallback+' original fallback pairs.');
-}finally{await browser.close();await server.close();}
+}finally{try{await within('Close browser',browser.close(),15000);}finally{await within('Close Vite server',server.close(),15000);clearTimeout(overall);}}

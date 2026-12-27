@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   pdf_parity:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[android-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -22,12 +22,16 @@ jobs:
           persist-credentials: false
       - name: Install exact existing web lock without lifecycle scripts
         run: npm ci --ignore-scripts
+      - name: Verify exact embedded page-turn sound behavior
+        run: |
+          ./node_modules/.bin/esbuild native/tools/epub/tests/rustle-proof.mjs --bundle --platform=node --format=esm --target=node18 --loader:.mp3=binary --outfile="$RUNNER_TEMP/luma-rustle-proof.mjs"
+          node "$RUNNER_TEMP/luma-rustle-proof.mjs"
       - name: Compare exact original web converter and packaged native converter
         working-directory: native/tools/pdf_conversion
         run: npm test
 
   windows:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[android-only]')
     runs-on: windows-2025
     timeout-minutes: 40
     env:
@@ -70,6 +74,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tools/epub/tests/position-intent.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/epub/tests/turn-intent.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s platform/windows -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and verify full bundle
@@ -78,10 +84,31 @@ jobs:
           & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native
           python ./native/tools/verify_reader_assets.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve structurally verified internal Windows checkpoint
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Luma-Windows-Internal-Checkpoint-Runtime-Unverified
+          path: |
+            native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+            native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
       - name: Launch freshly extracted Windows bundle
         shell: pwsh
         run: |
           & ./native/platform/windows/smoke_windows.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip -BookPath @("./native/test/fixtures/reflow/prose.pdf","./native/test/fixtures/native_sample/original/little-window.epub","./native/test/fixtures/reflow/mixed.pdf")
+      - name: Upload only scoped native conversion failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Luma-Windows-Conversion-Diagnostics
+          path: |
+            native/dist/windows/windows-conversion-diagnostics/conversion-state.json
+            native/dist/windows/windows-conversion-diagnostics/Luma-Windows-Conversion-Failure.png
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
       - name: Upload only the packaged build and digest
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

@@ -748,6 +748,7 @@ class NativeReaderController extends ChangeNotifier {
       paragraphSpacing: a.paragraphSpacing,
       alignment: alignment,
       originalPdfColors: true,
+      pageTurnSound: a.pageTurnSound,
     );
   }
 
@@ -771,6 +772,7 @@ class NativeReaderController extends ChangeNotifier {
       highlight: appearance.highlight,
       customHighlight: appearance.customHighlight,
       originalPdf: true,
+      pageTurnSound: v.pageTurnSound,
       pdfZoom: appearance.pdfZoom,
     );
     notifyListeners();
@@ -865,8 +867,16 @@ class NativeReaderController extends ChangeNotifier {
           ? 'Page ${pos!.page}${pos.pageCount != null ? ' / ${pos.pageCount}' : ''}'
           : (pos?.chapter ??
                 (nav ? '${((pos?.fraction ?? 0) * 100).round()}%' : '')),
-      canPrev: nav && (pos?.fraction ?? 0) > 0,
-      canNext: nav && (pos?.fraction ?? 0) < 1,
+      canPrev:
+          nav &&
+          (activeVariant == 'pdf' && pos?.page != null && pos?.pageCount != null
+              ? pos!.page! > 1
+              : (pos?.fraction ?? 0) > 0),
+      canNext:
+          nav &&
+          (activeVariant == 'pdf' && pos?.page != null && pos?.pageCount != null
+              ? pos!.page! < pos.pageCount!
+              : (pos?.fraction ?? 0) < 1),
       visual: visual,
       highlightColor: appearance.highlight,
       customHighlightColor: appearance.customHighlight,
@@ -884,6 +894,11 @@ class NativeReaderController extends ChangeNotifier {
                 activeVariant == nativePdfEpubVariant &&
                 convertedPdf != null),
         pdfReflow: pdf,
+        pageTurnEffects:
+            epub ||
+            (pdf &&
+                activeVariant == nativePdfEpubVariant &&
+                convertedPdf != null),
         seek: nav,
         pdfOriginal: false,
         pdfZoom: false,

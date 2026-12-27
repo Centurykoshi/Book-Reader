@@ -12,6 +12,7 @@ A separate Flutter/Dart app for Windows and Android. This native account integra
 | Library search, recent books, visual themes/custom font/EPUB layout | Actual Flutter UI and EPUB styling |
 | PDF artwork and page navigation | Original colors and native PDFium; Auto uses the original web PDF.js conversion revision to generate an actual local EPUB, then the same Foliate reading engine. Original PDF remains available; on unsupported conversion, Original opens with a clear nonblocking reason. Real same-input parity and hosted native rendering must pass before delivery. |
 | Google sign-in, cross-device account vocabulary/appearance/shelf sync | Internal platform/auth integration candidate; system-browser OAuth/PKCE, OS-protected session, owner-scoped offline journal. Actual signed-in user/device flow must be verified. Guest/local files remain independent; explicit link copies metadata only. |
+| Actual EPUB/converted PDF page-turn effect and paper sound | Existing web flip animation and local CC0 rustle; preference saved locally. Actual target-device animation/audio verification pending. |
 | Notes, pen/ink, saved highlights and selected H color applying to marks | Pending actual renderer/anchor persistence; controls stay disabled |
 | Other web formats (MOBI, AZW3, FB2, CBZ, TXT, Markdown, HTML, DOCX) | Not supported in this native milestone |
 | Windows and Android packages | Build and verify separately on their platform CI; not an installer/store release |

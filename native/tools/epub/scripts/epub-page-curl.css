@@ -1,0 +1,41 @@
+.epub-corner-turn{
+  position:absolute;inset:0;isolation:isolate;z-index:4;pointer-events:none;overflow:hidden;contain:paint;
+}
+.epub-corner-staging{visibility:hidden}
+.epub-corner-turn>span,.epub-outgoing-sheet{position:absolute;inset:0;pointer-events:none}
+.epub-outgoing-sheet{
+  display:block;overflow:hidden;contain:layout paint;opacity:0;background:var(--page);z-index:1;
+}
+.epub-corner-turn>.epub-outgoing-visible{opacity:1;z-index:1}
+.epub-outgoing-crop{position:absolute;overflow:hidden;pointer-events:none}
+.epub-outgoing-crop iframe{
+  position:absolute;border:0;display:block;transform-origin:0 0;pointer-events:none;
+}
+.epub-corner-turn .paper-turn-edge{
+  z-index:2;
+  background:color-mix(in srgb,var(--ink) 10%,transparent);
+}
+.epub-corner-turn[data-sheet=edge-only] .paper-turn-edge{opacity:.65}
+@media(prefers-reduced-motion:reduce){.epub-corner-turn,.epub-outgoing-sheet{display:none}}
+
+/* The native HTML engine draws both complete soft spreads around their real spine. */
+.st-page-turn>.st-page-turn-stage{
+  position:absolute;inset-block:0;inset-inline-start:50%;height:100%;
+  transform:translateX(-50%);overflow:hidden;z-index:2;pointer-events:none;visibility:hidden;
+}
+.st-page-turn>.st-page-turn-stage.st-page-turn-ready{visibility:visible}
+.st-page-turn-stage .stf__wrapper{height:100%;padding:0!important}
+.st-page-turn-stage .stf__block{height:100%}
+.st-page-turn-stage .st-page-turn-leaf{
+  overflow:hidden;background:var(--page);
+}
+.st-page-turn-stage .st-page-turn-leaf::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+}
+.st-page-turn-stage .st-page-turn-leaf.--left::after{
+  box-shadow:inset -7px 0 23px -10px color-mix(in srgb,var(--ink) 43%,transparent);
+}
+.st-page-turn-stage .st-page-turn-leaf.--right::after{
+  box-shadow:inset 7px 0 23px -10px color-mix(in srgb,var(--ink) 43%,transparent);
+}
+
