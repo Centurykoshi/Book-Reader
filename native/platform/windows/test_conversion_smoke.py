@@ -1,7 +1,7 @@
 """Fixture-only tests of verifier. They do not claim a native conversion occurred."""
 from pathlib import Path
 import hashlib, json,struct,tempfile,time,unittest,zipfile
-from verify_conversion_smoke import verify,RAW,REV
+from verify_conversion_smoke import verify,verify_reader_ready,RAW,REV
 class Verification(unittest.TestCase):
     def prepare(self,root):
         f=Path(__file__).resolve().parents[2]/'test/fixtures/reflow/prose.pdf'
@@ -40,4 +40,20 @@ class Verification(unittest.TestCase):
             f,book,epub,r,m=self.prepare(root)
             book.write_bytes(b'not the original')
             with self.assertRaisesRegex(ValueError,'Saved raw PDF differs'):verify(root,f,start)
+    def test_native_reader_ready_strict_fresh_identity_and_boolean(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);start=int(time.time()*1000)
+            f,book,epub,r,m=self.prepare(root)
+            meta=verify(root,f,start)
+            marker=r.with_name(f'{RAW}-{REV}.reader-ready.json')
+            with self.assertRaisesRegex(ValueError,'Missing'):verify_reader_ready(root,meta,start)
+            rec={'schema':1,'sourceId':RAW,'revision':REV,'epubBytes':m['bytes'],'epubSha256':m['sha256'],
+                 'firstPosition':True,'fixtureTextVisible':True,'createdAtMs':start}
+            marker.write_text(json.dumps(rec))
+            self.assertTrue(verify_reader_ready(root,meta,start)['verifiedSyntheticVisibleText'])
+            for key,bad in [('epubSha256','bad'),('fixtureTextVisible',False),('firstPosition',1),('createdAtMs',start-60000)]:
+                marker.write_text(json.dumps({**rec,key:bad}))
+                with self.assertRaises(ValueError):verify_reader_ready(root,meta,start)
+            marker.write_text(json.dumps({**rec,'unexpected':'text'}))
+            with self.assertRaises(ValueError):verify_reader_ready(root,meta,start)
 if __name__=='__main__':unittest.main()

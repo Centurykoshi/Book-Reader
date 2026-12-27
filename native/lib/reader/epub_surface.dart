@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -122,6 +123,7 @@ class _EpubContentState extends State<_EpubContent>
   ).map((v) => v.toRadixString(16).padLeft(2, '0')).join();
   InAppWebViewController? _controller;
   String? _localUrl;
+  bool _starting = false;
   bool _started = false;
   bool _ready = false;
   bool _failed = false;
@@ -129,6 +131,91 @@ class _EpubContentState extends State<_EpubContent>
   Timer? _deadline;
   String? _message;
   int _sections = 0;
+  static const _smokeRaw =
+      '375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55';
+  static const _smokeRevision = 'prose-dialogue-v3';
+  bool _smokeFixture = false;
+  bool _smokePosition = false;
+  bool _smokePaint = false;
+  bool _smokeWriting = false;
+
+  int? _boundedInt(Object? x, int max) =>
+      x is num && x.isFinite && x >= 1 && x <= max && x == x.roundToDouble()
+      ? x.toInt()
+      : null;
+
+  @override
+  void initState() {
+    super.initState();
+    // Includes platform-view creation as well as actual content startup.
+    _deadline = Timer(const Duration(seconds: 120), () {
+      if (!_ready) _setFailure('The local EPUB renderer did not become ready.');
+    });
+  }
+
+  Future<bool> _isHostedFixture(DerivedEpubSource? source) async {
+    if (!Platform.isWindows ||
+        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
+        Platform.environment['LUMA_NATIVE_EPUB_SMOKE'] != _smokeRaw ||
+        source == null ||
+        source.sourceId != _smokeRaw ||
+        source.revision != _smokeRevision ||
+        widget.book.id != _smokeRaw ||
+        widget.book.bytes != 1042 ||
+        !source.file.uri.path.endsWith('/$_smokeRaw-$_smokeRevision.epub'))
+      return false;
+    final raw = File(widget.book.localPath);
+    if (await raw.length() != 1042) return false;
+    return (await sha256.bind(raw.openRead()).first).toString() == _smokeRaw;
+  }
+
+  Future<void> _recordHostedFixtureReady() async {
+    if (!_smokeFixture ||
+        !_smokePaint ||
+        !_smokePosition ||
+        !_ready ||
+        _failed ||
+        !mounted ||
+        _smokeWriting)
+      return;
+    _smokeWriting = true;
+    try {
+      final source = widget.derivedSource!;
+      final digest = (await sha256.bind(source.file.openRead()).first)
+          .toString();
+      if (!mounted ||
+          _failed ||
+          !_ready ||
+          await source.file.length() != source.bytes)
+        return;
+      final marker = File(
+        '${source.file.path.substring(0, source.file.path.length - 5)}.reader-ready.json',
+      );
+      final part = File('${marker.path}.part');
+      // Existing files never count as a fresh runner receipt. No book text,
+      // CFI, tokens, arbitrary paths or user data are recorded.
+      if (await marker.exists() || await part.exists()) return;
+      await part.create(exclusive: true);
+      await part.writeAsString(
+        jsonEncode({
+          'schema': 1,
+          'sourceId': _smokeRaw,
+          'revision': _smokeRevision,
+          'epubBytes': source.bytes,
+          'epubSha256': digest,
+          'firstPosition': true,
+          'fixtureTextVisible': true,
+          'createdAtMs': DateTime.now().millisecondsSinceEpoch,
+        }),
+        flush: true,
+      );
+      if (!mounted || _failed || !_ready || await marker.exists()) return;
+      await part.rename(marker.path);
+      debugPrint('LUMA_EPUB_STAGE Hosted fixture painted and relocated');
+    } catch (_) {
+      // Diagnostics never alter the reader or expose private errors.
+    }
+  }
 
   bool _assetUrl(WebUri? url) {
     if (url == null) return false;
@@ -172,19 +259,15 @@ class _EpubContentState extends State<_EpubContent>
     final type = e['type'];
     switch (type) {
       case 'ready':
-        if (_ready ||
-            e['sections'] is! int ||
-            e['fixed'] is! bool ||
-            (e['sections'] as int) < 1 ||
-            (e['sections'] as int) > 4096)
-          return;
+        final sections = _boundedInt(e['sections'], 4096);
+        if (_ready || sections == null || e['fixed'] is! bool) return;
         // A renderer requiring movement-aware persistence cannot silently
         // use an older bundle that lacks the explicit relocation protocol.
         if (widget.onPosition != null && e['positionIntent'] != 1) {
           _setFailure('The EPUB reading-position renderer needs updating.');
           return;
         }
-        _sections = e['sections'] as int;
+        _sections = sections;
         _deadline?.cancel();
         _ready = true;
         widget.session.setError(null);
@@ -196,7 +279,7 @@ class _EpubContentState extends State<_EpubContent>
         final f = e['fraction'];
         if (f is! num || !f.isFinite || f < 0 || f > 1) return;
         final cfi = _safeCfi(e['cfi']);
-        final page = e['page'];
+        final page = _boundedInt(e['page'], _sections);
         final chapter = e['chapter'];
         final sink = widget.onPosition;
         if (sink != null && e['userMoved'] is! bool) return;
@@ -204,8 +287,12 @@ class _EpubContentState extends State<_EpubContent>
           fraction: f.toDouble(),
           cfi: cfi.isEmpty ? null : cfi,
           chapter: chapter is String && chapter.length <= 512 ? chapter : null,
-          page: page is int && page >= 1 && page <= _sections ? page : null,
+          page: page,
         );
+        if (_smokeFixture && cfi.isNotEmpty && e['userMoved'] == false) {
+          _smokePosition = true;
+          unawaited(_recordHostedFixtureReady());
+        }
         unawaited(
           (sink == null
                   ? widget.session.setPosition(position)
@@ -218,6 +305,12 @@ class _EpubContentState extends State<_EpubContent>
                 }
               }),
         );
+        break;
+      case 'fixturePaint':
+        if (_smokeFixture && e['visible'] == true) {
+          _smokePaint = true;
+          unawaited(_recordHostedFixtureReady());
+        }
         break;
       case 'selection':
         if (!_ready ||
@@ -238,10 +331,37 @@ class _EpubContentState extends State<_EpubContent>
   }
 
   Future<void> _start(InAppWebViewController c, WebUri? url) async {
-    if (_started || _failed || !mounted || !_assetUrl(url)) return;
-    _started = true;
+    if (_starting ||
+        _started ||
+        _failed ||
+        !mounted ||
+        c != _controller ||
+        !_assetUrl(url))
+      return;
+    _starting = true;
     _localUrl = url.toString();
     try {
+      // WebView2 can load initialFile before the Dart handler is installed.
+      // Navigation now occurs after handler registration. Also wait for the
+      // trusted JS bridge and bundle, not merely a native navigation event.
+      bool bridgeReady = false;
+      for (var attempt = 0; attempt < 60 && mounted && !_failed; attempt++) {
+        try {
+          bridgeReady = _trueResult(
+            await c.evaluateJavascript(
+              source:
+                  'typeof window.lumaEpub?.begin === "function" && '
+                  'typeof window.flutter_inappwebview?.callHandler === "function"',
+            ),
+          );
+        } catch (_) {}
+        if (bridgeReady) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (!mounted || _failed) return;
+      if (!bridgeReady) throw const FormatException('Book engine unavailable.');
+      _started = true;
+      debugPrint('LUMA_EPUB_STAGE Trusted local reader and bridge ready');
       final source = widget.derivedSource;
       final file = source?.file ?? File(widget.book.localPath);
       final length = await file.length();
@@ -257,11 +377,13 @@ class _EpubContentState extends State<_EpubContent>
           length != (source?.bytes ?? widget.book.bytes)) {
         throw const FormatException('Invalid local book size.');
       }
+      _smokeFixture = await _isHostedFixture(source);
+      if (!mounted || _failed) return;
       final began = await c.evaluateJavascript(
         source:
             'window.lumaEpub.begin(${jsonEncode(_token)},$length,'
             '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
-            '${jsonEncode(_appearancePayload())})',
+            '${jsonEncode(_appearancePayload())},$_smokeFixture)',
       );
       if (!_trueResult(began))
         throw const FormatException('Book engine unavailable.');
@@ -287,6 +409,7 @@ class _EpubContentState extends State<_EpubContent>
       } finally {
         await input.close();
       }
+      debugPrint('LUMA_EPUB_STAGE Local book transfer completed');
       final ended = await c.evaluateJavascript(
         source: 'window.lumaEpub.finish()',
       );
@@ -376,7 +499,6 @@ class _EpubContentState extends State<_EpubContent>
     fit: StackFit.expand,
     children: [
       InAppWebView(
-        initialFile: _asset,
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true, // trusted renderer only
           javaScriptCanOpenWindowsAutomatically: false,
@@ -406,10 +528,13 @@ class _EpubContentState extends State<_EpubContent>
               return true;
             },
           );
-          _deadline = Timer(const Duration(seconds: 120), () {
-            if (!_ready)
-              _setFailure('The local EPUB renderer did not become ready.');
-          });
+          // Install the handler before the only trusted local navigation.
+          // The same ordering is required by the working native converter.
+          unawaited(
+            controller.loadFile(assetFilePath: _asset).catchError((Object _) {
+              _setFailure('Could not start the local EPUB renderer.');
+            }),
+          );
         },
         shouldOverrideUrlLoading: (controller, nav) async {
           final url = nav.request.url;
@@ -419,6 +544,12 @@ class _EpubContentState extends State<_EpubContent>
               return NavigationActionPolicy.ALLOW;
             }
             return NavigationActionPolicy.CANCEL;
+          }
+          if (!_starting &&
+              !_started &&
+              _localUrl == null &&
+              url?.toString() == 'about:blank') {
+            return NavigationActionPolicy.ALLOW;
           }
           if (_localUrl != null) {
             return url.toString() == _localUrl

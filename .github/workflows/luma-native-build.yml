@@ -29,6 +29,8 @@ jobs:
       - name: Compare exact original web converter and packaged native converter
         working-directory: native/tools/pdf_conversion
         run: npm test
+      - name: Open actual generated EPUB in the packaged trusted local reader
+        run: node native/tools/epub/tests/converted-reader-ready.mjs
 
   windows:
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[android-only]') && !contains(github.event.head_commit.message, '[parity-only]')

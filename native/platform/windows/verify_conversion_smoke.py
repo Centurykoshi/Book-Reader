@@ -60,8 +60,28 @@ def verify(app:Path,fixture:Path,started_ms:int):
             raise ValueError('Known original synthetic prose absent from converted EPUB')
     return {'test':'actual fresh native PDF-to-EPUB conversion',**meta,'rawPdfBytes':SOURCE_BYTES,
             'verifiedZipMimetype':True,'verifiedContainerAndSpine':True,'verifiedFixtureText':True}
+def verify_reader_ready(app:Path,meta:dict,started_ms:int):
+    marker=app/'guest-conversion'/'derived-pdf-v1'/f'{RAW}-{REV}.reader-ready.json'
+    if not marker.is_file() or marker.is_symlink() or app.resolve() not in marker.resolve().parents:
+        raise ValueError('Missing or unexpected native EPUB ready artifact')
+    if marker.stat().st_size>8192 or marker.stat().st_mtime_ns//1_000_000 < started_ms-1500:
+        raise ValueError('Native EPUB ready artifact not fresh or too large')
+    evidence=json.loads(marker.read_text(encoding='utf-8'))
+    expected={'schema':1,'sourceId':RAW,'revision':REV,'epubBytes':meta['bytes'],
+              'epubSha256':meta['sha256'],'firstPosition':True,'fixtureTextVisible':True}
+    if set(evidence)!=set(expected)|{'createdAtMs'} or any(evidence[k]!=v for k,v in expected.items()):
+        raise ValueError('Native EPUB ready identity or render proof mismatch')
+    if type(evidence['schema']) is not int or type(evidence['epubBytes']) is not int or type(evidence['firstPosition']) is not bool or type(evidence['fixtureTextVisible']) is not bool:
+        raise ValueError('Native EPUB ready field types invalid')
+    if type(evidence['createdAtMs']) is not int or evidence['createdAtMs']<started_ms-1500:
+        raise ValueError('Native EPUB ready timestamp not from fresh launch')
+    return {**meta,'verifiedActualReaderPosition':True,'verifiedSyntheticVisibleText':True}
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('app',type=Path);parser.add_argument('fixture',type=Path);parser.add_argument('started_ms',type=int)
+    parser.add_argument('--reader-ready',action='store_true')
     args=parser.parse_args()
-    print(json.dumps(verify(args.app,args.fixture,args.started_ms),indent=2))
+    receipt=verify(args.app,args.fixture,args.started_ms)
+    if args.reader_ready: receipt=verify_reader_ready(args.app,receipt,args.started_ms)
+    print(json.dumps(receipt,indent=2))

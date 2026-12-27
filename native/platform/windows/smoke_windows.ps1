@@ -11,6 +11,7 @@ $sw=$null
 $conversionGate=$false
 $smokeAppData=$null
 $receiptPath=$null
+$readerReadyPath=$null
 $epubPath=$null
 $rawPath=$null
 $cache=$null
@@ -24,6 +25,7 @@ function Get-ConversionStage {
         stage=$stage
         sourcePresent=($null -ne $rawPath -and (Test-Path -LiteralPath $rawPath -PathType Leaf))
         receiptPresent=($null -ne $receiptPath -and (Test-Path -LiteralPath $receiptPath -PathType Leaf))
+        readerReadyPresent=($null -ne $readerReadyPath -and (Test-Path -LiteralPath $readerReadyPath -PathType Leaf))
         epubPresent=($null -ne $epubPath -and (Test-Path -LiteralPath $epubPath -PathType Leaf))
         workingStages=0
         partBytes=0
@@ -116,16 +118,25 @@ try {
         $cache=Join-Path $smokeAppData 'guest-conversion/derived-pdf-v1'
         $receiptPath=Join-Path $cache "$raw-prose-dialogue-v3.json"
         $epubPath=Join-Path $cache "$raw-prose-dialogue-v3.epub"
+        $readerReadyPath=Join-Path $cache "$raw-prose-dialogue-v3.reader-ready.json"
         $rawPath=Join-Path $smokeAppData "books/$raw.pdf"
-        if((Test-Path -LiteralPath $receiptPath) -or (Test-Path -LiteralPath $epubPath) -or (Test-Path -LiteralPath $rawPath)){
+        if((Test-Path -LiteralPath $receiptPath) -or (Test-Path -LiteralPath $epubPath) -or (Test-Path -LiteralPath $rawPath) -or (Test-Path -LiteralPath $readerReadyPath)){
             throw 'Synthetic source or receipt already exists; use a fresh hosted runner, never delete prior files.'
         }
     }
     $stage='launch-window'
     $startedMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $sw=[Diagnostics.Stopwatch]::StartNew()
-    if($bookArgs.Count -gt 0) { $process=Start-Process -FilePath $app -WorkingDirectory $root -ArgumentList $bookArgs -PassThru }
-    else { $process=Start-Process -FilePath $app -WorkingDirectory $root -PassThru }
+    # Enable the bounded reader proof only for the exact public synthetic
+    # PDF in a GitHub-hosted run. The application does not write user text.
+    $savedSmokeFlag=[Environment]::GetEnvironmentVariable('LUMA_NATIVE_EPUB_SMOKE','Process')
+    try{
+        if($conversionGate){$env:LUMA_NATIVE_EPUB_SMOKE=$raw}
+        if($bookArgs.Count -gt 0) { $process=Start-Process -FilePath $app -WorkingDirectory $root -ArgumentList $bookArgs -PassThru }
+        else { $process=Start-Process -FilePath $app -WorkingDirectory $root -PassThru }
+    } finally {
+        [Environment]::SetEnvironmentVariable('LUMA_NATIVE_EPUB_SMOKE',$savedSmokeFlag,'Process')
+    }
     do {
         Start-Sleep -Milliseconds 250
         $process.Refresh()
@@ -154,8 +165,27 @@ try {
         $python=(Get-Command 'python' -ErrorAction Stop).Source
         & $python "$PSScriptRoot/verify_conversion_smoke.py" $smokeAppData $firstFixture $startedMs
         if($LASTEXITCODE -ne 0){throw 'Native PDF-to-EPUB artifact verification failed.'}
-        # Give the actual converted-EPUB view time to mount before screen capture.
-        Start-Sleep -Seconds 5
+        # A conversion ZIP is not proof of an open reader. Wait for the
+        # exact synthetic text visibility + first real Foliate position.
+        $stage='await-rendered-epub-reader-ready'
+        $readerWait=[Diagnostics.Stopwatch]::StartNew()
+        $readerLastDiagnostic=-5000
+        do {
+            Start-Sleep -Milliseconds 400
+            $process.Refresh()
+            if($process.HasExited -or !$process.Responding){throw 'Native reader stopped before actual EPUB display.'}
+            if($readerWait.ElapsedMilliseconds-$readerLastDiagnostic -ge 5000){
+                try{ Write-Output ((Get-ConversionStage) | ConvertTo-Json -Compress) }catch{}
+                $readerLastDiagnostic=$readerWait.ElapsedMilliseconds
+            }
+            if(Test-Path -LiteralPath $readerReadyPath){break}
+        } while($readerWait.Elapsed.TotalSeconds -lt 45)
+        if(!(Test-Path -LiteralPath $readerReadyPath)){throw 'No trusted rendered EPUB reader-ready receipt within 45 seconds after conversion; do not advertise the reader as open.'}
+        $stage='verify-rendered-epub-reader-ready'
+        & $python "$PSScriptRoot/verify_conversion_smoke.py" $smokeAppData $firstFixture $startedMs --reader-ready
+        if($LASTEXITCODE -ne 0){throw 'Native EPUB reader first-position or synthetic visible-text proof failed.'}
+        # Allow final Flutter spinner removal / compositor paint.
+        Start-Sleep -Milliseconds 800
     } elseif($bookArgs.Count -gt 0){Start-Sleep -Seconds 8}else{Start-Sleep -Seconds 2}
     $stage='post-conversion-reader'
     $process.Refresh()
@@ -163,7 +193,7 @@ try {
     [ordered]@{ test='native Windows ZIP top-level launch'; title=$process.MainWindowTitle; windowObservedMs=$ms;
        processWorkingSetBytes=$process.WorkingSet64; zipBytes=(Get-Item -LiteralPath $zip).Length;
        unpackedBytes=(Get-ChildItem -LiteralPath $root -File -Recurse | Measure-Object -Property Length -Sum).Sum;
-       pdfConversionVerified=[bool]$conversionGate; scope='Windows CI process startup and, when requested by the first synthetic PDF, actual fresh derived EPUB bytes/identity/receipt. Screenshot requires independent visual review; no user-device performance claim.' } | ConvertTo-Json
+       pdfConversionVerified=[bool]$conversionGate; epubReaderRenderedVerified=[bool]$conversionGate; scope='Windows CI process startup and, for the exact synthetic PDF, fresh derived EPUB identity plus actual trusted Foliate position and synthetic visible text. Screenshot requires independent visual review; no user-device performance claim.' } | ConvertTo-Json
     try {
         & "$PSScriptRoot/capture_window.ps1" -Process $process -Output (Join-Path ([IO.Path]::GetDirectoryName($zip)) 'Luma-Windows-Actual-Shell.png')
     } catch {

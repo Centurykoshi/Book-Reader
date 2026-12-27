@@ -27,7 +27,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (_node,val) => {
 import { validateEpub } from './zip-preflight.mjs';
 import { PositionIntent } from './position-intent.mjs';
 let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
-let lastPosition=null, selectionTimer=null, loadedSection=false;
+let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false;
 const positionIntent=new PositionIntent();
 let rawRelocationReason=null;
 const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -241,6 +241,50 @@ function progress(e){
   lastPosition={fraction,cfi,chapter,page:current};
   if(ready){emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});scheduleWarm();}
 }
+// Hosted synthetic test only. Verify a real painted text Range in a real
+// sanitized Foliate chapter, never serialize any book text or raw CFI.
+function fixtureTextVisible(){
+ const phrase='The small luminous window faces the garden';
+ const outer=content.getBoundingClientRect();
+ if(outer.width<=0||outer.height<=0||document.hidden)return false;
+ for(const {doc} of view?.renderer?.getContents?.()??[]){
+  const frame=doc?.defaultView?.frameElement;
+  if(!doc?.body||!frame)continue;
+  const fr=frame.getBoundingClientRect();
+  if(fr.width<=0||fr.height<=0)continue;
+  const tree=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);
+  while(tree.nextNode()){
+   const node=tree.currentNode,start=node.data.indexOf(phrase);
+   if(start<0)continue;
+   const style=doc.defaultView.getComputedStyle(node.parentElement);
+   if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)===0)continue;
+   const range=doc.createRange();range.setStart(node,start);range.setEnd(node,start+phrase.length);
+   if(Array.from(range.getClientRects()).some(r=>{
+      // Range coordinates are relative to the actual chapter viewport.
+      // Intersect with iframe, outer book view and top viewport. No OCR or
+      // merely inspecting the underlying ZIP to manufacture readiness.
+      const x=Math.max(0,outer.left,fr.left,fr.left+r.left),
+        y=Math.max(0,outer.top,fr.top,fr.top+r.top),
+        right=Math.min(innerWidth,outer.right,fr.right,fr.left+r.right),
+        bottom=Math.min(innerHeight,outer.bottom,fr.bottom,fr.top+r.bottom);
+      return right-x>4&&bottom-y>4;
+    }))return true;
+  }
+ }
+ return false;
+}
+function scheduleHostedFixturePaint(active){
+ if(!hostedFixtureProbe)return;
+ const until=performance.now()+15000;
+ const probe=()=>{
+   if(!ready||view!==active||performance.now()>until)return;
+   // The synthetic native proof requires actual first relocation as well
+   // as a positive visible DOM range, after a genuine rendering turn.
+   if(lastPosition?.cfi&&fixtureTextVisible())emit('fixturePaint',{visible:true});
+   else setTimeout(()=>requestAnimationFrame(probe),100);
+ };
+ requestAnimationFrame(()=>requestAnimationFrame(probe));
+}
 async function finish(){
   if(opening||ready||!started||bytes!==expected){emit('error',{message:'Incomplete book data.'});return;}
   opening=true;
@@ -286,15 +330,17 @@ async function finish(){
     positionIntent.start(lastPosition);
     emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
     if(lastPosition)emit('position',{...lastPosition,userMoved:false});
+    scheduleHostedFixturePaint(v);
   }catch(e){
     close();document.querySelector('#content').replaceChildren();
     emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
   }finally{opening=false;}
 }
 window.lumaEpub=Object.freeze({
-  begin(t,count,p,appearance){
+  begin(t,count,p,appearance,smoke=false){
     if(started||typeof t!=='string'||!/^[a-f0-9]{32}$/.test(t)||!Number.isSafeInteger(count)||count<=0||count>MAX_FILE)return false;
-    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};theme(appearance);return true;
+    if(typeof window.flutter_inappwebview?.callHandler!=='function')return false;
+    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;theme(appearance);return true;
   },
   append(payload){
     if(!started||opening||ready||typeof payload!=='string'||payload.length>512*1024)return false;
