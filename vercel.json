@@ -4,5 +4,6 @@
     "api/**/*.ts": {
       "includeFiles": "node_modules/.prisma/client/query_compiler_bg.wasm"
     }
-  }
+  },
+  "buildCommand": "npm run build && case \"$VERCEL_ENV\" in production) node scripts/migrate-native-auth-production.mjs --apply-approved-native-auth-v1;; preview) echo \"LUMA_NATIVE_AUTH_MIGRATION skipped preview\";; *) exit 1;; esac"
 }
