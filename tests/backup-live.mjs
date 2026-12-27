@@ -56,3 +56,36 @@ await a.auth('sign-in/email',a.details)
 assert.equal(await (await download(meta,p=>a.api.read.query(p))).text(),await file.text())
 assert.equal((await a.api.remove.mutate({digest})).count,Math.ceil(file.size/1000000))
 console.log('PASS existing backup restore/delete, sign-in, other-owner blocked, new full-file upload forbidden')
+const word={term:'Serene',sense:{pos:'adjective',definition:'Calm and peaceful.',synonyms:['calm'],hi:['शांत'],source:'Wiktionary'},separateHindi:['शांत']};
+const keyFor=async w=>Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([w.term.normalize('NFKC').trim().toLowerCase(),w.sense.pos.normalize('NFKC').trim().toLowerCase(),w.sense.definition.normalize('NFKC').trim()])))).toString('hex');
+const stamp=Date.now()-1000,key=await keyFor(word),record={...word,key,at:stamp,deleted:false};
+const post=async(client,path,data,code=200,headers={})=>{const r=await client.request(path,data,headers);assert.equal(r.status,code,await r.clone().text());return r.json();};
+const get=async(client,path)=>{const r=await client.request(path);assert.equal(r.status,200);return r.json();};
+await post(a,'/api/vocabulary',record);
+const second=await reader('one',false);
+assert.deepEqual((await get(second,'/api/vocabulary')).words,[record]);
+assert.deepEqual((await get(b,'/api/vocabulary')).words,[]);
+const renamed={...word,term:'serene'};assert.equal(await keyFor(renamed),key);
+await post(second,'/api/vocabulary',{...record,...renamed,at:stamp+1});
+assert.equal((await get(a,'/api/vocabulary')).words.length,1);
+const other={...word,sense:{...word.sense,definition:'Clear and unclouded.'}},otherKey=await keyFor(other);
+await post(second,'/api/vocabulary',{...other,key:otherKey,at:stamp,deleted:false});
+assert.equal((await get(a,'/api/vocabulary')).words.length,2);
+await post(a,'/api/vocabulary',{...record,passage:'secret fixture passage'},400);
+await post(a,'/api/vocabulary',{...record,key:'0'.repeat(64)},400);
+await post(a,'/api/vocabulary',record,403,{origin:'https://untrusted.invalid'});
+await post(b,'/api/vocabulary',record,401,{'x-luma-user':a.id});
+await post(second,'/api/vocabulary',{key,at:stamp+2,deleted:true});
+await post(a,'/api/vocabulary',record);
+const deleted=(await get(a,'/api/vocabulary')).words.find(v=>v.key===key);
+assert.deepEqual(deleted,{key,at:stamp+2,deleted:true});
+await post(a,'/api/vocabulary',{...record,at:stamp+3});
+assert.equal((await get(second,'/api/vocabulary')).words.find(v=>v.key===key).deleted,false);
+console.log('PASS real account-isolated dictionary, same-word dedup, different senses, no passage/book payload, owner/origin protection, tombstone and deliberate resave')
+const content=new File(['same book bytes'],'original.epub'),copy=new File([content],'renamed.epub');
+assert.equal(await digestOf(content),await digestOf(copy));
+const shelf={key:'file:'+await digestOf(content),name:content.name,ext:'epub',size:content.size,progress:{at:stamp,variant:'epub',fraction:.34}};
+await post(a,'/api/shelf',shelf);
+await post(second,'/api/shelf',{...shelf,name:copy.name,progress:{...shelf.progress,at:stamp+1,fraction:.6}});
+const shelfRows=(await get(a,'/api/shelf')).books;assert.equal(shelfRows.length,1);assert.equal(shelfRows[0].progress.fraction,.6);
+console.log('PASS exact same-byte renamed EPUB key and reading position across account sessions');
