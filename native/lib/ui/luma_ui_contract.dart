@@ -197,6 +197,8 @@ class LumaUiSnapshot {
     this.readerNotice,
     this.progress,
     this.positionLabel = '',
+    this.accountScope,
+    this.readerScope,
     this.canPrev = false,
     this.canNext = false,
     this.visual = const LumaAppearance(),
@@ -213,6 +215,8 @@ class LumaUiSnapshot {
   final List<LumaBookTile> books;
   final String? selectedBookId, title, error, readerNotice;
   final String format, positionLabel, syncStatus;
+  // Opaque generation identifiers from the native controller, not user IDs.
+  final Object? accountScope, readerScope;
   final bool loading, canPrev, canNext, inkActive, signedIn;
   final double? progress;
   final double pdfZoom;

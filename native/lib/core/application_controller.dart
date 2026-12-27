@@ -35,6 +35,19 @@ class NativeReaderController extends ChangeNotifier {
   bool _restorationStarted = false;
   late final NativeAccountSync account;
   String? _activeScope, _recoveryScope;
+  // UI confirmation tokens are opaque, rotate with the account generation,
+  // and are never persisted or exposed as a raw account identifier.
+  String? _uiScopeState;
+  Object _uiScopeToken = Object();
+  Object get _uiAccountScope {
+    final state = account.scope;
+    if (_uiScopeState != state) {
+      _uiScopeState = state;
+      _uiScopeToken = Object();
+    }
+    return _uiScopeToken;
+  }
+
   String? _selectedRow;
   final Directory root;
   final bool enableAccount;
@@ -855,6 +868,8 @@ class NativeReaderController extends ChangeNotifier {
                 )
                 .toList(),
       selectedBookId: _selectedRow,
+      accountScope: _uiAccountScope,
+      readerScope: s,
       title: b?.title,
       format: convertedPdf != null && activeVariant == nativePdfEpubVariant
           ? 'epub'

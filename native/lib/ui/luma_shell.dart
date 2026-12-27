@@ -100,60 +100,126 @@ class _LumaShellState extends State<LumaShell> {
     }
   }
 
-  Future<void> _delete(LumaBookTile book) async {
+  bool _sameAccount(LumaUiSnapshot before) {
+    if (!mounted) return false;
+    final now = widget.read();
+    return now.accountScope == before.accountScope &&
+        now.signedIn == before.signedIn;
+  }
+
+  bool _sameReader(LumaUiSnapshot before) {
+    if (!_sameAccount(before)) return false;
+    final now = widget.read();
+    return now.readerScope == before.readerScope &&
+        now.selectedBookId == before.selectedBookId &&
+        now.format == before.format &&
+        now.pdfMode == before.pdfMode &&
+        !now.loading;
+  }
+
+  // The confirmation contains a book title. Mask it immediately if an
+  // owner changes while the route is still open; never pop another route.
+  Widget _scopeDialog(
+    BuildContext context,
+    bool Function() valid,
+    Widget child,
+  ) {
+    final route = ModalRoute.of(context);
+    return AnimatedBuilder(
+      animation: widget.changes,
+      builder: (_, __) {
+        if (valid()) return child;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (route != null && route.isActive)
+            route.navigator?.removeRoute(route);
+        });
+        return const SizedBox.shrink();
+      },
+    );
+  }
+
+  Future<void> _delete(LumaBookTile book, LumaUiSnapshot before) async {
+    if (!_sameAccount(before)) return;
     final remove = widget.actions.deleteBook;
-    if (remove == null) return;
+    if (remove == null || !before.capabilities.deleteBook) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove book?'),
-        content: Text('Remove “${book.title}” from this library?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove'),
-          ),
-        ],
+      builder: (context) => _scopeDialog(
+        context,
+        () => _sameAccount(before),
+        AlertDialog(
+          title: const Text('Remove book?'),
+          content: Text('Remove “${book.title}” from this library?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Remove'),
+            ),
+          ],
+        ),
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true ||
+        !_sameAccount(before) ||
+        !widget.read().capabilities.deleteBook ||
+        !widget.read().books.any((b) => b.id == book.id))
+      return;
     try {
-      await remove(book.id);
+      await widget.actions.deleteBook?.call(book.id);
     } catch (e) {
-      if (mounted) setState(() => _localError = 'Could not remove the book.');
+      if (_sameAccount(before))
+        setState(() => _localError = 'Could not remove the book.');
     }
   }
 
   Future<void> _appearance(BuildContext context, LumaUiSnapshot s) async {
     final action = widget.actions.setAppearance;
-    if (action == null || !s.capabilities.appearance) return;
+    if (action == null || !s.capabilities.appearance || !_sameAccount(s))
+      return;
     final value = await showLumaAppearanceQuick(
       context,
       s.visual,
       s.capabilities,
       pdfMode: s.pdfMode,
-      setPdfMode: widget.actions.setPdfMode,
+      setPdfMode: widget.actions.setPdfMode == null
+          ? null
+          : (mode) {
+              if (_sameReader(s) && widget.read().capabilities.pdfReflow) {
+                widget.actions.setPdfMode?.call(mode);
+              }
+            },
     );
-    if (value != null && mounted) action(value);
+    if (value != null &&
+        _sameAccount(s) &&
+        widget.read().capabilities.appearance) {
+      widget.actions.setAppearance?.call(value);
+    }
   }
 
   Future<void> _highlight(BuildContext context, LumaUiSnapshot s) async {
     final action = widget.actions.setHighlight;
-    if (action == null || !s.capabilities.highlights) return;
+    if (action == null || !s.capabilities.highlights || !_sameReader(s)) return;
     final choice = await showLumaHighlight(
       context,
       s.highlightColor,
       s.customHighlightColor,
     );
-    if (choice != null && mounted) action(choice.color, custom: choice.custom);
+    if (choice != null &&
+        _sameReader(s) &&
+        widget.read().capabilities.highlights) {
+      widget.actions.setHighlight?.call(choice.color, custom: choice.custom);
+    }
   }
 
   Future<void> _zoom(BuildContext context, LumaUiSnapshot s) async {
-    if (widget.actions.setPdfZoom == null || !s.capabilities.pdfZoom) return;
+    if (widget.actions.setPdfZoom == null ||
+        !s.capabilities.pdfZoom ||
+        !_sameReader(s))
+      return;
     var value = s.pdfZoom.clamp(0.75, 2.2).toDouble();
     final result = await showDialog<double>(
       context: context,
@@ -185,7 +251,11 @@ class _LumaShellState extends State<LumaShell> {
         ),
       ),
     );
-    if (result != null && mounted) widget.actions.setPdfZoom?.call(result);
+    if (result != null &&
+        _sameReader(s) &&
+        widget.read().capabilities.pdfZoom) {
+      widget.actions.setPdfZoom?.call(result);
+    }
   }
 
   Widget _tool({
@@ -529,7 +599,7 @@ class _LumaShellState extends State<LumaShell> {
               padding: EdgeInsets.zero,
               color: p.shell,
               constraints: const BoxConstraints(minWidth: 100),
-              onSelected: (_) => _delete(b),
+              onSelected: (_) => _delete(b, s),
               itemBuilder: (_) => [
                 PopupMenuItem(
                   value: 'remove',
@@ -1179,7 +1249,8 @@ class _LumaShellState extends State<LumaShell> {
   }
 
   Future<void> _jump(BuildContext context, LumaUiSnapshot s) async {
-    if (s.progress == null ||
+    if (!_sameReader(s) ||
+        s.progress == null ||
         !s.capabilities.seek ||
         widget.actions.seek == null)
       return;
@@ -1202,7 +1273,9 @@ class _LumaShellState extends State<LumaShell> {
                       onPressed: s.canPrev && widget.actions.previous != null
                           ? () {
                               Navigator.pop(dialog);
-                              widget.actions.previous?.call();
+                              if (_sameReader(s) && widget.read().canPrev) {
+                                widget.actions.previous?.call();
+                              }
                             }
                           : null,
                       child: const Text('Previous'),
@@ -1211,7 +1284,9 @@ class _LumaShellState extends State<LumaShell> {
                       onPressed: s.canNext && widget.actions.next != null
                           ? () {
                               Navigator.pop(dialog);
-                              widget.actions.next?.call();
+                              if (_sameReader(s) && widget.read().canNext) {
+                                widget.actions.next?.call();
+                              }
                             }
                           : null,
                       child: const Text('Next'),
@@ -1233,7 +1308,9 @@ class _LumaShellState extends State<LumaShell> {
         ),
       ),
     );
-    if (result != null && mounted) widget.actions.seek?.call(result);
+    if (result != null && _sameReader(s) && widget.read().capabilities.seek) {
+      widget.actions.seek?.call(result);
+    }
   }
 
   Widget _positionBar(
