@@ -420,7 +420,12 @@ class _ReflowCellState extends State<_ReflowCell> {
         .clamp(0, math.min(100, MediaQuery.sizeOf(context).width * .24))
         .toDouble();
     final style = TextStyle(
-      fontFamily: a.fontFamily.isEmpty ? null : a.fontFamily,
+      // Match the approved web PDF prose default: Georgia/serif. Use only
+      // installed system families, so the Android package stays small.
+      fontFamily: a.fontFamily.isEmpty ? 'Georgia' : a.fontFamily,
+      fontFamilyFallback: a.fontFamily.isEmpty
+          ? const ['Times New Roman', 'Noto Serif', 'serif']
+          : null,
       fontSize: a.fontSize,
       height: a.lineHeight,
       color: a.foreground,

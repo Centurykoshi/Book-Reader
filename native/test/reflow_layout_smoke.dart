@@ -204,7 +204,33 @@ void main() {
     ),
     'explicit caption lost',
   );
+  expect(
+    normalizePdfiumReflowText('long\u0002 term') == 'long-term',
+    'PDFium hyphen control marker leaked',
+  );
+  final marker = layoutPdfLines(1, const [
+    ReflowLine('There is a visible long\u0002', 30, 160, 720, 12),
+    ReflowLine(
+      'term distinction in the printed word when a line wraps.',
+      30,
+      480,
+      703,
+      12,
+    ),
+    ReflowLine(
+      'The soft break remains distinguishable from real punctuation.',
+      30,
+      480,
+      686,
+      12,
+    ),
+  ], 612);
+  expect(
+    marker.supported &&
+        marker.blocks.map((b) => b.text).join(' ').contains('long-term'),
+    'PDFium actual wrap marker failed',
+  );
   print(
-    'Pure layout smoke: 14 assertions passed (prose headings, merged lines, paragraphs, source, synchronized/staggered columns, image and empty fallback, hyphen, source indentation, quote, numbered list and caption).',
+    'Pure layout smoke: 16 assertions passed (prose headings, merged lines, paragraphs, source, synchronized/staggered columns, image and empty fallback, hyphen, source indentation, quote, numbered list and caption).',
   );
 }

@@ -39,6 +39,17 @@ double _median(List<double> values, double fallback) {
   return values[values.length ~/ 2];
 }
 
+/// PDFium character extraction uses U+0002 (and text-buffer U+FFFE) for
+/// the hyphen glyph at a wrapped line. Preserve the printed hyphen rather
+/// than dropping it as a control character or displaying invisible U+0002.
+/// Call only after indexing source character geometry (length may change).
+String normalizePdfiumReflowText(String text) => text
+    .replaceAllMapped(
+      RegExp(r'([A-Za-z])[\u0002\ufffe]\s+(?=[a-z])'),
+      (m) => '${m[1]}-',
+    )
+    .replaceAll(RegExp(r'[\u0002\ufffe]'), '-');
+
 String _join(String a, String b) {
   if (a.endsWith('\u00ad')) return a.substring(0, a.length - 1) + b;
   if (RegExp(r'[A-Za-z][-‐‑]$').hasMatch(a) && RegExp(r'^[a-z]').hasMatch(b))
@@ -109,7 +120,7 @@ ReflowPage layoutPdfLines(
     row.sort((a, b) => a.left.compareTo(b.left));
     var left = row.first.left,
         right = row.first.right,
-        text = row.first.text.trim(),
+        text = normalizePdfiumReflowText(row.first.text).trim(),
         h = row.first.height;
     for (final item in row.skip(1)) {
       final gap = item.left - right;
@@ -117,7 +128,9 @@ ReflowPage layoutPdfLines(
         return original(
           'Multiple columns or overlapping text; original layout preserved.',
         );
-      text = (gap > em * .15 ? '$text ' : text) + item.text.trim();
+      text =
+          (gap > em * .15 ? '$text ' : text) +
+          normalizePdfiumReflowText(item.text).trim();
       right = math.max(right, item.right);
       h = math.max(h, item.height);
     }

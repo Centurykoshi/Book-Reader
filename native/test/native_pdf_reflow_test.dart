@@ -96,6 +96,28 @@ void main() {
     ];
     expect(layoutPdfLines(2, nested, 612).supported, isFalse);
   });
+  test('PDFium wrapped-hyphen control marker preserves printed text', () {
+    expect(normalizePdfiumReflowText('long\u0002 term'), 'long-term');
+    expect(normalizePdfiumReflowText('long\ufffe term'), 'long-term');
+    final p = layoutPdfLines(1, const [
+      ReflowLine('There is a visible long\u0002', 30, 160, 720, 12),
+      ReflowLine(
+        'term distinction in the printed word when a line wraps.',
+        30,
+        480,
+        703,
+        12,
+      ),
+      ReflowLine(
+        'The soft break remains distinguishable from real punctuation.',
+        30,
+        480,
+        686,
+        12,
+      ),
+    ], 612);
+    expect(p.blocks.map((b) => b.text).join(' '), contains('long-term'));
+  });
   test('reflow source location survives JSON and legacy positions', () {
     const p = ReaderPosition(
       page: 4,

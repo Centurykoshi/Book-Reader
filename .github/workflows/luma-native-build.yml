@@ -46,15 +46,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s platform/windows -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Critical native storage and UI tests
+        working-directory: native
+        shell: pwsh
+        run: |
+          flutter test --no-pub test/android_book_picker_test.dart test/luma_native_ui_test.dart test/native_library_import_test.dart test/native_offline_dictionary_test.dart test/native_pdf_preferences_test.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real PDFium layout tests (retain failure; screenshot may still be captured)
+        id: pdf_reflow
+        continue-on-error: true
+        working-directory: native
+        shell: pwsh
+        run: |
+          flutter test --no-pub test/native_pdf_reflow_test.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and verify full bundle
         shell: pwsh
         run: |
-          & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native
+          & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native -SkipTests
       - name: Launch freshly extracted Windows bundle
         shell: pwsh
         run: |
           & ./native/platform/windows/smoke_windows.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip -BookPath @("./native/test/fixtures/reflow/prose.pdf","./native/test/fixtures/native_sample/original/little-window.epub","./native/test/fixtures/reflow/mixed.pdf")
       - name: Upload only the packaged build and digest
+        if: steps.pdf_reflow.outcome == 'success'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: Luma-Book-Reader-Windows-x64
@@ -65,6 +80,22 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+      - name: Upload observed screenshot only when PDF test failed
+        if: steps.pdf_reflow.outcome == 'failure'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Luma-Windows-Observed-Screenshot-PDF-Test-Failed
+          path: native/dist/windows/Luma-Windows-Actual-Shell.png
+          if-no-files-found: warn
+          retention-days: 1
+          compression-level: 0
+      - name: Report failed PDF test after observed screenshot capture
+        if: steps.pdf_reflow.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Write-Error 'Real PDFium layout test failed. Screenshot is observation only; no application bundle was released.'
+          exit 1
 
   android:
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[windows-only]')
