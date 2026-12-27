@@ -19,9 +19,9 @@ and run npm test from this directory. It executes the **unmodified** original
 web converter with a real Blob in Vite and the native local file-origin
 converter with actual bounded native-like range/ZIP chunk bridge. Compares all
 generated ZIP entries excluding only OPF timestamp, plus fixed-page/fallback
-decisions for original synthetic fixtures. Native file will retain the real
-source-page EPUB layout and mixed images. Managed browser executable is absent
-and official headless download blocked, so runtime proof is pending hosted CI.
+decisions for original synthetic fixtures. Native file retains the real source-page EPUB layout and mixed images.
+
+Hosted browser proof: [run 52114626288](https://github.com/Centurykoshi/Book-Reader/actions/runs/52114626288), exact commit `f0528840f639ec3292a948fc7bacccd799351a65`, passed 5 actual EPUB pairs (plain prose 1 page, two-page prose, formatting, text+PNG, text+JPX) with matching semantic ZIP contents and fixed-page counts, and 4 matched Original fallbacks (columns, mixed, image-only, malformed). The packaged native asset SHA-256 is `7c36430209e3fbd74c76f16a3f8ada2134b88a04f0fb6d0395c8d4af4911744b`. This proves the content-only browser converter and range bridge under actual Chromium, not yet a Windows WebView2 or Android device conversion. Native executable startup/receipt and owner device login are separate gates.
 Actual Flutter bridge tests exercise bounded source reads, wrong chunk rejection,
 atomic cache, ZIP validation, identities, original preservation; fixture EPUB
 used there is test data, not claimed conversion.
