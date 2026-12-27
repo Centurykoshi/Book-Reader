@@ -24,6 +24,7 @@ else
   [[ -z "${CI:-}" ]] || { echo "Expected verified pubspec.lock in CI" >&2; exit 4; }
   flutter pub get
 fi
+python3 "$HERE/patch_webview_gradle.py" "$ROOT"
 # Flutter's stock template signs its release variant with a temporary local
 # debug key for private sideloading. No publishing identity or secret is used.
 flutter build apk --no-pub --release --target-platform android-arm64 --split-per-abi

@@ -30,6 +30,11 @@ try {
        processWorkingSetBytes=$process.WorkingSet64; zipBytes=(Get-Item -LiteralPath $zip).Length;
        unpackedBytes=(Get-ChildItem -LiteralPath $root -File -Recurse | Measure-Object -Property Length -Sum).Sum;
        scope='Windows CI only, not file import, PDF render, EPUB render, or real-device performance.' } | ConvertTo-Json
+    try {
+        & "$PSScriptRoot/capture_window.ps1" -Process $process -Output (Join-Path ([IO.Path]::GetDirectoryName($zip)) 'Luma-Windows-Actual-Shell.png')
+    } catch {
+        Write-Warning "Actual window screenshot unavailable: $_. The native startup test itself succeeded."
+    }
 } finally {
     if ($null -ne $process -and !$process.HasExited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
