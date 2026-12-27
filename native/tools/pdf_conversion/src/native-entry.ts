@@ -25,7 +25,7 @@ function base64(bytes:Uint8Array){
   if(running)throw Error('Conversion already active');
   if(!/^[0-9a-f]{32}$/.test(input.token)||!/^pdf-epub-v1:[0-9a-f]{64}$/.test(input.id)||!Number.isSafeInteger(input.size)||input.size<=0||input.size>200*1024*1024||
      typeof input.name!=='string'||input.name.length>500)throw Error('Invalid source metadata');
-  const abort=new AbortController();running=abort;activeToken=input.token;
+  const abort=new AbortController();running=abort;activeToken=input.token;console.info('LUMA_CONVERSION_STAGE Bridge active');
   const local={
    size:input.size,
    slice(begin:number,end:number){
@@ -46,6 +46,7 @@ function base64(bytes:Uint8Array){
    const out=await convertOriginal(local,input.id,input.name,abort.signal,
      (page,total,phase)=>{void bridge('pdfProgress',page,total,phase).catch(()=>abort.abort());});
    if(out.blob.size>128*1024*1024)throw new OriginalOnly('The reading copy exceeds local storage budget. The original is available.');
+   console.info('LUMA_CONVERSION_STAGE Saving EPUB');
    for(let offset=0;offset<out.blob.size;offset+=chunk){
     if(abort.signal.aborted)throw Error('Cancelled');
     const bytes=new Uint8Array(await out.blob.slice(offset,offset+chunk).arrayBuffer());

@@ -2,7 +2,7 @@
 import argparse,hashlib,zipfile
 from pathlib import Path
 EXPECTED={
- 'assets/pdf_conversion/converter.html':'397f6c9b7fe46ef24f81c7697ef25d69b8d0dec74d33145dfb2462cd167e93e3',
+ 'assets/pdf_conversion/converter.html':'7c36430209e3fbd74c76f16a3f8ada2134b88a04f0fb6d0395c8d4af4911744b',
  'assets/epub/reader.html':'0f6f5cab5f11ab7b8755806212ddf1b57bf50b943cbbdcafe903687464b221bf',
 }
 if __name__=='__main__':

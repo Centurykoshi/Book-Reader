@@ -199,6 +199,15 @@ class _NativePdfConversionViewState extends State<NativePdfConversionView> {
         return true;
       },
     );
+    // Register all five local handlers before navigation. In WebView2 an
+    // initialFile could start loading before Dart receives onWebViewCreated.
+    unawaited(
+      c.loadFile(assetFilePath: _asset).catchError((Object _) {
+        _fallback(
+          'The local EPUB converter asset could not be loaded. The original is available.',
+        );
+      }),
+    );
     _deadline = Timer(
       const Duration(seconds: 35),
       () => _fallback(
@@ -208,7 +217,15 @@ class _NativePdfConversionViewState extends State<NativePdfConversionView> {
   }
 
   Future<void> _start(InAppWebViewController c, WebUri? url) async {
-    if (_started || _finished || !_assetUrl(url) || _job == null) return;
+    if (_started || _finished || _job == null) return;
+    if (!_assetUrl(url)) {
+      if (url?.toString() != 'about:blank')
+        debugPrint(
+          'LUMA_CONVERSION_STAGE Untrusted or unexpected asset URL (blocked)',
+        );
+      return;
+    }
+    debugPrint('LUMA_CONVERSION_STAGE Trusted local conversion asset loaded');
     _started = true;
     final name = widget.book.name.split(RegExp(r'[/\\]')).last;
     final input = jsonEncode({
@@ -264,7 +281,6 @@ class _NativePdfConversionViewState extends State<NativePdfConversionView> {
           left: 0,
           top: 0,
           child: InAppWebView(
-            initialFile: _asset,
             initialSettings: InAppWebViewSettings(
               javaScriptEnabled: true,
               javaScriptCanOpenWindowsAutomatically: false,
@@ -284,13 +300,53 @@ class _NativePdfConversionViewState extends State<NativePdfConversionView> {
             ),
             onWebViewCreated: _register,
             onLoadStop: _start,
-            shouldOverrideUrlLoading: (c, n) async => _assetUrl(n.request.url)
+            onConsoleMessage: (controller, message) {
+              const stages = {
+                'LUMA_CONVERSION_STAGE Bridge active':
+                    'Connecting local PDF source…',
+                'LUMA_CONVERSION_STAGE PDF worker initializing':
+                    'Starting local PDF worker…',
+                'LUMA_CONVERSION_STAGE PDF worker ready':
+                    'Loading PDF document…',
+                'LUMA_CONVERSION_STAGE PDF document ready':
+                    'Reading source pages…',
+                'LUMA_CONVERSION_STAGE EPUB pack worker initializing':
+                    'Starting EPUB packaging worker…',
+                'LUMA_CONVERSION_STAGE EPUB pack worker ready':
+                    'EPUB packaging worker ready…',
+                'LUMA_CONVERSION_STAGE Loading source page':
+                    'Loading source page…',
+                'LUMA_CONVERSION_STAGE Extracting page text':
+                    'Extracting page text…',
+                'LUMA_CONVERSION_STAGE Page text extracted':
+                    'Page text extracted…',
+                'LUMA_CONVERSION_STAGE Inspecting source graphics':
+                    'Inspecting source graphics…',
+                'LUMA_CONVERSION_STAGE Source graphics inspected':
+                    'Source graphics inspected…',
+                'LUMA_CONVERSION_STAGE Laying out EPUB page':
+                    'Laying out EPUB page…',
+                'LUMA_CONVERSION_STAGE EPUB page laid out':
+                    'EPUB page laid out…',
+                'LUMA_CONVERSION_STAGE Packing EPUB': 'Packing your EPUB…',
+                'LUMA_CONVERSION_STAGE Saving EPUB': 'Saving the private EPUB…',
+              };
+              final status = stages[message.message];
+              if (status != null && mounted && !_finished) {
+                debugPrint(message.message);
+                setState(() => _status = status);
+              }
+            },
+            shouldOverrideUrlLoading: (c, n) async =>
+                (_assetUrl(n.request.url) ||
+                    (!_started && n.request.url?.toString() == 'about:blank'))
                 ? NavigationActionPolicy.ALLOW
                 : NavigationActionPolicy.CANCEL,
             shouldInterceptRequest: (c, r) async {
               if (_assetUrl(r.url) ||
                   r.url.scheme == 'blob' ||
-                  r.url.scheme == 'data')
+                  r.url.scheme == 'data' ||
+                  (!_started && r.url.toString() == 'about:blank'))
                 return null;
               return WebResourceResponse(
                 statusCode: 403,

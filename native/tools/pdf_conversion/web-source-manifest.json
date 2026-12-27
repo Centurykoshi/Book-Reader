@@ -100,5 +100,9 @@
     "vite": "7.3.8",
     "playwright-core": "1.66.1"
   },
-  "nativeAssetSHA256": "397f6c9b7fe46ef24f81c7697ef25d69b8d0dec74d33145dfb2462cd167e93e3"
+  "nativeAssetSHA256": "7c36430209e3fbd74c76f16a3f8ada2134b88a04f0fb6d0395c8d4af4911744b",
+  "codecSHA256": {
+    "jbig2_nowasm_fallback.js": "04c795a6657a4553a64b781ea3e85256203d913c3b71b72b85fa3ce00622f458",
+    "openjpeg_nowasm_fallback.js": "0f998419819da4491d8302222aa9e2ff2494685641aa2a6c21c3760c29f3e319"
+  }
 }

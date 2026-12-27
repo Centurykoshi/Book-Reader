@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: luma-native-test-build
+  group: ${{ contains(github.event.head_commit.message, '[parity-only]') && 'luma-native-parity-diagnostic' || 'luma-native-test-build' }}
   cancel-in-progress: true
 jobs:
   pdf_parity:
@@ -31,7 +31,7 @@ jobs:
         run: npm test
 
   windows:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[android-only]')
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[android-only]') && !contains(github.event.head_commit.message, '[parity-only]')
     runs-on: windows-2025
     timeout-minutes: 40
     env:
@@ -122,7 +122,7 @@ jobs:
           compression-level: 0
 
   android:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[windows-only]')
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[windows-only]') && !contains(github.event.head_commit.message, '[parity-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
