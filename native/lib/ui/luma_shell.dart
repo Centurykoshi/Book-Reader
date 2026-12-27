@@ -590,6 +590,7 @@ class _LumaShellState extends State<LumaShell> {
   Widget _account(LumaUiSnapshot s, LumaPalette p) {
     final a = widget.actions, v = s.accountView;
     final connected =
+        s.signedIn ||
         v.state == LumaAccountState.linked ||
         v.state == LumaAccountState.syncing ||
         v.state == LumaAccountState.queued ||
@@ -1076,6 +1077,18 @@ class _LumaShellState extends State<LumaShell> {
               ),
             ),
             Divider(height: 1, color: p.line),
+            if (s.readerNotice != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Text(
+                  s.readerNotice!,
+                  style: TextStyle(color: p.muted, fontSize: 12),
+                  textAlign: TextAlign.center,
+                ),
+              ),
             Expanded(
               child: Stack(
                 fit: StackFit.expand,

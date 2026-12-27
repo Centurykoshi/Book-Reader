@@ -1,19 +1,28 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../platform/android_book_picker.dart';
+import '../platform/native_auth.dart';
 import '../ui/luma_ui_contract.dart';
 import 'appearance.dart';
 import 'book.dart';
+import 'pdf_conversion_job.dart';
+import '../reader/converted_pdf_surface.dart';
 import 'library_repository.dart';
 import 'local_json.dart';
 import 'local_covers.dart';
 import 'reader_session.dart';
 import 'vocabulary.dart';
+import 'sync/account.dart';
+import 'sync/engine.dart';
+import 'sync/shelf_binding.dart';
 
 class NativeReaderController extends ChangeNotifier {
   final LibraryRepository repository;
@@ -23,14 +32,35 @@ class NativeReaderController extends ChangeNotifier {
   final Map<String, ImageProvider<Object>> _covers = {};
   final Set<String> _coverRequests = {};
   bool _disposed = false;
-  NativeReaderController(Directory root)
-    : repository = LibraryRepository(root),
-      preferences = LocalJson(File(p.join(root.path, 'appearance-v1.json'))),
-      coverProvider = LocalCoverProvider(root),
-      dictionary = NativeDictionary(
-        LocalJson(File(p.join(root.path, 'vocabulary-v1.json'))),
-      );
+  bool _restorationStarted = false;
+  late final NativeAccountSync account;
+  String? _activeScope, _recoveryScope;
+  String? _selectedRow;
+  final Directory root;
+  final bool enableAccount;
+  NativeReaderController(
+    this.root, {
+    NativeAuthClient? auth,
+    this.enableAccount = true,
+  }) : repository = LibraryRepository(root),
+       preferences = LocalJson(File(p.join(root.path, 'appearance-v1.json'))),
+       coverProvider = LocalCoverProvider(root),
+       dictionary = NativeDictionary(
+         LocalJson(File(p.join(root.path, 'vocabulary-v1.json'))),
+       ) {
+    account = NativeAccountSync(root, dictionary, auth: auth);
+    _activeScope = account.scope;
+    account.addListener(_accountChanged);
+  }
   ReaderAppearance appearance = const ReaderAppearance();
+  ReaderAppearance _guestAppearance = const ReaderAppearance();
+  LumaPdfMode _guestPdfMode = LumaPdfMode.automatic;
+  int _appearancePending = 0;
+  String? activeVariant;
+  ConvertedPdfArtifact? convertedPdf;
+  ReaderPosition? _lastUserPosition;
+  bool _activeLocalOnly = false;
+  String? _conversionFallback;
   LumaPdfMode pdfMode = LumaPdfMode.automatic;
   ReaderSession? session;
   bool loading = true,
@@ -39,6 +69,21 @@ class NativeReaderController extends ChangeNotifier {
       appearanceReady = false;
   String? error;
   NativeBook? get book => session?.book;
+  String? get _owner => account.session?.ownerId;
+  Directory get conversionCacheRoot {
+    final owner = _owner;
+    return owner == null
+        ? Directory(p.join(root.path, 'guest-conversion'))
+        : Directory(
+            p.join(
+              root.path,
+              'owners-v1',
+              sha256.convert(utf8.encode(owner)).toString(),
+              'conversion',
+            ),
+          );
+  }
+
   Future<void> initialize() async {
     try {
       await repository.initialize();
@@ -50,6 +95,8 @@ class NativeReaderController extends ChangeNotifier {
         pdfMode = saved['pdfMode'] == 'original'
             ? LumaPdfMode.original
             : LumaPdfMode.automatic;
+        _guestAppearance = appearance;
+        _guestPdfMode = pdfMode;
         appearanceReady = true;
       } catch (_) {
         error = 'Saved appearance could not be read; the previous settings have been kept.';
@@ -66,19 +113,190 @@ class NativeReaderController extends ChangeNotifier {
       loading = false;
       notifyListeners();
       _scheduleCovers();
+      if (initialized && enableAccount && !_restorationStarted) {
+        _restorationStarted = true;
+        unawaited(account.initialize());
+      }
     }
+  }
+
+  void _accountChanged() {
+    if (_disposed) return;
+    if (_activeScope != account.scope) {
+      _activeScope = account.scope;
+      _appearancePending = 0;
+      _closeReader();
+      _covers.clear();
+      _coverRequests.clear();
+      appearance = account.signedIn
+          ? (account.appearance?.value ?? const ReaderAppearance())
+          : (account.transitioning || account.blocked)
+          ? const ReaderAppearance()
+          : _guestAppearance;
+      pdfMode = account.signedIn
+          ? (account.appearance?.mode == 'original'
+                ? LumaPdfMode.original
+                : LumaPdfMode.automatic)
+          : (account.transitioning || account.blocked)
+          ? LumaPdfMode.automatic
+          : _guestPdfMode;
+    } else if (account.signedIn &&
+        account.appearance != null &&
+        _appearancePending == 0) {
+      appearance = account.appearance!.value;
+      pdfMode = account.appearance!.mode == 'original'
+          ? LumaPdfMode.original
+          : LumaPdfMode.automatic;
+    }
+    if (account.signedIn &&
+        !account.transitioning &&
+        _recoveryScope != account.scope) {
+      _recoveryScope = account.scope;
+      unawaited(_recoverOwnerInventory(account.scope));
+    }
+    notifyListeners();
+    _scheduleCovers();
+  }
+
+  void _closeReader() {
+    session?.removeListener(notifyListeners);
+    session?.dispose();
+    session = null;
+    _selectedRow = null;
+    activeVariant = null;
+    convertedPdf = null;
+    _lastUserPosition = null;
+    _conversionFallback = null;
+  }
+
+  List<OwnerShelfRow> get _ownerRows {
+    final j = account.journal, shelf = account.shelf;
+    if (j == null || shelf == null) return const [];
+    return shelf.rows(
+      repository.booksForOwner(j.ownerId),
+      j,
+      includeExplicitOwnerInventory: true,
+    );
+  }
+
+  bool _scopeCurrent(String scope) =>
+      !_disposed &&
+      account.scope == scope &&
+      !account.transitioning &&
+      !account.blocked;
+  String _variantFor(BookFormat format) => format == BookFormat.epub
+      ? 'epub'
+      : pdfMode == LumaPdfMode.original
+      ? 'pdf'
+      : nativePdfEpubVariant;
+
+  Future<void> _registerOwnerBook(NativeBook book, String scope) async {
+    final j = account.journal, shelf = account.shelf;
+    if (j == null || shelf == null || !_scopeCurrent(scope)) return;
+    // Explicit user import identifies content only, does not automatically
+    // publish guest reading history or unrelated library files.
+    if (!shelf.hasBinding(book)) await shelf.linkLocal(book);
+    if (!_scopeCurrent(scope)) return;
+    await shelf.register(book, j);
+    if (_scopeCurrent(scope)) account.engine?.changed();
+  }
+
+  Future<void> _recoverOwnerInventory(String scope) async {
+    final j = account.journal, shelf = account.shelf;
+    if (j == null || shelf == null) return;
+    for (final item in repository.booksForOwner(j.ownerId)) {
+      if (!_scopeCurrent(scope)) return;
+      if (!item.hasLocalFile) continue;
+      try {
+        await _registerOwnerBook(item, scope);
+      } catch (_) {}
+    }
+    if (_scopeCurrent(scope)) notifyListeners();
+  }
+
+  Future<int> linkLocalBooks() async {
+    final scope = account.scope;
+    if (!account.signedIn || account.transitioning)
+      throw StateError('Sign in first');
+    int count = 0;
+    for (final item in repository.guestBooks) {
+      if (!_scopeCurrent(scope)) break;
+      if (!item.hasLocalFile) continue;
+      final owner = _owner;
+      if (owner == null) break;
+      final linked = await repository.linkGuestBookToOwner(item.id, owner);
+      if (!_scopeCurrent(scope)) break;
+      await _registerOwnerBook(linked, scope);
+      count++;
+    }
+    if (_scopeCurrent(scope)) notifyListeners();
+    return count;
+  }
+
+  LumaAccountView get _accountView {
+    final session = account.session, engine = account.engine;
+    if (account.blocked)
+      return LumaAccountView(
+        state: LumaAccountState.error,
+        displayName: account.auth.session?.email,
+        statusMessage:
+            account.error ?? 'Account data unavailable. Retry or sign out.',
+      );
+    if (account.transitioning)
+      return const LumaAccountView(
+        state: LumaAccountState.connecting,
+        statusMessage: 'Checking account…',
+      );
+    if (session == null)
+      return LumaAccountView(
+        state: account.error == null
+            ? LumaAccountState.signedOut
+            : LumaAccountState.error,
+        statusMessage: account.error ?? 'On this device · Sign in to sync',
+      );
+    final state = switch (engine?.status) {
+      SyncEngineStatus.syncing => LumaAccountState.syncing,
+      SyncEngineStatus.queued => LumaAccountState.queued,
+      SyncEngineStatus.offline => LumaAccountState.offline,
+      SyncEngineStatus.reauthRequired => LumaAccountState.reauthRequired,
+      SyncEngineStatus.error => LumaAccountState.error,
+      _ => LumaAccountState.linked,
+    };
+    final text = switch (state) {
+      LumaAccountState.syncing => 'Syncing saved words, shelf and appearance…',
+      LumaAccountState.queued => 'Local data saved · Waiting to sync',
+      LumaAccountState.offline => 'Offline · Changes kept; retrying online',
+      LumaAccountState.reauthRequired => 'Sign in again to finish syncing',
+      LumaAccountState.error =>
+        'Some changes could not synchronize · Local copies kept',
+      _ =>
+        engine?.lastSynced == null
+            ? 'Account linked · Checking data'
+            : 'Account data synchronized',
+    };
+    return LumaAccountView(
+      state: state,
+      displayName: session.displayName ?? session.email,
+      pendingCount: engine?.pendingCount ?? 0,
+      statusMessage: account.error ?? text,
+      lastSyncedAt: engine?.lastSynced,
+    );
   }
 
   void _scheduleCovers() {
     if (_disposed) return;
-    for (final item in repository.books.take(150)) {
+    if (account.transitioning || account.blocked) return;
+    final scope = account.scope, owner = _owner;
+    for (final item in repository.booksForOwner(owner).take(150)) {
       if (_covers.containsKey(item.id) || !_coverRequests.add(item.id))
         continue;
       unawaited(
         coverProvider
             .coverFor(item)
             .then((image) {
-              if (_disposed || repository.getBook(item.id) == null) return;
+              if (!_scopeCurrent(scope) ||
+                  repository.getBookForOwner(item.id, owner) == null)
+                return;
               if (image != null) {
                 _covers[item.id] = image;
                 notifyListeners();
@@ -96,16 +314,20 @@ class NativeReaderController extends ChangeNotifier {
   }
 
   Future<void> importBook() async {
-    if (loading || !initialized) return;
+    if (loading || !initialized || account.transitioning || account.blocked)
+      return;
+    final scope = account.scope, owner = _owner;
     XFile? chosen;
     try {
       chosen = await _pick();
-      if (chosen == null) return;
+      if (chosen == null || !_scopeCurrent(scope)) return;
       loading = true;
       error = null;
       notifyListeners();
-      final added = await repository.importFile(chosen);
-      await _open(added.id);
+      final added = await repository.importFile(chosen, ownerId: owner);
+      if (!_scopeCurrent(scope)) return;
+      await _registerOwnerBook(added, scope);
+      if (_scopeCurrent(scope)) await _open(added.id);
     } on FormatException catch (e) {
       error = e.message;
     } catch (_) {
@@ -122,6 +344,16 @@ class NativeReaderController extends ChangeNotifier {
   Future<void> importArguments(List<String> arguments) async {
     if (!Platform.isWindows || !initialized || loading || arguments.isEmpty)
       return;
+    if (!await account.waitForLocalScope()) {
+      if (!_disposed) {
+        error =
+            'Account is still checking. Open the local file from Import books.';
+        notifyListeners();
+      }
+      return;
+    }
+    if (_disposed || account.transitioning || account.blocked) return;
+    final scope = account.scope, owner = _owner;
     loading = true;
     error = null;
     notifyListeners();
@@ -132,13 +364,18 @@ class NativeReaderController extends ChangeNotifier {
         if ((ext != '.pdf' && ext != '.epub') || !await File(path).exists())
           continue;
         try {
-          final imported = await repository.importFile(XFile(path));
+          final imported = await repository.importFile(
+            XFile(path),
+            ownerId: owner,
+          );
+          if (!_scopeCurrent(scope)) return;
+          await _registerOwnerBook(imported, scope);
           first ??= imported;
         } on FormatException catch (e) {
           error = e.message;
         }
       }
-      if (first != null) await _open(first.id);
+      if (first != null && _scopeCurrent(scope)) await _open(first.id);
     } catch (_) {
       error = 'Could not open the selected local file.';
     } finally {
@@ -148,37 +385,116 @@ class NativeReaderController extends ChangeNotifier {
   }
 
   void setPdfMode(LumaPdfMode mode) {
-    if (mode == pdfMode) return;
+    if (account.transitioning || account.blocked) return;
+    if (mode == pdfMode) {
+      if (book?.format == BookFormat.pdf &&
+          mode == LumaPdfMode.automatic &&
+          activeVariant == 'pdf') {
+        _switchVariant(nativePdfEpubVariant);
+        notifyListeners();
+      }
+      return;
+    }
     pdfMode = mode;
+    final current = book;
+    if (current?.format == BookFormat.pdf) {
+      final target = _variantFor(current!.format);
+      if (activeVariant != target) _switchVariant(target);
+    }
     notifyListeners();
+    final owner = account.appearance, scope = account.scope;
+    if (owner != null && account.signedIn) {
+      _appearancePending++;
+      unawaited(
+        owner
+            .setPdfMode(mode.name)
+            .then((_) {})
+            .catchError((Object _) {
+              if (_scopeCurrent(scope))
+                error = 'Unable to save PDF reading mode.';
+            })
+            .whenComplete(() {
+              if (_scopeCurrent(scope)) {
+                _appearancePending--;
+                _accountChanged();
+              }
+            }),
+      );
+      return;
+    }
+    _guestPdfMode = mode;
     if (appearanceReady)
       unawaited(
         preferences
-            .write({...appearance.toJson(), 'pdfMode': pdfMode.name})
+            .write({..._guestAppearance.toJson(), 'pdfMode': mode.name})
             .catchError((Object _) {
-              error = 'Unable to save PDF reading mode.';
-              notifyListeners();
+              if (_scopeCurrent(scope)) {
+                error = 'Unable to save PDF reading mode.';
+                notifyListeners();
+              }
             }),
       );
   }
 
   Future<void> openBook(String id) async {
-    if (loading || !initialized) return;
-    final chosen = repository.getBook(id);
-    if (chosen == null) return;
+    if (loading || !initialized || account.transitioning || account.blocked)
+      return;
+    final scope = account.scope;
+    final ownerJournal = account.journal, shelf = account.shelf;
+    final owner = _owner;
+    OwnerShelfRow? row;
+    if (ownerJournal != null && shelf != null) {
+      for (final item in _ownerRows) {
+        if (item.rowId == id) {
+          row = item;
+          break;
+        }
+      }
+      if (row == null) return;
+    }
+    final chosen =
+        row?.localBook ??
+        (ownerJournal == null ? repository.getBook(id) : null);
+    if (chosen == null && row?.remote == null) return;
     error = null;
     XFile? replacement;
     try {
-      if (!chosen.hasLocalFile) {
+      String? rawId = chosen?.id;
+      if (chosen == null || !chosen.hasLocalFile) {
         error = 'Local file missing. Select the same book to reconnect it.';
         notifyListeners();
         replacement = await _pick();
-        if (replacement == null) return;
-        await repository.importFile(replacement, reconnectId: id);
+        if (replacement == null || !_scopeCurrent(scope)) return;
+        if (row?.remote != null && ownerJournal != null && shelf != null) {
+          final receipt = await shelf.verifyAttachment(
+            row!.remote!,
+            replacement.openRead(),
+            bytes: await replacement.length(),
+            format: row.format,
+            journal: ownerJournal,
+          );
+          if (!_scopeCurrent(scope)) return;
+          final restored = await repository.importFile(
+            replacement,
+            reconnectId: receipt.rawId,
+            ownerId: owner,
+          );
+          if (!_scopeCurrent(scope)) return;
+          await shelf.bindImported(restored, receipt);
+          rawId = restored.id;
+        } else {
+          if (rawId == null) return;
+          await repository.importFile(
+            replacement,
+            reconnectId: rawId,
+            ownerId: owner,
+          );
+        }
       }
+      if (rawId == null || !_scopeCurrent(scope)) return;
       loading = true;
       notifyListeners();
-      await _open(id);
+      await _open(rawId);
     } on FormatException catch (e) {
       error = e.message;
     } catch (_) {
@@ -186,39 +502,225 @@ class NativeReaderController extends ChangeNotifier {
     } finally {
       await _release(replacement);
       loading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   Future<void> _open(String id) async {
-    final next = await repository.openBook(id);
-    session?.removeListener(notifyListeners);
-    session?.dispose();
-    session = ReaderSession(
-      next,
-      onPosition: (pos) => repository.savePosition(id, pos),
-    );
-    session!.addListener(notifyListeners);
+    final scope = account.scope, owner = _owner;
+    if (!_scopeCurrent(scope)) return;
+    final j = account.journal, shelf = account.shelf;
+    final local = repository.getBookForOwner(id, owner);
+    if (local == null || !local.hasLocalFile)
+      throw const FormatException('Reconnect your local book first.');
+    if (j != null && shelf != null && !shelf.hasBinding(local)) {
+      await _registerOwnerBook(local, scope);
+      if (!_scopeCurrent(scope)) return;
+    }
+    final next = await repository.openBook(id, ownerId: owner);
+    if (!_scopeCurrent(scope)) return;
+    final target = _variantFor(next.format);
+    ReaderPosition? initial;
+    bool localOnly = false;
+    if (j != null && shelf != null) {
+      OwnerShelfRow? row;
+      for (final item in _ownerRows) {
+        if (item.localBook?.id == id) {
+          row = item;
+          break;
+        }
+      }
+      if (row == null)
+        throw const FormatException('The account book is not available.');
+      initial = row.positionFor(target);
+      localOnly = row.localOnly;
+    } else {
+      final old = next.position;
+      initial = positionForRepresentation(
+        old,
+        target,
+        sourceVariant:
+            old?.representation ??
+            (next.format == BookFormat.epub ? 'epub' : 'pdf'),
+      );
+    }
+    _closeReader();
+    _selectedRow = j == null ? id : 'local:$id';
+    _lastUserPosition = initial == null
+        ? null
+        : positionForRepresentation(initial, target, sourceVariant: target);
+    _activeLocalOnly = localOnly;
+    _installSession(next, target, initial, scope, owner, localOnly);
     error = null;
     _scheduleCovers();
   }
 
+  void _installSession(
+    NativeBook raw,
+    String variant,
+    ReaderPosition? initial,
+    String scope,
+    String? owner,
+    bool localOnly,
+  ) {
+    session?.removeListener(notifyListeners);
+    session?.dispose();
+    activeVariant = variant;
+    convertedPdf = null;
+    final j = account.journal, shelf = account.shelf;
+    final start = positionForRepresentation(
+      initial,
+      variant,
+      sourceVariant: variant,
+    );
+    final next = NativeBook(
+      id: raw.id,
+      name: raw.name,
+      title: raw.title,
+      localPath: raw.localPath,
+      format: raw.format,
+      bytes: raw.bytes,
+      addedAt: raw.addedAt,
+      openedAt: raw.openedAt,
+      position: start,
+    );
+    ReaderPosition? observed;
+    late ReaderSession installed;
+    installed = ReaderSession(
+      next,
+      onPosition: (p) async {
+        if (!_scopeCurrent(scope) || !identical(session, installed)) return;
+        final pos = positionForRepresentation(
+          p,
+          variant,
+          sourceVariant: variant,
+        );
+        final prior = observed;
+        observed = pos;
+        _lastUserPosition = pos;
+        if (prior != null &&
+            prior.page == pos.page &&
+            prior.cfi == pos.cfi &&
+            prior.pageOffset == pos.pageOffset &&
+            (prior.fraction - pos.fraction).abs() < .00001)
+          return;
+        try {
+          if (j == null) {
+            await repository.savePosition(next.id, pos, ownerId: owner);
+            return;
+          }
+          if (localOnly) {
+            await shelf!.recordLocalOnlyPosition(
+              next,
+              pos,
+              variant: variant,
+              journal: j,
+            );
+          } else {
+            await shelf!.recordPosition(
+              next,
+              pos,
+              variant: variant,
+              journal: j,
+            );
+            if (_scopeCurrent(scope)) account.engine?.changed();
+          }
+        } catch (_) {
+          if (_scopeCurrent(scope)) {
+            error = 'Unable to save reading position.';
+            notifyListeners();
+          }
+        }
+      },
+    );
+    session = installed;
+    installed.addListener(notifyListeners);
+  }
+
+  void _switchVariant(String variant) {
+    final raw = book;
+    if (raw == null) return;
+    final scope = account.scope, owner = _owner;
+    if (!_scopeCurrent(scope)) return;
+    final last = _lastUserPosition;
+    final initial = positionForRepresentation(
+      last ?? session?.position,
+      variant,
+      sourceVariant: last?.representation ?? activeVariant,
+    );
+    _conversionFallback = null;
+    _installSession(raw, variant, initial, scope, owner, _activeLocalOnly);
+  }
+
+  void acceptConverted(ReaderSession source, ConvertedPdfArtifact artifact) {
+    if (_disposed ||
+        !identical(session, source) ||
+        activeVariant != nativePdfEpubVariant ||
+        artifact.sourceId != source.book.id ||
+        artifact.revision != nativePdfEpubRevision ||
+        !artifact.file.existsSync() ||
+        artifact.bytes < 1)
+      return;
+    convertedPdf = artifact;
+    _conversionFallback = null;
+    source.setError(null);
+    notifyListeners();
+  }
+
+  void conversionFallback(ReaderSession source, String reason) {
+    if (_disposed ||
+        !identical(session, source) ||
+        activeVariant != nativePdfEpubVariant)
+      return;
+    _switchVariant('pdf');
+    error = null;
+    _conversionFallback = reason;
+    notifyListeners();
+  }
+
+  Future<void> reportRendererPosition(
+    ReaderSession source,
+    String variant,
+    ReaderPosition p,
+    bool moved,
+  ) async {
+    if (_disposed || !identical(session, source) || activeVariant != variant)
+      return;
+    await source.setPosition(
+      positionForRepresentation(p, variant, sourceVariant: variant),
+      persist: moved,
+    );
+  }
+
   Future<void> deleteBook(String id) async {
-    try {
-      if (book?.id == id) {
-        session?.removeListener(notifyListeners);
-        session?.dispose();
-        session = null;
+    if (account.transitioning || account.blocked) return;
+    final scope = account.scope, owner = _owner;
+    String? raw = id;
+    if (owner != null) {
+      raw = null;
+      for (final row in _ownerRows) {
+        if (row.rowId == id) {
+          raw = row.localBook?.id;
+          break;
+        }
       }
-      await repository.removeBook(id);
-      _covers.remove(id);
-      _coverRequests.remove(id);
-      unawaited(coverProvider.forget(id).catchError((Object _) {}));
+      if (raw == null) {
+        error = 'This synced title has no local copy to remove.';
+        notifyListeners();
+        return;
+      }
+    }
+    try {
+      if (book?.id == raw) _closeReader();
+      await repository.removeBook(raw, ownerId: owner);
+      if (!_scopeCurrent(scope)) return;
+      _covers.remove(raw);
+      _coverRequests.remove(raw);
       error = null;
     } catch (_) {
-      error = 'Could not remove this book.';
+      if (_scopeCurrent(scope)) error = 'Could not remove this book.';
     }
-    notifyListeners();
+    if (_scopeCurrent(scope)) notifyListeners();
   }
 
   LumaAppearance get visual {
@@ -250,7 +752,7 @@ class NativeReaderController extends ChangeNotifier {
   }
 
   void setAppearance(LumaAppearance v) {
-    if (!appearanceReady) return;
+    if (!appearanceReady || account.transitioning || account.blocked) return;
     appearance = ReaderAppearance(
       theme: v.theme.name,
       fontFamily: v.fontFamily,
@@ -272,12 +774,37 @@ class NativeReaderController extends ChangeNotifier {
       pdfZoom: appearance.pdfZoom,
     );
     notifyListeners();
+    final next = appearance, owner = account.appearance, scope = account.scope;
+    if (owner != null && account.signedIn) {
+      _appearancePending++;
+      unawaited(
+        owner
+            .setAppearance(next)
+            .then((_) {
+              if (_scopeCurrent(scope)) account.engine?.changed();
+            })
+            .catchError((Object _) {
+              if (_scopeCurrent(scope))
+                error = 'Unable to save account appearance; try again.';
+            })
+            .whenComplete(() {
+              if (_scopeCurrent(scope)) {
+                _appearancePending--;
+                _accountChanged();
+              }
+            }),
+      );
+      return;
+    }
+    _guestAppearance = next;
     unawaited(
       preferences
-          .write({...appearance.toJson(), 'pdfMode': pdfMode.name})
+          .write({...next.toJson(), 'pdfMode': _guestPdfMode.name})
           .catchError((Object _) {
-            error = 'Unable to save appearance.';
-            notifyListeners();
+            if (_scopeCurrent(scope)) {
+              error = 'Unable to save appearance.';
+              notifyListeners();
+            }
           }),
     );
   }
@@ -291,27 +818,50 @@ class NativeReaderController extends ChangeNotifier {
         epub = b?.format == BookFormat.epub;
     final nav = s?.canNavigate == true;
     return LumaUiSnapshot(
-      books: repository.books
-          .map(
-            (item) => LumaBookTile(
-              id: item.id,
-              title: item.title,
-              format: item.format.name,
-              cover: _covers[item.id],
-              progress: item.position?.fraction,
-              lastRead: item.openedAt,
-              sizeLabel:
-                  '${(item.bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
-            ),
-          )
-          .toList(),
-      selectedBookId: b?.id,
+      books: (account.transitioning || account.blocked) && !account.signedIn
+          ? const []
+          : account.signedIn
+          ? _ownerRows.map((row) {
+              final local = row.localBook,
+                  pos = row.positionFor(_variantFor(row.format));
+              return LumaBookTile(
+                id: row.rowId,
+                title: local?.title ?? p.basenameWithoutExtension(row.name),
+                format: row.format.name,
+                cover: local == null ? null : _covers[local.id],
+                progress: pos?.fraction,
+                lastRead: row.lastPositionAt == 0
+                    ? null
+                    : DateTime.fromMillisecondsSinceEpoch(row.lastPositionAt),
+                sizeLabel: row.hasLocalFile
+                    ? '${(row.bytes / (1024 * 1024)).toStringAsFixed(1)} MB${row.localOnly ? ' · Local only' : ''}'
+                    : 'Add file on this device',
+              );
+            }).toList()
+          : repository.books
+                .map(
+                  (item) => LumaBookTile(
+                    id: item.id,
+                    title: item.title,
+                    format: item.format.name,
+                    cover: _covers[item.id],
+                    progress: item.position?.fraction,
+                    lastRead: item.openedAt,
+                    sizeLabel:
+                        '${(item.bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+                  ),
+                )
+                .toList(),
+      selectedBookId: _selectedRow,
       title: b?.title,
-      format: b?.format.name ?? '',
+      format: convertedPdf != null && activeVariant == nativePdfEpubVariant
+          ? 'epub'
+          : b?.format.name ?? '',
       loading: loading,
       error: error ?? s?.error,
+      readerNotice: _conversionFallback,
       progress: nav ? pos?.fraction : null,
-      positionLabel: pdf && pos?.page != null
+      positionLabel: pdf && activeVariant == 'pdf' && pos?.page != null
           ? 'Page ${pos!.page}${pos.pageCount != null ? ' / ${pos.pageCount}' : ''}'
           : (pos?.chapter ??
                 (nav ? '${((pos?.fraction ?? 0) * 100).round()}%' : '')),
@@ -322,11 +872,17 @@ class NativeReaderController extends ChangeNotifier {
       customHighlightColor: appearance.customHighlight,
       pdfZoom: appearance.pdfZoom,
       capabilities: LumaUiCapabilities(
-        importBook: initialized,
-        deleteBook: initialized,
-        dictionary: dictionaryReady,
-        appearance: appearanceReady,
-        typography: epub || (pdf && pdfMode == LumaPdfMode.automatic),
+        importBook: initialized && !account.transitioning && !account.blocked,
+        deleteBook: initialized && !account.transitioning && !account.blocked,
+        dictionary:
+            dictionaryReady && !account.transitioning && !account.blocked,
+        appearance:
+            appearanceReady && !account.transitioning && !account.blocked,
+        typography:
+            epub ||
+            (pdf &&
+                activeVariant == nativePdfEpubVariant &&
+                convertedPdf != null),
         pdfReflow: pdf,
         seek: nav,
         pdfOriginal: false,
@@ -336,18 +892,17 @@ class NativeReaderController extends ChangeNotifier {
         notes: false,
       ),
       pdfMode: pdfMode,
-      accountView: const LumaAccountView(
-        state: LumaAccountState.localOnly,
-        statusMessage: 'Account sync is not yet enabled in this preview.',
-      ),
-      syncStatus:
-          'On this device · Account sync not available in native preview',
+      accountView: _accountView,
+      signedIn: account.auth.session != null,
+      syncStatus: _accountView.statusMessage,
     );
   }
 
   @override
   void dispose() {
     _disposed = true;
+    account.removeListener(_accountChanged);
+    account.dispose();
     session?.removeListener(notifyListeners);
     session?.dispose();
     super.dispose();

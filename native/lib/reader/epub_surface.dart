@@ -11,12 +11,45 @@ import '../core/appearance.dart';
 import '../core/book.dart';
 import '../core/reader_session.dart';
 
+/// A derived EPUB is a renderer input, never a second library book.
+class DerivedEpubSource {
+  final File file;
+  final int bytes;
+  final String sourceId, revision;
+  const DerivedEpubSource({
+    required this.file,
+    required this.bytes,
+    required this.sourceId,
+    required this.revision,
+  });
+  bool matchesRawPdf(NativeBook book, NativeBook sessionBook) =>
+      book.format == BookFormat.pdf &&
+      sessionBook.format == BookFormat.pdf &&
+      book.id == sessionBook.id &&
+      sourceId == book.id &&
+      sessionBook.bytes == book.bytes &&
+      file.absolute.path != File(book.localPath).absolute.path &&
+      revision.isNotEmpty &&
+      bytes > 0 &&
+      bytes <= 150 * 1024 * 1024;
+}
+
+/// The sink owns display updates and decides whether to persist a true user
+/// relocation. Initial restore/layout/theme events have userMoved=false.
+typedef EpubPositionSink = Future<void> Function(
+  ReaderPosition position,
+  bool userMoved,
+);
+
 /// Only the book content is a local HTML renderer. Application UI, storage and
 /// navigation controls are Flutter. No loopback server or web-site URL is used.
 class NativeEpubSurface extends StatelessWidget {
   final NativeBook book;
   final ReaderAppearance appearance;
   final ReaderSession session;
+  final DerivedEpubSource? derivedSource;
+  final ReaderPosition? initialPosition;
+  final EpubPositionSink? onPosition;
 
   /// Optional future annotation adapter: a genuine selected range CFI, not a
   /// page-number approximation. The normal native session receives the text.
@@ -27,15 +60,29 @@ class NativeEpubSurface extends StatelessWidget {
     required this.book,
     required this.appearance,
     required this.session,
+    this.derivedSource,
+    this.initialPosition,
+    this.onPosition,
     this.onSelection,
   });
 
   @override
   Widget build(BuildContext context) => _EpubContent(
-    key: ObjectKey(session),
+    key: derivedSource == null
+        ? ObjectKey(session)
+        : ValueKey((
+            session,
+            derivedSource!.sourceId,
+            derivedSource!.revision,
+            derivedSource!.file.path,
+            derivedSource!.bytes,
+          )),
     book: book,
     appearance: appearance,
     session: session,
+    derivedSource: derivedSource,
+    initialPosition: initialPosition,
+    onPosition: onPosition,
     onSelection: onSelection,
   );
 }
@@ -44,6 +91,9 @@ class _EpubContent extends StatefulWidget {
   final NativeBook book;
   final ReaderAppearance appearance;
   final ReaderSession session;
+  final DerivedEpubSource? derivedSource;
+  final ReaderPosition? initialPosition;
+  final EpubPositionSink? onPosition;
   final void Function(String, String?)? onSelection;
 
   const _EpubContent({
@@ -51,6 +101,9 @@ class _EpubContent extends StatefulWidget {
     required this.book,
     required this.appearance,
     required this.session,
+    this.derivedSource,
+    this.initialPosition,
+    this.onPosition,
     this.onSelection,
   });
 
@@ -124,6 +177,12 @@ class _EpubContentState extends State<_EpubContent>
             (e['sections'] as int) < 1 ||
             (e['sections'] as int) > 4096)
           return;
+        // A renderer requiring movement-aware persistence cannot silently
+        // use an older bundle that lacks the explicit relocation protocol.
+        if (widget.onPosition != null && e['positionIntent'] != 1) {
+          _setFailure('The EPUB reading-position renderer needs updating.');
+          return;
+        }
         _sections = e['sections'] as int;
         _deadline?.cancel();
         _ready = true;
@@ -138,25 +197,24 @@ class _EpubContentState extends State<_EpubContent>
         final cfi = _safeCfi(e['cfi']);
         final page = e['page'];
         final chapter = e['chapter'];
+        final sink = widget.onPosition;
+        if (sink != null && e['userMoved'] is! bool) return;
+        final position = ReaderPosition(
+          fraction: f.toDouble(),
+          cfi: cfi.isEmpty ? null : cfi,
+          chapter: chapter is String && chapter.length <= 512 ? chapter : null,
+          page: page is int && page >= 1 && page <= _sections ? page : null,
+        );
         unawaited(
-          widget.session
-              .setPosition(
-                ReaderPosition(
-                  fraction: f.toDouble(),
-                  cfi: cfi.isEmpty ? null : cfi,
-                  chapter: chapter is String && chapter.length <= 512
-                      ? chapter
-                      : null,
-                  page: page is int && page >= 1 && page <= _sections
-                      ? page
-                      : null,
-                ),
-              )
+          (sink == null
+                  ? widget.session.setPosition(position)
+                  : sink(position, e['userMoved'] == true))
               .catchError((Object _) {
-                if (mounted)
+                if (mounted) {
                   widget.session.setError(
                     'Could not save this reading position.',
                   );
+                }
               }),
         );
         break;
@@ -183,18 +241,25 @@ class _EpubContentState extends State<_EpubContent>
     _started = true;
     _localUrl = url.toString();
     try {
-      final file = File(widget.book.localPath);
+      final source = widget.derivedSource;
+      final file = source?.file ?? File(widget.book.localPath);
       final length = await file.length();
-      if (widget.book.format != BookFormat.epub ||
+      final correctBook = source == null
+          ? widget.book.format == BookFormat.epub &&
+                widget.session.book.id == widget.book.id &&
+                widget.session.book.format == BookFormat.epub
+          : source.matchesRawPdf(widget.book, widget.session.book) &&
+                widget.onPosition != null;
+      if (!correctBook ||
           length <= 0 ||
           length > _max ||
-          length != widget.book.bytes) {
+          length != (source?.bytes ?? widget.book.bytes)) {
         throw const FormatException('Invalid local book size.');
       }
       final began = await c.evaluateJavascript(
         source:
             'window.lumaEpub.begin(${jsonEncode(_token)},$length,'
-            '${jsonEncode(widget.session.position.toJson())},'
+            '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
             '${jsonEncode(widget.appearance.toJson())})',
       );
       if (!_trueResult(began))

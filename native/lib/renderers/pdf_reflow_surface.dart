@@ -10,6 +10,7 @@ import '../core/book.dart';
 import '../core/pdf_reflow.dart';
 import '../core/reader_session.dart';
 import 'pdf_surface.dart';
+import 'pdf_source_location.dart';
 
 enum PdfReadingMode { auto, original }
 
@@ -116,8 +117,14 @@ class _LocalReflowState extends State<_LocalReflow>
   void initState() {
     super.initState();
     final pos = widget.session.position;
-    _anchor = _page = (pos.page ?? 1).clamp(1, _count).toInt();
-    _targetOffset = pos.pageOffset ?? 0;
+    final location = resolvePdfSourceLocation(
+      count: _count,
+      page: pos.page,
+      pageOffset: pos.pageOffset,
+      fraction: pos.fraction,
+    );
+    _anchor = _page = location.page;
+    _targetOffset = location.offset;
     _scroll.addListener(_scheduleReport);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -273,14 +280,14 @@ class _LocalReflowState extends State<_LocalReflow>
     }
   }
 
-  Future<void> _jump(int n) async {
+  Future<void> _jump(int n, {double offset = 0}) async {
     if (!mounted) return;
     final page = n.clamp(1, _count).toInt();
     _debounce?.cancel();
     widget.session.setSelection('');
     setState(() {
       _anchor = _page = page;
-      _targetOffset = 0;
+      _targetOffset = offset;
 
       _jumping = true;
       _epoch++;
@@ -298,8 +305,11 @@ class _LocalReflowState extends State<_LocalReflow>
   @override
   Future<void> next() => _jump(_page + 1);
   @override
-  Future<void> seek(double f) =>
-      _jump((1 + f.clamp(0, 1) * (_count - 1)).round());
+  Future<void> seek(double f) {
+    final location = resolvePdfSourceLocation(count: _count, fraction: f);
+    return _jump(location.page, offset: location.offset);
+  }
+
   @override
   void dispose() {
     _debounce?.cancel();

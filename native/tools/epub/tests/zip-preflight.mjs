@@ -45,7 +45,7 @@ assert.match(source,/DOMPurify\.sanitize\(raw,cleanOpts\)/);
 assert.match(source,/section\.load=\(\)=>/);
 assert.match(source,/external-link',e=>e\.preventDefault/);
 assert.match(source,/token,t|token:type|\{token,type/);
-const dart=await readFile(resolve(here,'../lib/reader/epub_surface.dart'),'utf8');
+const dart=await readFile(resolve(here,'../../../lib/reader/epub_surface.dart'),'utf8');
 assert.match(dart,/blockNetworkLoads: true/);
 assert.match(dart,/allowUniversalAccessFromFileURLs: false/);
 assert.match(dart,/e\['token'\] != _token/);

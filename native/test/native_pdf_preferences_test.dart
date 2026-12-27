@@ -11,7 +11,7 @@ void main() {
     final root = await Directory.systemTemp.createTemp('luma-formatting-');
     NativeReaderController? first, second, third;
     try {
-      first = NativeReaderController(root);
+      first = NativeReaderController(root, enableAccount: false);
       await first.initialize();
       expect(
         first.pdfMode,
@@ -41,7 +41,7 @@ void main() {
       );
       first.dispose();
       first = null;
-      second = NativeReaderController(root);
+      second = NativeReaderController(root, enableAccount: false);
       await second.initialize();
       expect(second.pdfMode, LumaPdfMode.original);
       final a = second.appearance;
@@ -58,7 +58,7 @@ void main() {
       await second.preferences.read();
       second.dispose();
       second = null;
-      third = NativeReaderController(root);
+      third = NativeReaderController(root, enableAccount: false);
       await third.initialize();
       expect(third.pdfMode, LumaPdfMode.automatic);
       expect(third.appearance.fontFamily, 'Georgia');

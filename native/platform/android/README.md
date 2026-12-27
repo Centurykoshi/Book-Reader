@@ -18,7 +18,7 @@ Install on an authorized test device via normal Android APK installation, or `ad
 
 ## Storage and privacy
 
-- `com.centurykoshi.lumareader` is an isolated app identity. Installing this app does not erase the website library; browser files/preferences are not automatically visible to native Android.
+- Auth-enabled test application ID: `com.centurykoshi.lumareader.syncpreview` (label “Luma Book Reader Sync Preview”). It installs beside the earlier `com.centurykoshi.lumareader` preview without uninstalling or overwriting that app. The Kotlin namespace remains `com.centurykoshi.lumareader`, and only the new auth app registers the exact existing callback scheme `com.centurykoshi.lumareader:/oauth/callback`. No local book migration between Android packages is implied; browser and earlier app-private files remain separate.
 - Import through Android's native system document picker; the custom MethodChannel returns just a cache-file path. Unlike the standard Flutter Android file selector, the native bridge never materializes full book bytes in Dart. Native copying uses a 64 KiB buffer, checks real free storage, and cleans up failed/cancelled imports. Stream selected bytes into app-private storage, not a shared volume. A copied book stays readable offline even after its provider grant or temporary cache expires. Opening an existing renamed file should reuse the content identity.
 - Do not request broad storage/media permissions. Manifest merger explicitly removes them.
 - Books/annotations should not be shipped to Android Auto Backup or cloud drive on OS backup. `allowBackup=false`, old backup rules, and modern cloud/device transfer exclusions are applied. Clearing app data locally loses the app's local copies.

@@ -8,6 +8,7 @@ dependencies:
   flutter:
     sdk: flutter
   crypto: ^3.0.7
+  unorm_dart: 0.3.3
   file_selector: ^1.1.0
   path: ^1.9.1
   path_provider: ^2.1.5
@@ -25,5 +26,8 @@ flutter:
     - assets/dictionary/english/
     - assets/dictionary/hindi/
     - assets/epub/reader.html
+    - assets/pdf_conversion/converter.html
+    - assets/pdf_conversion/NOTICE.txt
+    - assets/pdf_conversion/licenses/
     - assets/epub/licenses/
     - assets/native-notices/

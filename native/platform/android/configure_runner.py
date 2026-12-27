@@ -6,8 +6,10 @@ from pathlib import Path
 import argparse
 import re
 import xml.etree.ElementTree as ET
+from auth.install_auth_runner import render_activity
 
-APP = 'com.centurykoshi.lumareader'
+APP = 'com.centurykoshi.lumareader' # Kotlin namespace; OAuth scheme remains unchanged
+APP_ID = 'com.centurykoshi.lumareader.syncpreview' # side-by-side auth preview
 TEMPLATE = 'com.centurykoshi.luma_book_reader_native'
 A = '{http://schemas.android.com/apk/res/android}'
 T = '{http://schemas.android.com/tools}'
@@ -34,10 +36,13 @@ def configure(runner: Path):
     if not manifest.is_file() or gradle is None:
         raise ValueError('No valid Flutter android/app runner; run build_test_apk.sh.')
     source = gradle.read_text()
-    for prop in ['applicationId', 'namespace']:
-        ids = re.findall(r'(?m)^\s*'+prop+r'\s*(?:=\s*)?["\']([^"\']+)["\']',source)
-        if len(ids)!=1 or ids[0] not in (APP,TEMPLATE):
+    ids_by_prop={'namespace':APP,'applicationId':APP_ID}
+    for prop,expected in ids_by_prop.items():
+        pattern=r'(?m)^(\s*'+prop+r'\s*(?:=\s*)?["\'])([^"\']+)(["\'])'
+        matches=list(re.finditer(pattern,source))
+        if len(matches)!=1 or matches[0].group(2) not in (expected,TEMPLATE):
             raise ValueError('Unrecognized Android '+prop+'; refusing to modify another app.')
+        source=re.sub(pattern,lambda m:m.group(1)+expected+m.group(3),source)
     tree = ET.parse(manifest)
     root = tree.getroot()
     application = root.find('application')
@@ -52,7 +57,10 @@ def configure(runner: Path):
     if new_location != activity and new_location.exists(): raise ValueError('Destination activity conflict')
     if application.get(A+'usesCleartextTraffic')=='true': raise ValueError('Unexpected existing cleartext policy; inspect before replacing')
     # Preserve Flutter activity, its configChanges, themes, intent filters and metadata.
-    application.set(A+'label','Luma Book Reader')
+    application.set(A+'label','Luma Book Reader Sync Preview')
+    activities=[x for x in application.findall('activity') if x.get(A+'name') in ('.MainActivity',APP+'.MainActivity')]
+    if len(activities)!=1: raise ValueError('Unrecognized MainActivity manifest')
+    activities[0].set(A+'name',APP+'.MainActivity')
     application.set(A+'icon','@drawable/luma_reader_icon')
     application.set(A+'allowBackup','false')
     application.set(A+'fullBackupContent','@xml/luma_backup_rules')
@@ -66,11 +74,12 @@ def configure(runner: Path):
     # A compiled default Flutter Android project is required; do not invent SDK/Gradle pins.
     template=(Path(__file__).resolve().parent/'templates/MainActivity.kt').read_text()
     intended = body[:package.start(1)] + APP + body[package.end(1):]
-    if intended.strip()!=template.strip() and (activity.suffix!='.kt' or not re.fullmatch(r'(?s)\s*package\s+com\.centurykoshi\.lumareader\s+import\s+io\.flutter\.embedding\.android\.FlutterActivity\s+class\s+MainActivity\s*:\s*FlutterActivity\s*\(\s*\)\s*(?:\{\s*\})?\s*',intended)):
+    auth_template=render_activity(template)
+    if intended.strip() not in (template.strip(),auth_template.strip()) and (activity.suffix!='.kt' or not re.fullmatch(r'(?s)\s*package\s+com\.centurykoshi\.lumareader\s+import\s+io\.flutter\.embedding\.android\.FlutterActivity\s+class\s+MainActivity\s*:\s*FlutterActivity\s*\(\s*\)\s*(?:\{\s*\})?\s*',intended)):
         raise ValueError('Unrecognized MainActivity implementation; do not replace user code')
-    gradle.write_text(source.replace(TEMPLATE,APP))
+    gradle.write_text(source)
     new_location.parent.mkdir(parents=True,exist_ok=True)
-    new_location.write_text(template)
+    new_location.write_text(auth_template if intended.strip()==auth_template.strip() else template)
     if new_location!=activity: activity.unlink()
     save(manifest,root)
     domains=['root','file','database','sharedpref','external','device_root','device_file','device_database','device_sharedpref']

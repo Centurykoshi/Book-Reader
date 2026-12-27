@@ -1,0 +1,7 @@
+Luma Book Reader native local PDF-to-EPUB converter.
+Original converter/layout/packaging source from the owner's public Book-Reader commit b579b743.
+Exact source blob identities and reproducible build script: tools/pdf_conversion/.
+Mozilla PDF.js 5.7.284 (Apache-2.0), fflate 0.8.4 (MIT), Prism 1.30.0 (MIT).
+License notices are included in licenses/. Conversion and EPUB packaging run exclusively
+in a local trusted content-only WebView. No remote requests or book uploads are used.
+PDF copy-permission checks and original PDF preservation remain in the workflow.

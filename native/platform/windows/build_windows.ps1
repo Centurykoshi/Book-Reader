@@ -44,6 +44,7 @@ try {
             Invoke-Checked $flutter @('create','--no-pub','--platforms=windows','--org','com.centurykoshi','--project-name',$projectName,$temp)
             $python = (Get-Command 'python' -ErrorAction Stop).Source
             Invoke-Checked $python @("$PSScriptRoot/configure_runner.py", "$temp/windows")
+            Invoke-Checked $python @("$PSScriptRoot/auth/install_auth_runner.py", "$temp/windows")
             if (Test-Path -LiteralPath "$root/windows") { throw 'Runner appeared during preparation; stopping.' }
             Copy-Item -LiteralPath "$temp/windows" -Destination "$root/windows" -Recurse
         } finally {
@@ -53,6 +54,9 @@ try {
               !(Select-String -LiteralPath "$root/windows/runner/main.cpp" -SimpleMatch 'window.Create(L"Luma Book Reader",' -Quiet)) {
         throw 'Unrecognized pre-existing Windows runner. No changes made. Use a fresh copy of the native source or configure the generated runner explicitly.'
     }
+    $python = (Get-Command 'python' -ErrorAction Stop).Source
+    Invoke-Checked $python @("$PSScriptRoot/auth/install_auth_runner.py", "$root/windows")
+    Invoke-Checked $python @('-B','-m','unittest','discover','-s',"$PSScriptRoot/auth",'-p','test_install_auth.py')
     $pub = @('pub','get')
     if (!$ResolveDependencies) { $pub += '--enforce-lockfile' }
     Invoke-Checked $flutter $pub

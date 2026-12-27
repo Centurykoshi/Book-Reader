@@ -1,0 +1,104 @@
+{
+  "ref": "b579b743",
+  "files": [
+    {
+      "path": "src/pdf-to-epub.ts",
+      "sha": "e29fb33f81f14d1f10fc97cee2b5b769819e4c5a",
+      "bytes": 10498,
+      "error": false
+    },
+    {
+      "path": "src/epub-pack.worker.ts",
+      "sha": "ab225f647394f5d854da6b9f60e9e61fa88b95b6",
+      "bytes": 890,
+      "error": false
+    },
+    {
+      "path": "src/epub-pack.ts",
+      "sha": "c34029f125d839f2f11426b4dfbb56c7113d3208",
+      "bytes": 8256,
+      "error": false
+    },
+    {
+      "path": "src/pdf-reading-layout.ts",
+      "sha": "6ae2aa0f6d7acb56c049991c70c0237978220930",
+      "bytes": 20364,
+      "error": false
+    },
+    {
+      "path": "src/pdf-reimport.ts",
+      "sha": "5be8382df2bc6375ce3d6242bc00825bb4a52850",
+      "bytes": 3812,
+      "error": false
+    },
+    {
+      "path": "src/pdf-local-range.ts",
+      "sha": "273223ab5b105afe0792bca758a5d5cfc93b3198",
+      "bytes": 1075,
+      "error": false
+    },
+    {
+      "path": "src/epub-technical-layout.ts",
+      "sha": "6fd3e0287397e028b691f5d22eb423f5a67efac5",
+      "bytes": 2560,
+      "error": false
+    },
+    {
+      "path": "src/pdf-technical-tags.ts",
+      "sha": "d0b773ae2b478f0d43be333f039b292cd39dd5f7",
+      "bytes": 2533,
+      "error": false
+    },
+    {
+      "path": "src/pdf-page-palette.ts",
+      "sha": "b67cc6258d43434ffa9a6f731bb7b4551244c726",
+      "bytes": 4803,
+      "error": false
+    },
+    {
+      "path": "src/pdf-cover-art.ts",
+      "sha": "e8470fbdd424fb7a1f85a62cf9e19a03226aef14",
+      "bytes": 3963,
+      "error": false
+    },
+    {
+      "path": "src/pdf-visible-crop.ts",
+      "sha": "f37c9e1f5073c86fde58737ea0d35a864506c677",
+      "bytes": 6016,
+      "error": false
+    },
+    {
+      "path": "src/epub-abort.ts",
+      "sha": "ea94d471650fa6c2158ddb41b1723c56907c6831",
+      "bytes": 880,
+      "error": false
+    },
+    {
+      "path": "src/epub-code-highlighter.ts",
+      "sha": "9eaba62daa69d75eb1554fbd0cd02304e8b1fe47",
+      "bytes": 1256,
+      "error": false
+    },
+    {
+      "path": "src/epub-prism-bootstrap.ts",
+      "sha": "3855a6643e16be098065c9c9fe41c0c9fc18f682",
+      "bytes": 239,
+      "error": false
+    },
+    {
+      "path": "src/epub-technical-style.ts",
+      "sha": "8c51c724450a9f53b230ad391dc97b9bb5b0640f",
+      "bytes": 2054,
+      "error": false
+    }
+  ],
+  "dependencies": {
+    "pdfjs-dist": "5.7.284",
+    "fflate": "0.8.4",
+    "prismjs": "1.30.0",
+    "esbuild": "0.28.2",
+    "vite": "7.3.8",
+    "playwright-core": "1.66.1"
+  },
+  "nativeAssetSHA256": "397f6c9b7fe46ef24f81c7697ef25d69b8d0dec74d33145dfb2462cd167e93e3"
+}

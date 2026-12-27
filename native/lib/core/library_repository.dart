@@ -16,15 +16,44 @@ class LibraryRepository {
   Directory get _books => Directory(p.join(root.path, 'books'));
   File get _manifest => File(p.join(root.path, 'library-v1.json'));
   File get _backup => File('${_manifest.path}.previous');
-  final Map<String, NativeBook> _items = {};
+  // Guest scope and verified account scopes share content-addressed bytes,
+  // but never membership or per-scope title/position metadata.
+  static const _guest = 'guest';
+  final Map<String, Map<String, NativeBook>> _scopes = {};
   Future<void> _tail = Future.value();
   bool _loaded = false;
-  List<NativeBook> get books => List.unmodifiable(
-    _items.values.toList()..sort(
+
+  static String _scope(String? ownerId) {
+    if (ownerId == null) return _guest;
+    if (ownerId.isEmpty ||
+        ownerId.length > 512 ||
+        ownerId.runes.any((c) => c < 32)) {
+      throw const FormatException('Invalid verified library owner');
+    }
+    return sha256.convert(utf8.encode(ownerId)).toString();
+  }
+
+  static bool _validScope(String key) =>
+      key == _guest || RegExp(r'^[0-9a-f]{64}$').hasMatch(key);
+  Map<String, NativeBook> _rows(String scope) =>
+      _scopes[scope] ?? const <String, NativeBook>{};
+  Map<String, Map<String, NativeBook>> _replace(
+    String scope,
+    Map<String, NativeBook> rows,
+  ) => {..._scopes, scope: rows};
+
+  List<NativeBook> booksForOwner(String? ownerId) => List.unmodifiable(
+    _rows(_scope(ownerId)).values.toList()..sort(
       (a, b) => (b.openedAt ?? b.addedAt).compareTo(a.openedAt ?? a.addedAt),
     ),
   );
-  NativeBook? getBook(String id) => _items[id];
+  List<NativeBook> get guestBooks => booksForOwner(null);
+
+  /// The original unscoped API remains guest-only (never a shared inventory).
+  List<NativeBook> get books => guestBooks;
+  NativeBook? getBookForOwner(String id, String? ownerId) =>
+      _rows(_scope(ownerId))[id];
+  NativeBook? getBook(String id) => getBookForOwner(id, null);
   Future<T> _serial<T>(Future<T> Function() operation) {
     final task = _tail.then((_) => operation());
     _tail = task.then<void>((_) {}, onError: (Object _, StackTrace __) {});
@@ -33,21 +62,48 @@ class LibraryRepository {
 
   Future<void> _read(File local) async {
     final value = jsonDecode(await local.readAsString());
-    if (value is! Map || value['version'] != 1 || value['books'] is! List)
-      throw FormatException('Invalid library metadata');
-    final rows = <String, NativeBook>{};
-    for (final item in value['books'] as List) {
-      final book = NativeBook.fromJson(
-        Map<String, dynamic>.from(item),
-        _books.path,
-      );
-      if (rows.containsKey(book.id))
-        throw FormatException('Duplicate identity');
-      rows[book.id] = book;
+    if (value is! Map) throw const FormatException('Invalid library metadata');
+    final scopes = <String, Map<String, NativeBook>>{};
+    final identities = <String, NativeBook>{};
+    void addScope(String scope, Object? books) {
+      if (!_validScope(scope) || scopes.containsKey(scope) || books is! List)
+        throw const FormatException('Invalid library scope');
+      final rows = <String, NativeBook>{};
+      for (final item in books) {
+        final book = NativeBook.fromJson(
+          Map<String, dynamic>.from(item),
+          _books.path,
+        );
+        if (rows.containsKey(book.id))
+          throw const FormatException('Duplicate identity in library scope');
+        final existing = identities[book.id];
+        if (existing != null &&
+            (existing.format != book.format || existing.bytes != book.bytes))
+          throw const FormatException('Conflicting shared content identity');
+        identities[book.id] = book;
+        rows[book.id] = book;
+      }
+      scopes[scope] = rows;
     }
-    _items
+
+    if (value['version'] == 1) {
+      // Existing offline-only releases had no account membership. Preserve
+      // every row/byte as guest, without assigning it to any signed-in owner.
+      addScope(_guest, value['books']);
+    } else if (value['version'] == 2 && value['scopes'] is List) {
+      for (final entry in value['scopes'] as List) {
+        if (entry is! Map ||
+            entry['scope'] is! String ||
+            entry.keys.any((k) => k != 'scope' && k != 'books'))
+          throw const FormatException('Invalid library scope');
+        addScope(entry['scope'] as String, entry['books']);
+      }
+    } else {
+      throw const FormatException('Invalid library metadata');
+    }
+    _scopes
       ..clear()
-      ..addAll(rows);
+      ..addAll(scopes);
   }
 
   Future<void> initialize() => _serial(() async {
@@ -73,16 +129,23 @@ class LibraryRepository {
     if (!_loaded) throw StateError('Library is not initialized');
   }
 
-  Future<void> _save(Map<String, NativeBook> rows) async {
+  Future<void> _save(Map<String, Map<String, NativeBook>> scopes) async {
     final tmp = File('${_manifest.path}.new');
     await tmp.writeAsString(
       jsonEncode({
-        'version': 1,
-        'books': rows.values.map((b) => b.toJson()).toList(),
+        'version': 2,
+        'scopes': [
+          for (final e in scopes.entries)
+            {
+              'scope': e.key,
+              'books': e.value.values.map((b) => b.toJson()).toList(),
+            },
+        ],
       }),
       flush: true,
     );
-    // If interrupted between renames, initialize reads .previous instead.
+    // One atomic manifest records both the membership and that scope's
+    // metadata. Existing backup/rename recovery remains unchanged.
     if (await _manifest.exists()) {
       if (await _backup.exists()) await _backup.delete();
       await _manifest.rename(_backup.path);
@@ -94,9 +157,9 @@ class LibraryRepository {
         await _backup.copy(_manifest.path);
       rethrow;
     }
-    _items
+    _scopes
       ..clear()
-      ..addAll(rows);
+      ..addAll(scopes);
   }
 
   static const categories = [
@@ -216,85 +279,135 @@ class LibraryRepository {
   }
 
   /// Returns the original library identity on rename or matching re-import.
-  Future<NativeBook> importFile(XFile selected, {String? reconnectId}) =>
-      _serial(() async {
-        _requireLoaded();
-        final tempDir = await root.createTemp('import-');
-        final tmp = File(p.join(tempDir.path, 'book'));
-        try {
-          final sink = tmp.openWrite();
-          try {
-            await sink.addStream(selected.openRead());
-            await sink.flush();
-          } finally {
-            await sink.close();
-          }
-          final bytes = await tmp.length();
-          final format = await _format(tmp, selected.name);
-          final digest = (await sha256.bind(tmp.openRead()).first).toString();
-          if (reconnectId != null && reconnectId != digest)
-            throw const FormatException(
-              'This file is not the same book. Select the original edition.',
-            );
-          final prior = _items[digest];
-          if (prior != null && prior.format != format)
-            throw const FormatException('The original book format differs.');
-          final name = p.basename(selected.name);
-          final destination = File(
-            p.join(_books.path, '$digest.${format.name}'),
-          );
-          if (await destination.exists()) {
-            final existing = (await sha256.bind(destination.openRead()).first)
-                .toString();
-            if (existing != digest)
-              throw StateError(
-                'The saved book file is damaged. No existing files were overwritten.',
-              );
-          } else {
-            await tmp.rename(destination.path);
-          }
-          if (prior != null) return prior;
-          final book = NativeBook(
-            id: digest,
-            name: name,
-            title: p.basenameWithoutExtension(name),
-            localPath: destination.path,
-            format: format,
-            bytes: bytes,
-            addedAt: DateTime.now().toUtc(),
-          );
-          await _save({..._items, digest: book});
-          return book;
-        } finally {
-          if (await tempDir.exists()) await tempDir.delete(recursive: true);
-        }
-      });
-  Future<NativeBook> openBook(String id) => _serial(() async {
+  Future<NativeBook> importFile(
+    XFile selected, {
+    String? reconnectId,
+    String? ownerId,
+  }) => _serial(() async {
     _requireLoaded();
-    final book = _items[id];
-    if (book == null) throw StateError('Book is not in your library.');
-    if (!await File(book.localPath).exists())
-      throw const FileSystemException(
-        'Local file missing. Reconnect the same book.',
+    final scope = _scope(ownerId);
+    final rows = _rows(scope);
+    final tempDir = await root.createTemp('import-');
+    final tmp = File(p.join(tempDir.path, 'book'));
+    try {
+      final sink = tmp.openWrite();
+      try {
+        await sink.addStream(selected.openRead());
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      final bytes = await tmp.length();
+      final format = await _format(tmp, selected.name);
+      final digest = (await sha256.bind(tmp.openRead()).first).toString();
+      if (reconnectId != null && reconnectId != digest)
+        throw const FormatException(
+          'This file is not the same book. Select the original edition.',
+        );
+      final prior = rows[digest];
+      for (final member in _scopes.values) {
+        final other = member[digest];
+        if (other != null && (other.format != format || other.bytes != bytes))
+          throw const FormatException('Conflicting shared book identity.');
+      }
+      if (prior != null && prior.format != format)
+        throw const FormatException('The original book format differs.');
+      final name = p.basename(selected.name);
+      final destination = File(p.join(_books.path, '$digest.${format.name}'));
+      if (await destination.exists()) {
+        final existing = (await sha256.bind(destination.openRead()).first)
+            .toString();
+        if (existing != digest)
+          throw StateError(
+            'The saved book file is damaged. No existing files were overwritten.',
+          );
+      } else {
+        await tmp.rename(destination.path);
+      }
+      if (prior != null) return prior;
+      final book = NativeBook(
+        id: digest,
+        name: name,
+        title: p.basenameWithoutExtension(name),
+        localPath: destination.path,
+        format: format,
+        bytes: bytes,
+        addedAt: DateTime.now().toUtc(),
       );
-    final changed = book.copyWith(openedAt: DateTime.now().toUtc());
-    await _save({..._items, id: changed});
-    return changed;
-  });
-  Future<void> savePosition(String id, ReaderPosition pos) => _serial(() async {
-    _requireLoaded();
-    final book = _items[id];
-    if (book != null)
-      await _save({..._items, id: book.copyWith(position: pos)});
+      await _save(_replace(scope, {...rows, digest: book}));
+      return book;
+    } finally {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    }
   });
 
-  /// Removes this library entry. The UI must confirm first. Never deletes a user's picked original.
-  Future<void> removeBook(String id) => _serial(() async {
+  /// Explicitly link a guest book after the user chose it. Its metadata is
+  /// copied only into the specified verified owner; reading position stays
+  /// independent. Existing owner data is never overwritten.
+  Future<NativeBook> linkGuestBookToOwner(String id, String ownerId) => _serial(
+    () async {
+      _requireLoaded();
+      final scope = _scope(ownerId);
+      final rows = _rows(scope);
+      final guest = _rows(_guest)[id];
+      if (guest == null) throw StateError('Book is not in the guest library.');
+      final local = File(guest.localPath);
+      if (!await local.exists() ||
+          await local.length() != guest.bytes ||
+          (await sha256.bind(local.openRead()).first).toString() != guest.id)
+        throw const FileSystemException('Guest book missing or damaged.');
+      final existing = rows[id];
+      if (existing != null) return existing;
+      final linked = NativeBook(
+        id: guest.id,
+        name: guest.name,
+        title: guest.title,
+        localPath: guest.localPath,
+        format: guest.format,
+        bytes: guest.bytes,
+        addedAt: DateTime.now().toUtc(),
+      );
+      await _save(_replace(scope, {...rows, id: linked}));
+      return linked;
+    },
+  );
+
+  Future<NativeBook> openBook(String id, {String? ownerId}) =>
+      _serial(() async {
+        _requireLoaded();
+        final scope = _scope(ownerId), rows = _rows(scope);
+        final book = rows[id];
+        if (book == null) throw StateError('Book is not in your library.');
+        if (!await File(book.localPath).exists())
+          throw const FileSystemException(
+            'Local file missing. Reconnect the same book.',
+          );
+        final changed = book.copyWith(openedAt: DateTime.now().toUtc());
+        await _save(_replace(scope, {...rows, id: changed}));
+        return changed;
+      });
+  Future<void> savePosition(String id, ReaderPosition pos, {String? ownerId}) =>
+      _serial(() async {
+        _requireLoaded();
+        final scope = _scope(ownerId), rows = _rows(scope);
+        final book = rows[id];
+        if (book != null)
+          await _save(
+            _replace(scope, {...rows, id: book.copyWith(position: pos)}),
+          );
+      });
+
+  /// Remove only this caller's confirmed membership. Content bytes remain
+  /// until the last guest/owner membership is gone; selected originals are
+  /// never deleted.
+  Future<void> removeBook(String id, {String? ownerId}) => _serial(() async {
     _requireLoaded();
-    final book = _items[id];
+    final scope = _scope(ownerId), rows = _rows(scope);
+    final book = rows[id];
     if (book == null) return;
-    final rows = Map<String, NativeBook>.from(_items)..remove(id);
-    await _save(rows);
+    final remaining = Map<String, NativeBook>.from(rows)..remove(id);
+    await _save(_replace(scope, remaining));
+    if (_scopes.values.any((membership) => membership.containsKey(id))) return;
     final local = File(book.localPath);
     if (await local.exists()) await local.delete();
   });

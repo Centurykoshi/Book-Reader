@@ -3,8 +3,35 @@
 from __future__ import annotations
 import argparse
 import hashlib
+import re
+import subprocess
+import os
 from pathlib import Path
 from zipfile import ZipFile
+
+PREVIEW_ID='com.centurykoshi.lumareader.syncpreview'
+ACTIVITY='com.centurykoshi.lumareader.MainActivity'
+CALLBACK_SCHEME='com.centurykoshi.lumareader'
+
+def check_identity(badging:str,manifest:str):
+    packages=re.findall(r"(?m)^package: name='([^']+)'",badging)
+    launchers=re.findall(r"(?m)^launchable-activity: name='([^']+)'",badging)
+    if packages!=[PREVIEW_ID]:
+        raise ValueError('Wrong APK applicationId: refusing to deliver over the previous reader')
+    if launchers!=[ACTIVITY]:
+        raise ValueError('Wrong APK launch activity')
+    # aapt XML tree includes both human-readable value and raw value. Require
+    # the original callback scheme exactly, not the new applicationId.
+    schemes=re.findall(r'android:scheme(?:\([^)]*\))?="([^"]+)"',manifest)
+    if schemes.count(CALLBACK_SCHEME)!=1 or PREVIEW_ID in schemes:
+        raise ValueError('Native OAuth callback scheme not isolated as expected')
+    print('Verified APK identity '+PREVIEW_ID+'; launcher '+ACTIVITY+'; OAuth callback '+CALLBACK_SCHEME)
+
+def verify_identity(apk:Path,aapt:Path):
+    if not aapt.is_file():raise ValueError('Android SDK aapt required for compiled APK identity check')
+    def run(*args):
+        return subprocess.run([str(aapt),*args],text=True,capture_output=True,check=True,timeout=60).stdout
+    check_identity(run('dump','badging',str(apk)),run('dump','xmltree',str(apk),'AndroidManifest.xml'))
 
 def verify(apk: Path, expected: Path):
     with ZipFile(apk) as z:
@@ -34,6 +61,8 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('apk',type=Path)
     parser.add_argument('--expected',type=Path,default=Path(__file__).resolve().parents[2]/'test/fixtures/native_sample/dictionary-shards.sha256')
+    parser.add_argument('--aapt',type=Path,required=True,help='Exact Android SDK build-tools aapt executable')
     args=parser.parse_args()
+    verify_identity(args.apk,args.aapt)
     count,total=verify(args.apk,args.expected)
     print(f'ARM64-only AOT package: {args.apk.stat().st_size:,} bytes; {count} verified offline shards ({total:,} bytes).')

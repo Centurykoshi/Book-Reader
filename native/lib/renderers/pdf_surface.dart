@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../core/book.dart';
 import '../core/appearance.dart';
 import '../core/reader_session.dart';
+import 'pdf_source_location.dart';
 
 /// Native PDFium viewer. Uses the actual original PDF bytes and page count,
 /// not a screenshot/text conversion.
@@ -30,7 +31,11 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
   Timer? _selectionTimer;
   int _selectionGeneration = 0;
 
-  Future<void> _reportPage(int? page) async {
+  Future<void> _reportPage(
+    int? page, {
+    double? restoredOffset,
+    bool restoring = false,
+  }) async {
     if (!mounted || !_ready || page == null || !_controller.isReady) return;
     final count = _controller.pageCount;
     if (count < 1) return;
@@ -43,10 +48,13 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
         // Same source page retains the locally saved reflow anchor when the
         // user temporarily views Original. Moving to another original page
         // intentionally starts that page's reflow at its beginning.
-        pageOffset: widget.session.position.page == page
-            ? widget.session.position.pageOffset
-            : null,
+        pageOffset:
+            restoredOffset ??
+            (widget.session.position.page == page
+                ? widget.session.position.pageOffset
+                : null),
       ),
+      persist: !restoring,
     );
   }
 
@@ -118,11 +126,31 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
         onLinkTap: (link) {},
         enableAutoLinkDetection: false,
       ),
-      onViewerReady: (document, controller) {
+      onViewerReady: (document, controller) async {
+        if (!mounted) return;
+        final saved = widget.session.position;
+        final target = resolvePdfSourceLocation(
+          count: controller.pageCount,
+          page: saved.page,
+          pageOffset: saved.pageOffset,
+          fraction: saved.fraction,
+        );
+        if (saved.page == null && target.page != controller.pageNumber) {
+          // Portable fraction from another representation is not page 1.
+          try {
+            await controller.goToPage(pageNumber: target.page);
+          } catch (_) {}
+        }
         if (!mounted) return;
         _ready = true;
         widget.session.attach(this);
-        unawaited(_reportPage(controller.pageNumber ?? 1));
+        await _reportPage(
+          controller.pageNumber,
+          restoring: true,
+          restoredOffset: controller.pageNumber == target.page
+              ? target.offset
+              : null,
+        );
       },
       onPageChanged: (page) => unawaited(_reportPage(page)),
       errorBannerBuilder: (context, error, stack, ref) {

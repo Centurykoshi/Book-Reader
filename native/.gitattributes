@@ -5,3 +5,4 @@ assets/epub/licenses/** -text
 test/fixtures/**/*.pdf -text
 test/fixtures/**/*.epub -text
 assets/native-notices/** -text
+assets/pdf_conversion/** -text

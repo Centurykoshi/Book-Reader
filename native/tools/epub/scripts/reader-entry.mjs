@@ -20,8 +20,11 @@ DOMPurify.addHook('uponSanitizeAttribute', (_node,val) => {
   }
 });
 import { validateEpub } from './zip-preflight.mjs';
+import { PositionIntent } from './position-intent.mjs';
 let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
 let lastPosition=null, selectionTimer=null, loadedSection=false;
+const positionIntent=new PositionIntent();
+let rawRelocationReason=null;
 function emit(type,payload={}){
   if(!token)return;
   const data={token,type,...payload};
@@ -30,6 +33,7 @@ function emit(type,payload={}){
 const bound=(v,lo,hi,f)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):f;
 const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${(v&0xFFFFFF).toString(16).padStart(6,'0')}`:null;
 function theme(raw){
+  positionIntent.clearGesture();
   config=raw&&typeof raw==='object'?raw:{};
   const background=rgba(config.background)||'#fffef9', foreground=rgba(config.foreground)||'#202927', selection=rgba(config.selection)||'#e5c97f';
   const fonts={'Georgia':'Georgia,serif','Serif':'serif','Literata':'Georgia,serif','Merriweather':'Georgia,serif','sans-serif':'sans-serif','Sans Serif':'sans-serif','Arial':'Arial,sans-serif','System':'system-ui,sans-serif','Monospace':'monospace','OpenDyslexic':'sans-serif'};
@@ -85,7 +89,28 @@ function wrapSections(b){
     delete section.mediaOverlay;
   }
 }
+function bindMovement(target){
+  // These listeners run only in trusted renderer code; the book's own
+  // scripts remain disabled. Record meaningful, genuinely trusted input.
+  const mark=e=>{if(e.isTrusted)positionIntent.gesture();};
+  let start=null;
+  target.addEventListener('touchstart',e=>{
+    if(e.isTrusted&&e.touches?.length===1)start={x:e.touches[0].clientX,y:e.touches[0].clientY};
+  },{capture:true,passive:true});
+  target.addEventListener('touchmove',e=>{
+    if(e.isTrusted&&start&&e.touches?.length===1&&
+       Math.hypot(e.touches[0].clientX-start.x,e.touches[0].clientY-start.y)>12)mark(e);
+  },{capture:true,passive:true});
+  target.addEventListener('touchend',()=>{start=null;},{capture:true,passive:true});
+  target.addEventListener('touchcancel',()=>{start=null;},{capture:true,passive:true});
+  target.addEventListener('wheel',e=>{if(Math.abs(e.deltaX)+Math.abs(e.deltaY)>0)mark(e);},{capture:true,passive:true});
+  target.addEventListener('keydown',e=>{
+    if(['PageUp','PageDown','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))mark(e);
+  },true);
+  target.addEventListener('click',e=>{if(e.target?.closest?.('a[href]'))mark(e);},true);
+}
 function bindSelection(doc,index){
+  bindMovement(doc);
   // No authored JS in the book runs. This listener belongs only to the trusted renderer.
   const selection=()=>{
     if(selectionTimer)clearTimeout(selectionTimer);
@@ -111,7 +136,7 @@ function progress(e){
   const fraction=bound(d.fraction,0,1,0);
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
   lastPosition={fraction,cfi,chapter,page:current};
-  if(ready)emit('position',lastPosition);
+  if(ready)emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});
 }
 async function finish(){
   if(opening||ready||!started||bytes!==expected){emit('error',{message:'Incomplete book data.'});return;}
@@ -133,11 +158,17 @@ async function finish(){
       bindSelection(doc,index);
       if(v.isFixedLayout) {
         lastPosition={page:index+1,fraction:book.sections.length>1?index/(book.sections.length-1):1,cfi:v.getCFI(index),chapter:null};
-        if(ready)emit('position',lastPosition);
+        if(ready)emit('position',{...lastPosition,userMoved:false});
       }
     });
     v.addEventListener('relocate',progress);
-    await v.open(book);theme(config);
+    await v.open(book);
+    // Foliate view's public relocate omits raw reason. Capture the original
+    // renderer event before its regular listener synchronously emits view
+    // relocate, so resize/anchor and selection events stay non-user.
+    v.renderer.addEventListener('relocate',e=>{rawRelocationReason=e.detail?.reason??null;},true);
+    bindMovement(v.renderer);
+    theme(config);
     try{
       const cfi=typeof position.cfi==='string'&&position.cfi.startsWith('epubcfi(')?position.cfi:null;
       const page=v.isFixedLayout&&Number.isInteger(position.page)&&position.page>0?Math.min(position.page-1,book.sections.length-1):null;
@@ -146,8 +177,9 @@ async function finish(){
     }catch{await v.init({showTextStart:true});}
     if(!loadedSection)throw Error('No readable chapter loaded.');
     ready=true;
-    emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout});
-    if(lastPosition)emit('position',lastPosition);
+    positionIntent.start(lastPosition);
+    emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
+    if(lastPosition)emit('position',{...lastPosition,userMoved:false});
   }catch(e){
     close();document.querySelector('#content').replaceChildren();
     emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
@@ -170,7 +202,10 @@ window.lumaEpub=Object.freeze({
   finish(){void finish();return true;},
   theme,
   command(action,arg){
-    if(!ready)return false;
+    if(!ready||!['prev','next','seek','cfi'].includes(action))return false;
+    if(action==='seek'&&(typeof arg!=='number'||!Number.isFinite(arg)))return false;
+    if(action==='cfi'&&(typeof arg!=='string'||!arg.startsWith('epubcfi(')||arg.length>4096))return false;
+    positionIntent.beginCommand();
     const run=async()=>{
       if(action==='prev')await view.prev();
       else if(action==='next')await view.next();
@@ -181,7 +216,7 @@ window.lumaEpub=Object.freeze({
       }
       else if(action==='cfi'&&typeof arg==='string'&&arg.startsWith('epubcfi(')&&arg.length<=4096)await view.goTo(arg);
     };
-    void run().catch(()=>emit('error',{message:'This reading position could not be opened.'}));
+    void run().catch(()=>emit('error',{message:'This reading position could not be opened.'})).finally(()=>positionIntent.endCommand());
     return true;
   },
   close(){close();return true;}

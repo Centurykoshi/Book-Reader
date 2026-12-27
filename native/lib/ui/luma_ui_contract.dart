@@ -189,6 +189,7 @@ class LumaUiSnapshot {
     this.format = '',
     this.loading = false,
     this.error,
+    this.readerNotice,
     this.progress,
     this.positionLabel = '',
     this.canPrev = false,
@@ -205,7 +206,7 @@ class LumaUiSnapshot {
     this.pdfMode = LumaPdfMode.automatic,
   });
   final List<LumaBookTile> books;
-  final String? selectedBookId, title, error;
+  final String? selectedBookId, title, error, readerNotice;
   final String format, positionLabel, syncStatus;
   final bool loading, canPrev, canNext, inkActive, signedIn;
   final double? progress;

@@ -1,0 +1,1 @@
+{"name":"luma-native-local-pdf-conversion","private":true,"type":"module","scripts":{"build":"node build_native.mjs","test":"node tests/parity.mjs"},"dependencies":{"pdfjs-dist":"5.7.284","fflate":"0.8.4","prismjs":"1.30.0"},"devDependencies":{"esbuild":"0.28.2","vite":"7.3.8","playwright-core":"1.66.1"}}

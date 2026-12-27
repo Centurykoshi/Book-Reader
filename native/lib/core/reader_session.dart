@@ -46,11 +46,11 @@ class ReaderSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setPosition(ReaderPosition p) async {
+  Future<void> setPosition(ReaderPosition p, {bool persist = true}) async {
     if (_disposed) return;
     _position = p;
     notifyListeners();
-    await onPosition(p);
+    if (persist) await onPosition(p);
   }
 
   Future<void> previous() async => await _navigation?.previous();

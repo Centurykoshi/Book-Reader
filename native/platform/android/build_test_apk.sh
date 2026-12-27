@@ -12,11 +12,14 @@ if [[ ! -d "$ROOT/android" ]]; then
   trap 'rm -rf -- "$STAGE"' EXIT
   flutter create --no-pub --platforms=android --org com.centurykoshi --project-name luma_book_reader_native "$STAGE/runner"
   python3 "$HERE/configure_runner.py" "$STAGE/runner/android"
+  python3 "$HERE/auth/install_auth_runner.py" "$STAGE/runner/android"
   cp -R "$STAGE/runner/android" "$ROOT/android"
 else
   python3 "$HERE/configure_runner.py" "$ROOT/android"
+  python3 "$HERE/auth/install_auth_runner.py" "$ROOT/android"
 fi
 cd "$ROOT"
+python3 -B -m unittest discover -s "$HERE/auth" -p "test_install_auth.py"
 if [[ -f pubspec.lock ]]; then
   flutter pub get --enforce-lockfile
 else
@@ -30,6 +33,8 @@ python3 "$HERE/patch_webview_gradle.py" "$ROOT"
 flutter build apk --no-pub --release --target-platform android-arm64 --split-per-abi
 APK="$ROOT/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
 test -s "$APK"
-python3 "$HERE/verify_test_apk.py" "$APK"
+AAPT="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools" -type f -name aapt | sort -V | tail -1)"
+test -x "$AAPT"
+python3 "$HERE/verify_test_apk.py" "$APK" --aapt "$AAPT"
 SIZE=$(wc -c < "$APK")
 echo "ARM64 release-mode Android test package: $APK ($SIZE bytes); not store signed."
