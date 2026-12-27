@@ -2,7 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from configure_runner import configure, PROJECT, TITLE
+from configure_runner import configure, configure_legacy_webview_msvc, PROJECT, TITLE
 from verify_bundle import validate
 
 class Runner(unittest.TestCase):
@@ -33,6 +33,22 @@ class Runner(unittest.TestCase):
             self.main.symlink_to(self.rc)
         except OSError: self.skipTest('symlinks not permitted in this runner')
         with self.assertRaises(ValueError): configure(self.r)
+
+    def test_legacy_coroutine_opt_in_only_for_webview_plugin(self):
+        path=self.r/'CMakeLists.txt'
+        path.write_bytes(b'include(flutter/generated_plugins.cmake)\r\n')
+        configure_legacy_webview_msvc(self.r)
+        result=path.read_bytes()
+        self.assertIn(b'if(MSVC AND TARGET flutter_inappwebview_windows_plugin)',result)
+        self.assertIn(b'target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE',result)
+        self.assertEqual(result.count(b'_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS'),1)
+        configure_legacy_webview_msvc(self.r)
+        self.assertEqual(result,path.read_bytes())
+    def test_unrecognized_cmake_left_unchanged(self):
+        path=self.r/'CMakeLists.txt'
+        path.write_bytes(b'unrelated cmake')
+        with self.assertRaises(ValueError): configure_legacy_webview_msvc(self.r)
+        self.assertEqual(path.read_bytes(),b'unrelated cmake')
 
 class Bundle(unittest.TestCase):
     def setUp(self):

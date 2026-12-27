@@ -58,9 +58,42 @@ def install_icon(root:Path):
         raise ValueError("Unexpected Luma icon bytes")
     target.write_bytes(data)
 
+def configure_legacy_webview_msvc(root:Path):
+    """MSVC STL1011 narrowly scoped upstream plugin compatibility.
+    
+    The locked flutter_inappwebview_windows 0.6.0 uses /await and
+    <experimental/coroutine>. Visual Studio 2026 MSVC 14.52 supports it
+    but requires the documented acknowledgement macro. Do not modify
+    shared C++ flags, package cache or app code.
+    """
+    target=root/"CMakeLists.txt"
+    raw=target.read_bytes()
+    if target.is_symlink() or root.resolve() not in target.resolve().parents:
+        raise ValueError("Unexpected Windows CMake path")
+    anchor=b"include(flutter/generated_plugins.cmake)"
+    define=b"_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS"
+    if anchor not in raw or raw.count(anchor)!=1:
+        raise ValueError("Unexpected generated plugin inclusion")
+    if define in raw:
+        if raw.count(define)!=1: raise ValueError("Repeated compatibility define")
+        return
+    nl=b"\r\n" if b"\r\n" in raw else b"\n"
+    block=nl.join([
+        b"",
+        b"",
+        b"# Compatibility for locked flutter_inappwebview_windows 0.6.0 on MSVC 14.52.",
+        b"# STL1011 documents this narrow opt-in for its legacy coroutine header.",
+        b"if(MSVC AND TARGET flutter_inappwebview_windows_plugin)",
+        b"  target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE",
+        b"    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)",
+        b"endif()",
+    ])
+    target.write_bytes(raw.replace(anchor,anchor+block))
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("windows_directory",type=Path)
     runner=parser.parse_args().windows_directory
     configure(runner)
     install_icon(runner)
+    configure_legacy_webview_msvc(runner)

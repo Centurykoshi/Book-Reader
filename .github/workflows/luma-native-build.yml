@@ -65,7 +65,7 @@ jobs:
           compression-level: 0
 
   android:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[windows-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
