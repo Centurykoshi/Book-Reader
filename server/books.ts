@@ -5,25 +5,11 @@ import { nodeHTTPRequestHandler } from '@trpc/server/adapters/node-http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 const t = initTRPC.context<{owner:string}>().create()
-const bad = () => new TRPCError({ code:'BAD_REQUEST' })
 const book = z.object({digest:z.string().regex(/^[a-f0-9]{64}$/)})
 const piece = book.extend({part:z.number().int().min(0).max(9)})
-const write = piece.extend({
-  name:z.string().min(1).max(512),
-  size:z.number().int().positive().max(10_000_000),
-  data:z.string().min(4).max(1_333_336)
-})
 const router = t.router({
-  put:t.procedure.input(write).mutation(async ({ctx:{owner},input})=>{
-    const {digest, part, name, size} = input
-    const data=Buffer.from(input.data,'base64')
-    if(data.length!==Math.min(1_000_000,size-part*1_000_000) ||
-       !data.length || data.toString('base64')!==input.data) throw bad()
-    const id={owner,digest,part}
-    await db.lumaPart.upsert({where:{owner_digest_part:id},
-      create:{...id,name,size,data},update:{name,size,data}})
-    return true
-  }),
+  // Retain the old endpoint as an explicit rejection for cached clients. No new book bytes are stored.
+  put:t.procedure.mutation(()=>{throw new TRPCError({code:'FORBIDDEN',message:'Book file uploads are disabled. Files stay on this device.'})}),
   list:t.procedure.query(async ({ctx:{owner}})=>{
     const parts=await db.lumaPart.findMany({where:{owner},select:{digest:true,name:true,size:true,part:true}})
     const groups=new Map<string,typeof parts>()

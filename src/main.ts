@@ -20,9 +20,10 @@ import {coverGallery} from './covers';
 import {shelfTitle} from './bookshelf';
 import {followMobileViewport} from './reader-viewport';
 import {canNavigateFrom,isRightEdge,touchTurn} from './reader-gestures';
-import {themes,type Theme,type ThemeName} from './themes';
-import {appearanceFonts} from './appearance-model';
+import {themes,type Theme} from './themes';
+import {appearanceFamily} from './appearance-model';
 import {setupAppearance} from './appearance';
+import {applyChrome,customChrome} from './appearance-palette.mjs';
 import { wordUI } from './word-ui';
 import { readingMarks,type RangeResolver } from './annotations';
 import { originalPdfFile,originalPdfKeys,saveOriginalPdf,allBooks,bookFile,saveBook,updateBook,removeBook,type Book,type Position } from './store';
@@ -86,7 +87,7 @@ zoomField.onchange=()=>{
   try{localStorage.setItem('book-reader-pdf-zoom-v1',String(zoom));}catch{}
   dict.reset();view?.reframe?.();
 };
-let palette:ThemeName='light', originalPdf=false;
+let appearanceIdentity='light', originalPdf=false;
 try{originalPdf=localStorage.getItem(originalKey)==='true';}catch{}
 let books:Book[]=[];
 const shelfPicker=$<HTMLInputElement>('shelf-file');
@@ -144,7 +145,7 @@ let committedEpub:OutgoingPage|undefined;
 const didMove=(a:Position,b:Position)=>a.page!==b.page||a.cfi!==b.cfi||Math.abs((a.fraction??0)-(b.fraction??0))>1e-8;
 function warmKey(){
   const r=surface.getBoundingClientRect();
-  return [current?.id,position.cfi,position.page,position.fraction,palette,Math.round(r.width),Math.round(r.height)].join('|');
+  return [current?.id,position.cfi,position.page,position.fraction,appearanceIdentity,Math.round(r.width),Math.round(r.height)].join('|');
 }
 function clearWarm(){
   clearTimeout(warmTimer);warmTimer=0;
@@ -208,23 +209,34 @@ function mobile(next:'library'|'reader'){app.dataset.mobile=next;}
 let activeReaderTheme:Theme=themes.light;
 setupAppearance((theme,base,custom)=>{
   activeReaderTheme=theme;
-  palette=base;
   document.body.dataset.theme=base;
-  document.body.style.setProperty('--page',themes[base].page);
-  document.body.style.setProperty('--ink',themes[base].ink);
-  document.body.style.colorScheme=themes[base].scheme;
+  appearanceIdentity=JSON.stringify([base,theme.page,theme.ink,theme.layout]);
+  document.body.toggleAttribute('data-custom-appearance',custom);
+  applyChrome(document.body,custom?customChrome(theme.page,theme.ink):null);
+  if(!custom){
+    document.body.style.setProperty('--page',themes[base].page);
+    document.body.style.setProperty('--ink',themes[base].ink);
+    document.body.style.colorScheme=themes[base].scheme;
+  }
+  surface.style.setProperty('--link',theme.link);
   surface.style.setProperty('--page',theme.page);
   surface.style.setProperty('--ink',theme.ink);
   surface.toggleAttribute('data-custom-layout',custom);
   if(theme.layout){
     const layout=theme.layout;
-    const family=appearanceFonts[layout.font].family;
+    const family=appearanceFamily(layout);
     if(family)surface.style.setProperty('--appearance-family',family);
     else surface.style.removeProperty('--appearance-family');
     surface.style.setProperty('--appearance-size',layout.size+'px');
     surface.style.setProperty('--appearance-spacing',String(layout.spacing));
     surface.style.setProperty('--appearance-measure',layout.measure+'ch');
-  }else for(const key of ['family','size','spacing','measure'])surface.style.removeProperty('--appearance-'+key);
+    surface.toggleAttribute('data-custom-margin',layout.margin!==undefined);
+    surface.toggleAttribute('data-custom-paragraph',layout.paragraphSpacing!==undefined);
+    surface.toggleAttribute('data-custom-alignment',layout.alignment!==undefined);
+    for(const [k,v] of Object.entries({margin:layout.margin===undefined?undefined:layout.margin+'px',letter:layout.letterSpacing===undefined?undefined:layout.letterSpacing+'em',word:layout.wordSpacing===undefined?undefined:layout.wordSpacing+'em',paragraph:layout.paragraphSpacing===undefined?undefined:layout.paragraphSpacing+'em',alignment:layout.alignment})){
+      if(v===undefined)surface.style.removeProperty('--appearance-'+k);else surface.style.setProperty('--appearance-'+k,v);
+    }
+  }else {surface.removeAttribute('data-custom-margin');surface.removeAttribute('data-custom-paragraph');surface.removeAttribute('data-custom-alignment');for(const key of ['family','size','spacing','measure','margin','letter','word','paragraph','alignment'])surface.style.removeProperty('--appearance-'+key);}
   original.checked=originalPdf;
   view?.recolor?.();
   clearWarm();scheduleWarm();

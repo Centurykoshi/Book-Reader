@@ -1,7 +1,7 @@
 # Local-first account shelf
 Signed-in imports of EPUBs and PDFs save the file on that device. The account receives only a display filename, format, file size, exact-content fingerprint and latest reading position. No notes, highlights, file data, filesystem paths or credentials are sent to the shelf. Guests have no account shelf. On another device choose **Add file on this device** beside a title and select the same original file. A rename is fine; an edited copy is not the same file. A different book can still be added through **Import books**.
 
-The old **File backups** dialog still restores and deletes existing explicit backups. The bulk **Back up local files** command now requires confirmation, supports the existing 10 MB per-file limit, and is the only operation that uploads file contents. The shelf does not migrate or delete old backups or existing local files.
+The old **File backups** dialog still restores and deletes existing explicit backups. New full-file uploads are disabled in the interface and the old server endpoint. The shelf does not migrate or delete old backups or existing local files.
 
 An EPUB uses the existing backup digest of its exact bytes, namespaced as an EPUB source. A PDF uses the existing original source fingerprint computed before conversion, not the generated EPUB's bytes, filename or converter revision. Independently generated PDFs and EPUB files are not linked just because their names match. A manually created separate improved PDF copy remains local. Matching conversion revisions can restore an exact location; reading modes with different locators use the stored reading fraction when available.
 

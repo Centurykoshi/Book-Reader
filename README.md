@@ -1,6 +1,6 @@
 # Luma Book Reader
 
-Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Your shelf, reading positions, notes and highlights stay in the browser you used to import the book. See BACKUP.md for optional Better Auth accounts and per-user cloud file backups.
+Open a book you already own, pick up where you stopped, and save unfamiliar words alongside the passage where you found them. Book files, notes, highlights and saved meanings stay in the browser you used to import the book. Signed-in EPUB/PDF shelf titles and reading positions sync to your account. See BACKUP.md for account setup and existing file backups.
 
 [Open Luma Book Reader](https://bookwarmlight.vercel.app/)
 

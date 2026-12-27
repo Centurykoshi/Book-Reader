@@ -18,9 +18,9 @@ Deploy the project root including api/ to a Node-capable host such as Vercel. A 
 
 ## Reader behavior
 
-Sign in from the library footer. Create an account with email and a password of at least ten characters. New imports up to and including 10,000,000 bytes are automatically copied to the signed-in user's server shelf. Larger books stay in IndexedDB. Use My cloud library on a second device and choose Restore. A failed upload can be retried with Back up existing books. A partial upload can be deleted there. Book names and contents are readable by the database owner. Local deletion and cloud deletion are independent.
+Sign in from the library footer. EPUB and PDF titles and reading progress sync using exact file-content identity; the book bytes remain on your device. On another device choose **Add file on this device** and select the same original file, even renamed. New full-file uploads are disabled. Existing cloud file backups can still be restored or deleted. Notes, highlights and dictionary meanings remain local to the device. Local deletion and cloud deletion are independent.
 
-Guest data remains in the original guest shelf. Signed-in books, notes and saved words use separate browser storage per account. Sign in again to regain access to the local shelf after logout. If the session cannot be verified at startup the app opens the guest shelf. A loaded reader can keep working offline. Progress and annotations do not sync. Browser storage is not encrypted or protected from a person with access to the browser profile.
+Guest data remains in the original guest shelf. Signed-in books, notes and saved words use separate browser storage per account. Sign in again to regain access to the local shelf after logout. If the session cannot be verified at startup the app opens the guest shelf. A loaded reader can keep working offline. Notes and annotations do not sync. Browser storage is not encrypted or protected from a person with access to the browser profile.
 
 ## Verification scope
 

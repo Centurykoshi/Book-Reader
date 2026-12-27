@@ -1,7 +1,6 @@
 import {createTRPCClient,httpLink} from '@trpc/client'
 import type {BooksRouter} from '../server/books'
-import {allBooks,bookFile,type Book} from './store'
-import {upload,download,limit} from './backup-data.mjs'
+import {download} from './backup-data.mjs'
 
 import {shelf,switched} from './shelf'
 function client(id:string){
@@ -36,13 +35,6 @@ async function task(run:()=>Promise<void>){
   catch{say('Sync failed · retry')}
   finally{busy=false;dialog.removeAttribute('aria-busy')}
 }
-async function save(book:Book,file:Blob){
-  if(!session || file.size>limit)return
-  const api=session
-  say('Backing up…')
-  if(await upload(file,book.name,(input:Parameters<typeof api.put.mutate>[0])=>api.put.mutate(input)))
-    say('Backed up · manage')
-}
 export function setupBackup(restore:(files:File[])=>Promise<void>){
   async function refresh(){
     list.replaceChildren()
@@ -65,15 +57,7 @@ export function setupBackup(restore:(files:File[])=>Promise<void>){
       }))
       list.append(p)
     }
-    list.prepend(button('Back up local files (up to 10 MB each)',async()=>{
-      if(!window.confirm('Upload a copy of each eligible book to your account? Titles and progress already sync without the files.'))return;
-      for(const b of await allBooks()){
-        if(b.size>limit)continue
-        const blob=await bookFile(b.id)
-        if(blob)await save(b,blob)
-      }
-      await refresh()
-    }))
+    if(!rows.length)list.append(document.createTextNode('No existing file backups. Book files stay on this device.'))
   }
   toggle.onclick=()=>{dialog.showModal();void task(refresh)}
   const nav=dialog.querySelector('nav')!

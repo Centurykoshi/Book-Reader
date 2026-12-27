@@ -96,3 +96,133 @@
 #surface[data-custom-layout] :is(.paper,.pdf-reading-text)>:where(p,li,blockquote){max-inline-size:var(--appearance-measure);margin-inline:auto}
 
 
+
+/* Coherent custom palette, with the user's exact document colors preserved. */
+body[data-custom-appearance]{background:var(--work);color:var(--ink)}
+body[data-custom-appearance] #vault{background:var(--footer);color:var(--ink);border-color:var(--line);color-scheme:inherit}
+body[data-custom-appearance] #vault :is(p,small,.or-email,.auth-switch){color:var(--dim)}
+body[data-custom-appearance] #vault :is(.vault-brand,button){color:var(--ink)}
+body[data-custom-appearance] #vault :is(input,#google-login,.vault-close){background:var(--work);color:var(--ink);border-color:var(--line)}
+body[data-custom-appearance] #vault :is(#login-submit,nav button){background:var(--accent);color:var(--brand-ink)}
+body[data-custom-appearance] #vault :is(.auth-notice,output,section button){background:var(--chip);color:var(--ink)}
+body[data-custom-appearance] #vault :is(input,button):focus-visible{outline-color:var(--focus)}
+body[data-custom-appearance] #vault :is(.or-email:before,.or-email:after){background:var(--line)}
+body[data-custom-appearance] #vault small{border-color:var(--line)}
+body[data-custom-appearance] .shelf-actions summary span{background:var(--shell-badge);color:var(--shell-badge-ink)}
+body[data-custom-appearance] .import:hover{background:var(--accent);filter:brightness(.92)}
+
+.appearance-panel{width:min(365px,calc(100vw - 16px));max-height:calc(100dvh - 82px);overflow:auto;overscroll-behavior:contain}
+.appearance-current{margin:0 0 9px}
+.appearance-current>span{font-size:.73rem;color:var(--dim)}
+#appearance-active{font-size:1rem;font-weight:650}
+#appearance .theme-options{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#appearance .theme-option{min-height:62px;font-size:.78rem;justify-content:center}
+#appearance .theme-sample{width:42px;height:27px;font-size:1.05rem}
+#appearance .theme-option:has(input:checked)::after,#appearance-open[data-active=true]::after{content:'✓';position:absolute;right:6px;top:4px;color:var(--focus);font-size:.78rem}
+.appearance-saved{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);color:var(--ink)}
+.appearance-saved>summary{display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:5px 0;font-size:.82rem;font-weight:650;list-style:none}
+.appearance-saved>summary::after{content:'+';color:var(--dim);margin-left:6px}
+.appearance-saved[open]>summary::after{content:'−'}
+#appearance-saved-count{font-weight:500;color:var(--dim);margin-left:auto}
+#appearance-presets{margin:5px 0 0}
+.appearance-preview-room{overflow:hidden;border:1px solid var(--editor-line);border-radius:12px;background:var(--work);color:var(--ink)}
+.appearance-preview-bar,.appearance-preview-footer{display:flex;gap:8px;justify-content:space-between;align-items:center;background:var(--footer);padding:9px 12px;font:600 11px/1.3 system-ui,sans-serif}
+.appearance-preview-bar>span:nth-child(2){margin-right:auto}
+.preview-dot{width:9px;height:9px;background:var(--focus);border-radius:50%}
+.appearance-preview-body{display:grid;grid-template-columns:36px minmax(0,1fr);padding:10px 10px 10px 0;gap:10px;min-width:0}
+.appearance-preview-shelf{display:grid;align-content:start;gap:9px;padding:12px 7px;background:var(--shell);border-radius:0 5px 5px 0}
+.appearance-preview-shelf span{height:35px;border-radius:3px;background:var(--accent)}
+.appearance-preview-shelf span:nth-child(2){background:var(--shell-badge);border:1px solid var(--shell-ink)}
+.appearance-preview-shelf span:nth-child(3){background:var(--muted)}
+.appearance-preview{border-color:var(--line);border-radius:4px;padding:clamp(12px,2vw,20px);min-height:280px}
+.preview-progress{height:3px;border-radius:8px;flex:1;max-width:100px;background:var(--line);overflow:hidden}
+.preview-progress::before{content:'';display:block;width:24%;height:100%;background:var(--focus)}
+.appearance-section-title{margin:0;padding:9px 12px 6px;font-size:.73rem;font-weight:750;letter-spacing:.06em;text-transform:uppercase;color:var(--editor-dim)}
+.appearance-row small{font-size:.76rem}
+#appearance-custom button{min-height:40px}
+#appearance-fonts{grid-template-columns:repeat(2,minmax(0,1fr))}
+#appearance-fonts label{min-height:36px;padding:4px}
+.appearance-editor-actions{position:sticky;bottom:0;background:var(--editor-paper);padding-bottom:max(5px,env(safe-area-inset-bottom));z-index:2}
+@media(max-width:640px){
+ #appearance-custom{width:calc(100vw - 12px);max-height:calc(100dvh - 12px);border-radius:14px}
+ #appearance-form{padding:13px}
+ .appearance-preview{max-height:180px;min-height:0}
+ .appearance-preview-body{grid-template-columns:26px minmax(0,1fr);gap:7px;padding:7px 7px 7px 0}
+ .appearance-preview-shelf{padding:8px 5px;gap:6px}
+ .appearance-preview-shelf span{height:24px}
+ .appearance-row{padding:9px 10px;grid-template-columns:minmax(0,1fr) minmax(100px,45%);gap:8px}
+ #appearance-fonts{grid-template-columns:minmax(0,1fr)}
+}
+/* Quiet, editorial settings hierarchy; contrast guidance only when needed. */
+#appearance-contrast{background:none;color:var(--editor-dim);padding:0;font-weight:500}
+#appearance-contrast[data-contrast=low]{background:none;color:var(--editor-ink);text-decoration:underline dotted;text-underline-offset:3px}
+#appearance-custom #appearance-contrast-fix{display:block;font-size:.78rem;min-height:32px;padding-inline:0}
+.appearance-sheet{background:none;border:0;border-radius:0;overflow:visible;padding-bottom:5px}
+.appearance-sheet+.appearance-sheet{border-top:1px solid var(--editor-line);padding-top:9px}
+.appearance-row+.appearance-row{border-top:0}
+.appearance-section-title{font-size:.78rem;padding-block:5px;font-weight:700}
+.appearance-editor-controls{gap:5px}
+.appearance-font-controls{display:grid;gap:7px;min-width:0}
+.appearance-font-controls small{font-size:.68rem}
+#appearance-custom #appearance-font-family{font-size:.78rem}
+.appearance-preview article{padding-inline:min(var(--sample-margin,0px),24px)}
+.appearance-preview :is(p,li,blockquote){letter-spacing:var(--sample-letter,0em);word-spacing:var(--sample-word,0em);text-align:var(--sample-alignment,start);margin-block-end:var(--sample-paragraph,.65em)}
+#surface[data-custom-margin] :is(.paper,.pdf-reading-text){padding-inline:var(--appearance-margin)}
+#surface[data-custom-layout] :is(.paper,.pdf-reading-text)>:where(p,li,blockquote){letter-spacing:var(--appearance-letter,normal);word-spacing:var(--appearance-word,normal)}
+
+#surface[data-custom-alignment] :is(.paper,.pdf-reading-text)>:where(p,li,blockquote){text-align:var(--appearance-alignment)}
+#surface[data-custom-paragraph] :is(.paper,.pdf-reading-text)>:where(p,blockquote){margin-block-end:var(--appearance-paragraph)}
+#appearance #epub-page-effects{margin-top:10px;padding:9px 0 0;border-top:1px solid var(--line);grid-template-columns:1fr auto;gap:9px}
+#appearance #epub-page-effects strong{font-weight:650}
+#appearance #epub-page-effects small{color:var(--dim)}
+#appearance #epub-rustle{accent-color:var(--focus)}
+
+/* Luma-owned editable font combobox; the menu stays within the dialog flow
+   so the mobile keyboard and sheet viewport cannot clip a native popup. */
+.appearance-font-picker{display:grid;min-width:0;gap:4px}
+.appearance-font-input{display:grid;grid-template-columns:minmax(0,1fr) 32px;align-items:center;min-width:0;border:1px solid var(--editor-line);background:var(--editor-paper);border-radius:7px;overflow:hidden}
+#appearance-custom .appearance-font-input input{border:0;border-radius:0;background:transparent;height:38px;padding-inline:7px;outline:none}
+.appearance-font-input:focus-within{outline:2px solid var(--focus);outline-offset:1px}
+#appearance-custom .appearance-font-input input[aria-invalid=true]{box-shadow:inset 0 -2px #a8412c}
+#appearance-custom #appearance-font-toggle{height:38px;min-height:38px;width:32px;padding:0;border:0;border-left:1px solid var(--editor-line);border-radius:0;display:grid;place-items:center;background:transparent}
+#appearance-custom #appearance-font-toggle:hover{background:var(--editor-highlight)}
+#appearance-custom #appearance-font-toggle svg{width:16px;height:16px;transition:transform .15s ease}
+#appearance-font-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.appearance-font-list{display:grid;gap:1px;min-width:0;max-height: min(240px,32dvh);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid var(--editor-line);border-radius:9px;background:var(--editor-paper);padding:4px}
+.appearance-font-option{display:flex;align-items:center;justify-content:space-between;gap:5px;color:var(--editor-ink);font-size:.79rem;min-height:36px;padding:6px;border-radius:5px;cursor:pointer;min-width:0}
+.appearance-font-option-name{overflow-wrap:anywhere;min-width:0}
+.appearance-font-option-mark{visibility:hidden;white-space:nowrap;font:600 .7rem/1 system-ui;color:var(--editor-dim)}
+.appearance-font-option[aria-selected=true] .appearance-font-option-mark,.appearance-font-option[data-custom-font] .appearance-font-option-mark{visibility:visible}
+.appearance-font-option[data-custom-font]{border-top:1px solid var(--editor-line);font-weight:650}
+.appearance-font-option:hover,.appearance-font-option[data-active]{background:var(--editor-highlight)}
+.appearance-font-option[data-active]{outline:1px solid var(--focus);outline-offset:-1px}
+.appearance-font-empty{padding:8px;color:var(--editor-dim);font-size:.75rem}
+@media(max-width:640px){
+ .appearance-font-row{grid-template-columns:1fr}
+ #appearance-fonts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .appearance-font-option{min-height:42px;font-size:.86rem}
+}
+@media(prefers-reduced-motion:reduce){#appearance-custom #appearance-font-toggle svg{transition:none}}
+
+/* Same rail geometry in every theme; only semantic thumb/track colors change. */
+#appearance-custom,#appearance-custom .appearance-font-list,#appearance-custom .appearance-preview,#appearance .appearance-panel{
+ --appearance-scroll-track:var(--footer);
+ --appearance-scroll-thumb:color-mix(in srgb,var(--ink) 36%,var(--footer));
+ --appearance-scroll-hover:color-mix(in srgb,var(--ink) 59%,var(--footer));
+ scrollbar-width:thin;scrollbar-color:var(--appearance-scroll-thumb) var(--appearance-scroll-track);
+}
+#library,#library .books{
+ --appearance-scroll-track:var(--shell);
+ --appearance-scroll-thumb:color-mix(in srgb,var(--shell-ink) 37%,var(--shell));
+ --appearance-scroll-hover:color-mix(in srgb,var(--shell-ink) 61%,var(--shell));
+ scrollbar-width:thin;scrollbar-color:var(--appearance-scroll-thumb) var(--appearance-scroll-track);
+}
+/* Older/native WebKit and Chromium support per-state pseudo scrollbars.
+   Firefox keeps the standard thin/color declaration above. */
+@supports selector(::-webkit-scrollbar){
+ :is(#appearance-custom,#appearance-custom .appearance-font-list,#appearance-custom .appearance-preview,#appearance .appearance-panel,#library,#library .books){scrollbar-width:auto;scrollbar-color:auto}
+ :is(#appearance-custom,#appearance-custom .appearance-font-list,#appearance-custom .appearance-preview,#appearance .appearance-panel,#library,#library .books)::-webkit-scrollbar{width:8px;height:8px}
+ :is(#appearance-custom,#appearance-custom .appearance-font-list,#appearance-custom .appearance-preview,#appearance .appearance-panel,#library,#library .books)::-webkit-scrollbar-track{background:var(--appearance-scroll-track)}
+ :is(#appearance-custom,#appearance-custom .appearance-font-list,#appearance-custom .appearance-preview,#appearance .appearance-panel,#library,#library .books)::-webkit-scrollbar-thumb{background:var(--appearance-scroll-thumb);border:2px solid var(--appearance-scroll-track);border-radius:8px}
+ :is(#appearance-custom,#appearance-custom .appearance-font-list,#appearance-custom .appearance-preview,#appearance .appearance-panel,#library,#library .books)::-webkit-scrollbar-thumb:hover{background:var(--appearance-scroll-hover)}
+}

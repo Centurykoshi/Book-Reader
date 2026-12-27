@@ -1,9 +1,11 @@
 import {
-  appearanceFonts,appearancePreset,appearanceProfile,bestText,cleanColor,contrast,
+  appearanceFonts,appearanceFamily,availableFontFamilies,appearancePreset,appearanceProfile,bestText,cleanColor,contrast,
   type AppearancePreset,type AppearanceProfile,type FontName
 } from './appearance-model';
 import {scoped,shelf} from './shelf';
 import {themes,isTheme,type Theme,type ThemeName} from './themes';
+import {customChrome,applyChrome} from './appearance-palette.mjs';
+import {setupFontPicker} from './appearance-font-picker';
 
 const endpoint='/api/appearance';
 const key=scoped('luma-reader-appearance-v1');
@@ -14,11 +16,12 @@ const draftFrom=(base:ThemeName)=>({
 });
 
 function customTheme(p:AppearancePreset):Theme{
-  const link=contrast(p.paper,themes[p.base].link)>=4.5?themes[p.base].link:bestText(p.paper);
+  const chrome=customChrome(p.paper,p.text);
+  const link=chrome.tokens['--link'];
   return {
     label:p.name,page:p.paper,ink:p.text,link,
-    scheme:bestText(p.paper)==='#ffffff'?'dark':'light',
-    layout:{font:p.font,size:p.size,spacing:p.spacing,measure:p.measure}
+    scheme:chrome.scheme,
+    layout:{font:p.font,size:p.size,spacing:p.spacing,measure:p.measure,fontFamily:p.fontFamily,margin:p.margin,letterSpacing:p.letterSpacing,wordSpacing:p.wordSpacing,paragraphSpacing:p.paragraphSpacing,alignment:p.alignment}
   };
 }
 function initial(){
@@ -84,11 +87,16 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   const dialog=by<HTMLDialogElement>('appearance-custom');
   const menu=by<HTMLDetailsElement>('appearance');
   const fonts=by('appearance-fonts'),presets=by('appearance-presets');
-  const quick=by('theme-options'),active=by('appearance-active'),notice=by('appearance-sync');
+  const quick=by('theme-options'),active=by('appearance-active'),notice=by('appearance-sync'),saved=by<HTMLDetailsElement>('appearance-saved');
   const customTile=by<HTMLButtonElement>('appearance-open'),customSwatch=by('appearance-custom-swatch');
   const base=by<HTMLSelectElement>('appearance-base');
   const name=by<HTMLInputElement>('appearance-name'),preview=by('appearance-preview');
   const size=by<HTMLInputElement>('appearance-size'),spacing=by<HTMLInputElement>('appearance-spacing'),measure=by<HTMLInputElement>('appearance-measure');
+  const family=by<HTMLInputElement>('appearance-font-family');
+  const fontPicker=setupFontPicker(family,by('appearance-font-list'),by<HTMLButtonElement>('appearance-font-toggle'),availableFontFamilies,paint);
+  const margin=by<HTMLInputElement>('appearance-margin'),letter=by<HTMLInputElement>('appearance-letter'),word=by<HTMLInputElement>('appearance-word'),paragraph=by<HTMLInputElement>('appearance-paragraph'),alignment=by<HTMLSelectElement>('appearance-alignment');
+  const extra=[['margin',margin,0,'px'],['letterSpacing',letter,0,'em'],['wordSpacing',word,0,'em'],['paragraphSpacing',paragraph,.65,'em']] as const;
+  const touched=new Set<string>();
   const paper=by<HTMLInputElement>('appearance-paper'),ink=by<HTMLInputElement>('appearance-ink');
   const paperHex=by<HTMLInputElement>('appearance-paper-hex'),inkHex=by<HTMLInputElement>('appearance-ink-hex');
   const quality=by('appearance-contrast'),improve=by<HTMLButtonElement>('appearance-contrast-fix'),error=by('appearance-error');
@@ -116,13 +124,15 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     const state=store.read(),custom=state.presets.find(p=>p.id===state.selected);
     const builtIn=custom?.base??(isTheme(state.selected)?state.selected:'light');
     const current=custom?customTheme(custom):themes[builtIn];
-    active.textContent=custom?custom.name+' · based on '+themes[builtIn].label:current.label+' · built-in';
+    active.textContent=custom?custom.name+' · Custom theme':current.label;
     quick.querySelectorAll<HTMLInputElement>('input').forEach(radio=>{radio.checked=!custom&&radio.value===builtIn;});
     customTile.dataset.active=String(!!custom);
     customTile.setAttribute('aria-label',custom?'Custom: '+custom.name+' (active). Open editor':'Custom appearance');
     customSwatch.style.setProperty('--sample-page',current.page);
     customSwatch.style.setProperty('--sample-ink',contrast(current.page,current.ink)>=4.5?current.ink:bestText(current.page));
     presets.replaceChildren();
+    saved.hidden=state.presets.length===0;
+    by('appearance-saved-count').textContent=String(state.presets.length);
     for(const item of state.presets){
       const row=document.createElement('div'),apply=document.createElement('button'),edit=document.createElement('button');
       row.className='appearance-saved-row';
@@ -136,10 +146,13 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     }
     onApply(current,builtIn,!!custom);
   }
-  function setFields(item:ReturnType<typeof draftFrom>){
+  function setFields(item:ReturnType<typeof draftFrom>&Partial<AppearancePreset>){
     base.value=item.base;paper.value=paperHex.value=item.paper;ink.value=inkHex.value=item.text;
     paperHex.removeAttribute('aria-invalid');inkHex.removeAttribute('aria-invalid');
     size.value=String(item.size);spacing.value=String(item.spacing);measure.value=String(item.measure);
+    family.value=item.fontFamily??'';fontPicker.close();family.removeAttribute('aria-invalid');touched.clear();
+    for(const [key,input,fallback] of extra){input.value=String(item[key]??fallback);if(item[key]!==undefined)touched.add(key);}
+    alignment.value=item.alignment??'';
     const selected=fonts.querySelector<HTMLInputElement>('input[value="'+item.font+'"]');
     if(selected)selected.checked=true;
     paint();
@@ -165,25 +178,40 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     const selected=fonts.querySelector<HTMLInputElement>('input:checked')?.value;
     const font:FontName=selected==='georgia'||selected==='sans'||selected==='mono'?selected:'default';
     return {name:name.value,base:isTheme(base.value)?base.value:'light',paper:paper.value,text:ink.value,
-      font,size:Number(size.value),spacing:Number(spacing.value),measure:Number(measure.value)};
+      font,size:Number(size.value),spacing:Number(spacing.value),measure:Number(measure.value),
+      ...(family.value.trim()?{fontFamily:family.value.trim()}:{}),
+      ...Object.fromEntries(extra.filter(([key])=>touched.has(key)).map(([key,input])=>[key,Number(input.value)])),
+      ...(alignment.value?{alignment:alignment.value as NonNullable<AppearancePreset['alignment']>}:{}),
+    } as Omit<AppearancePreset,'id'>;
   }
   function paint(){
     const theme=readDraft();
-    const palette=themes[theme.base];
-    dialog.style.setProperty('--editor-paper',palette.page);
-    dialog.style.setProperty('--editor-ink',palette.ink);
-    dialog.style.colorScheme=palette.scheme;
+    const palette=customChrome(theme.paper,theme.text);
+    applyChrome(dialog,palette);
+    dialog.style.setProperty('--editor-paper',palette.tokens['--footer']);
+    dialog.style.setProperty('--editor-ink',palette.tokens['--ink']);
+    dialog.style.setProperty('--editor-dim',palette.tokens['--dim']);
+    dialog.style.setProperty('--editor-line',palette.tokens['--line']);
+    dialog.style.setProperty('--editor-field',palette.tokens['--work']);
+    dialog.style.setProperty('--editor-highlight',palette.tokens['--chip']);
     preview.style.setProperty('--sample-paper',theme.paper);
     preview.style.setProperty('--sample-text',theme.text);
-    preview.style.setProperty('--sample-font',appearanceFonts[theme.font].preview);
+    preview.style.setProperty('--sample-font',appearanceFamily(theme,true));
     preview.style.setProperty('--sample-size',theme.size+'px');
     preview.style.setProperty('--sample-spacing',String(theme.spacing));
     preview.style.setProperty('--sample-measure',theme.measure+'ch');
     by('appearance-size-value').textContent=theme.size+' px';
     by('appearance-spacing-value').textContent=theme.spacing.toFixed(2)+'×';
     by('appearance-measure-value').textContent=theme.measure+' characters';
+    for(const [key,input,fallback,unit] of extra){
+      const val=theme[key];const suffix=key==='margin'?'margin':key==='letterSpacing'?'letter':key==='wordSpacing'?'word':'paragraph';
+      by('appearance-'+suffix+'-value').textContent=val===undefined?'Book default':String(Number(input.value))+unit;
+      preview.style.setProperty('--sample-'+suffix,String(val??fallback)+unit);
+    }
+    preview.style.setProperty('--sample-alignment',theme.alignment??'start');
+    if(family.value&&!/^[\p{L}\p{M}\p{N} ._-]{1,80}$/u.test(family.value.trim()))family.setAttribute('aria-invalid','true');else family.removeAttribute('aria-invalid');
     const value=contrast(theme.paper,theme.text),pass=value>=4.5;
-    quality.textContent=value.toFixed(2)+':1 · '+(pass?'Good contrast':'Low contrast for normal text');
+    quality.textContent=pass?'':value.toFixed(2)+':1 · Low contrast';quality.hidden=pass;
     quality.dataset.contrast=pass?'good':'low';improve.hidden=pass;
   }
   function bindColor(picker:HTMLInputElement,hex:HTMLInputElement){
@@ -196,7 +224,9 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     hex.addEventListener('blur',()=>{const value=cleanColor(hex.value);if(value)hex.value=value;});
   }
   bindColor(paper,paperHex);bindColor(ink,inkHex);
-  [size,spacing,measure,fonts].forEach(input=>input.addEventListener('input',paint));
+  [size,spacing,measure,alignment].forEach(input=>input.addEventListener('input',paint));
+  fonts.addEventListener('input',()=>{family.value='';fontPicker.close();paint();});
+  for(const [key,input] of extra)input.addEventListener('input',()=>{touched.add(key);paint();});
   base.addEventListener('change',()=>{
     if(!isTheme(base.value))return;
     const {paper,text}=draftFrom(base.value);
@@ -206,7 +236,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   by<HTMLButtonElement>('appearance-reset').onclick=()=>{error.textContent='';setFields(draftFrom(isTheme(base.value)?base.value:'light'));};
   customTile.onclick=()=>{const state=store.read();open(state.presets.find(p=>p.id===state.selected));};
   [by<HTMLButtonElement>('appearance-cancel'),by<HTMLButtonElement>('appearance-close')].forEach(b=>b.onclick=()=>dialog.close());
-  dialog.addEventListener('close',()=>focusBack?.focus());
+  dialog.addEventListener('close',()=>{fontPicker.close();focusBack?.focus();});
   by<HTMLButtonElement>('appearance-delete').onclick=()=>{
     const id=editing;
     if(!id||!window.confirm('Remove this saved appearance theme?'))return;
@@ -219,6 +249,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
     if(!cleanColor(paperHex.value)||!cleanColor(inkHex.value)){
       error.textContent='Enter a valid three- or six-digit hex color.';return;
     }
+    if(family.hasAttribute('aria-invalid')){error.textContent='Enter a valid font family name.';return;}
     const state=store.read();
     if(!editing&&state.presets.length>=16){error.textContent='Remove a saved theme before adding another.';return;}
     const candidate=appearancePreset.safeParse({...readDraft(),id:editing??'custom-'+crypto.randomUUID()});
