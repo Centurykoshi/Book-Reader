@@ -4,5 +4,6 @@
     "api/**/*.ts": {
       "includeFiles": "node_modules/.prisma/client/query_compiler_bg.wasm"
     }
-  }
+  },
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = \"production\" ]; then node scripts/migrate-vocabulary-production.mjs --apply-approved-vocabulary-v1; elif [ \"$VERCEL_ENV\" = \"preview\" ]; then echo \"LUMA_VOCABULARY_MIGRATION skipped preview\"; else echo \"LUMA_VOCABULARY_MIGRATION refused unknown target\"; exit 1; fi"
 }
