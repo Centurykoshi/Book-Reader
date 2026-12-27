@@ -46,6 +46,18 @@
       <button id="back" class="plain mobile-only">Library</button>
       <div class="current"><p id="filetype">READING ROOM</p><h2 id="booktitle">Your reading room</h2><div id="passage-status" class="passage-status" hidden><span id="passage-summary"></span><button id="resume-progress" type="button">Resume regular reading</button></div></div>
       <button id="dictionary" class="plain" type="button">Dictionary</button>
+      <details id="highlight-picker" class="highlight-picker">
+        <summary id="highlight-toggle" class="plain" aria-label="Highlight color: Yellow" title="Highlight color"><span aria-hidden="true">H</span></summary>
+        <section class="highlight-panel" aria-label="Highlight colors">
+          <header><strong>Highlight color</strong><span id="highlight-current">Yellow</span></header>
+          <div id="highlight-swatches" class="highlight-swatches" role="group" aria-label="Preset highlight colors"></div>
+          <button id="highlight-custom-toggle" class="highlight-custom-toggle" type="button" aria-controls="highlight-custom-form" aria-expanded="false"><span class="highlight-color-dot" id="highlight-custom-swatch" aria-hidden="true"></span><span>Custom</span><span aria-hidden="true">+</span></button>
+          <div id="highlight-custom-form" class="highlight-custom-form" hidden>
+            <label for="highlight-custom-color">Color</label><div class="highlight-custom-fields"><input id="highlight-custom-color" type="color" aria-label="Choose custom highlight color"><input id="highlight-custom-hex" type="text" aria-label="Custom highlight hex color" maxlength="7" spellcheck="false" autocomplete="off"></div>
+            <button id="highlight-custom-apply" type="button" class="plain">Use custom color</button>
+          </div>
+        </section>
+      </details>
       <button id="reading-notes" class="plain" type="button" aria-label="Notes &amp; highlights" title="Notes &amp; highlights" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 11h8m-8 4h8"/></svg></button>
       <details id="appearance" class="appearance">
         <summary id="theme" class="plain"><span aria-hidden="true">Aa</span><span class="appearance-label">Appearance</span></summary>

@@ -17,3 +17,33 @@
 .mark-note-preview{white-space:pre-wrap;overflow-wrap:anywhere}
 .mark-saved+.mark-saved{border-top:1px solid var(--line);margin-top:12px;padding-top:9px}
 #reading-notes[hidden]{display:none}#reading-notes{min-width:36px;padding:.4rem;line-height:0}#reading-notes svg{width:18px;height:18px}
+
+/* Actual saved mark colors are per-mark, never recolor old annotations. */
+.reader-mark-layer .has-highlight{background:var(--mark-color,#f2ba344f)}
+.reader-mark-layer .has-color-highlight::after{content:'';position:absolute;inset:0 0 auto;height:2px;border-radius:2px;background:linear-gradient(to bottom,var(--mark-edge-light) 0 50%,var(--mark-edge-dark) 50% 100%);pointer-events:none}
+.highlight-picker{--highlight-current:#e5b744;flex:none}
+.highlight-picker>summary{display:grid;place-items:center;list-style:none;cursor:pointer;min-width:40px;padding:7px 10px}
+.highlight-picker>summary::-webkit-details-marker{display:none}
+.highlight-picker>summary span{position:relative;font:700 1.12rem/1.2 Georgia,serif;padding-bottom:4px}
+.highlight-picker>summary span::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;border-radius:3px;background:var(--highlight-current);box-shadow:0 0 0 1px var(--line)}
+.highlight-picker[open]>summary{background:var(--chip);border-color:var(--focus)}
+.highlight-panel{position:absolute;right:16px;top:63px;z-index:16;width:min(290px,calc(100vw - 16px));max-height:calc(100dvh - 82px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);background:var(--footer);color:var(--ink);box-shadow:0 12px 45px #151c2a35;border-radius:13px;padding:12px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ink) 36%,var(--footer)) var(--footer)}
+.highlight-panel header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.highlight-panel header strong{font:normal 1.07rem/1.2 Georgia,serif}
+#highlight-current{font-size:.75rem;color:var(--dim)}
+.highlight-swatches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.highlight-swatch,.highlight-custom-toggle{position:relative;display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);min-width:0;min-height:48px;font:600 .73rem/1.2 system-ui,sans-serif;cursor:pointer;padding:5px}
+.highlight-swatch{flex-direction:column}
+.highlight-color-dot{display:block;width:24px;height:22px;border-radius:5px;background:var(--highlight-swatch,#e5b744);border:1px solid color-mix(in srgb,var(--ink) 26%,var(--highlight-swatch,#e5b744));flex:none}
+.highlight-swatch[aria-pressed=true],.highlight-custom-toggle[data-active=true]{border-color:var(--focus);background:var(--chip)}
+.highlight-swatch[aria-pressed=true]::after{content:'✓';position:absolute;right:4px;top:3px;font-size:.74rem;color:var(--focus)}
+.highlight-swatch:hover,.highlight-custom-toggle:hover{background:var(--chip)}
+.highlight-custom-toggle{width:100%;margin-top:9px;justify-content:flex-start;gap:9px;padding-inline:9px;font-size:.83rem;min-height:40px}
+.highlight-custom-toggle span:last-child{margin-left:auto;font-size:1.1rem;color:var(--dim)}
+.highlight-custom-form{display:grid;gap:7px;padding-top:10px;font-size:.8rem;color:var(--ink)}
+.highlight-custom-fields{display:grid;grid-template-columns:42px minmax(0,1fr);gap:6px}
+.highlight-custom-fields input{height:38px;width:100%;min-width:0;border:1px solid var(--line);background:var(--work);color:var(--ink);border-radius:7px;padding:5px}
+.highlight-custom-fields input[aria-invalid=true]{border-color:#a8412c}
+#highlight-custom-apply{min-height:38px;background:var(--chip)}
+@media(max-width:760px){.highlight-panel{right:8px;top:56px}.highlight-picker>summary{min-width:36px;padding:6px 7px}}
+@media(max-width:390px){.reader-top{gap:4px;padding-inline:7px}.reader-top #dictionary,.reader-top #back{font-size:.76rem;padding-inline:6px}.highlight-picker>summary{min-width:34px;padding-inline:6px}#reading-notes{min-width:32px;padding-inline:5px}.appearance>summary{min-width:39px}}

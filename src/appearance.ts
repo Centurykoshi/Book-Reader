@@ -82,7 +82,7 @@ function storeProfile(report:(message:string)=>void,refresh:()=>void){
   };
 }
 
-export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boolean)=>void){
+export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boolean)=>void,onHighlight?:(color?:string,custom?:string)=>void){
   const by=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
   const dialog=by<HTMLDialogElement>('appearance-custom');
   const menu=by<HTMLDetailsElement>('appearance');
@@ -100,7 +100,7 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   const paper=by<HTMLInputElement>('appearance-paper'),ink=by<HTMLInputElement>('appearance-ink');
   const paperHex=by<HTMLInputElement>('appearance-paper-hex'),inkHex=by<HTMLInputElement>('appearance-ink-hex');
   const quality=by('appearance-contrast'),improve=by<HTMLButtonElement>('appearance-contrast-fix'),error=by('appearance-error');
-  let editing:string|undefined,focusBack:HTMLElement|undefined;
+  let editing:string|undefined,focusBack:HTMLElement|undefined,appliedTheme:string|undefined;
   const store=storeProfile(message=>{notice.textContent=message;},refresh);
   for(const [id,preset] of Object.entries(themes)){
     const choice=document.createElement('option');choice.value=id;choice.textContent=preset.label;base.append(choice);
@@ -144,7 +144,9 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
       edit.onclick=()=>open(item);
       row.append(apply,edit);presets.append(row);
     }
-    onApply(current,builtIn,!!custom);
+    const themeKey=JSON.stringify([state.selected,current]);
+    if(themeKey!==appliedTheme){appliedTheme=themeKey;onApply(current,builtIn,!!custom);}
+    onHighlight?.(state.highlightColor,state.customHighlightColor);
   }
   function setFields(item:ReturnType<typeof draftFrom>&Partial<AppearancePreset>){
     base.value=item.base;paper.value=paperHex.value=item.paper;ink.value=inkHex.value=item.text;
@@ -263,6 +265,13 @@ export function setupAppearance(onApply:(theme:Theme,base:ThemeName,custom:boole
   });
   refresh();void store.restore();
   return {
+    setHighlight:(value:string,custom?:string)=>{
+      const highlight=cleanColor(value),remember=custom===undefined?undefined:cleanColor(custom);
+      if(!highlight||(custom!==undefined&&!remember))return;
+      const state=store.read();
+      if(highlight===state.highlightColor&&(remember===undefined||remember===state.customHighlightColor))return;
+      store.set({...state,highlightColor:highlight,...(remember?{customHighlightColor:remember}:{})});
+    },
     theme:()=>{const state=store.read(),custom=state.presets.find(p=>p.id===state.selected);
       return custom?customTheme(custom):themes[isTheme(state.selected)?state.selected:'light'];}
   };
