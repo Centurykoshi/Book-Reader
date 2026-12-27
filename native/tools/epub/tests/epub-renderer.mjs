@@ -33,8 +33,8 @@ async function run(bytes,{restore=null,negative=false,label='file',data=false,fi
   if(!events.some(x=>x.type==='ready'))throw Error(label+' failed '+JSON.stringify({events,errors,consoleErrors,frames:p.frames().map(f=>f.url())}));
   await p.waitForFunction(()=>window.__events.some(x=>x.type==='position'));
   let f;
-  for(let i=0;i<20;i++){f=p.frames().find(x=>x!==p.mainFrame()&&x.url().startsWith('blob:'));if(f)break;await p.waitForTimeout(100);}
-  assert.ok(f,'actual local blob chapter frame');
+  for(let i=0;i<20;i++){f=p.frames().find(x=>x!==p.mainFrame()&&x.url()==='about:srcdoc');if(f)break;await p.waitForTimeout(100);}
+  assert.ok(f,'actual local inert srcdoc chapter frame');assert.equal(await f.locator('meta[name="luma-native-chapter"]').count(),1);
   const body=await f.locator('body').innerText();
   const frameSandbox=await f.frameElement().then(el=>el.getAttribute('sandbox'));
   assert.equal(frameSandbox,'allow-same-origin');

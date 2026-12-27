@@ -539,8 +539,10 @@ class _EpubContentState extends State<_EpubContent>
         shouldOverrideUrlLoading: (controller, nav) async {
           final url = nav.request.url;
           if (nav.isForMainFrame == false) {
-            // Child documents are only in-memory sanitized blob URLs.
-            if (url?.scheme == 'blob' || url.toString() == 'about:blank') {
+            // Child documents are only inert, sanitized srcdoc. The
+            // trusted main frame alone may open the packaged asset.
+            if (url.toString() == 'about:srcdoc' ||
+                url.toString() == 'about:blank') {
               return NavigationActionPolicy.ALLOW;
             }
             return NavigationActionPolicy.CANCEL;
@@ -567,7 +569,8 @@ class _EpubContentState extends State<_EpubContent>
           if (_assetUrl(url) ||
               url.scheme == 'blob' ||
               url.scheme == 'data' ||
-              url.toString() == 'about:blank') {
+              url.toString() == 'about:blank' ||
+              url.toString() == 'about:srcdoc') {
             return null;
           }
           return WebResourceResponse(

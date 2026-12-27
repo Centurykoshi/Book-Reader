@@ -203,7 +203,7 @@ function wrapSections(b){
         const raw=await(await fetch(url)).text();
         trace('section-blob-read');
         const cleaned=DOMPurify.sanitize(raw,cleanOpts);
-        const csp='<meta http-equiv="Content-Security-Policy" content="'+sectionPolicy+'">';
+        const csp='<meta http-equiv="Content-Security-Policy" content="'+sectionPolicy+'"><meta name="luma-native-chapter" content="1">';
         const html=/<head\b[^>]*>/i.test(cleaned)?cleaned.replace(/<head\b[^>]*>/i,m=>m+csp):csp+cleaned;
         const cleanUrl=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
         trace('section-sanitized-blob-created');return cleanUrl;

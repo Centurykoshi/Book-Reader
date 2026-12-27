@@ -84,15 +84,16 @@ function appendFrame(target:HTMLElement,snap:SnapshotFrame,onLoaded?:(frame:HTML
   Object.assign(iframe.style,{left:snap.x+'px',top:snap.y+'px',width:snap.w+'px',height:snap.h+'px',
     transform:'scale('+snap.scaleX+','+snap.scaleY+')'});
   if(onLoaded)iframe.addEventListener('load',()=>onLoaded(iframe),{once:true});
-  const url=URL.createObjectURL(new Blob(['<!doctype html>'+snap.html],{type:'text/html;charset=utf-8'}));
-  iframe.dataset.lumaSnapshotUrl=url;iframe.src=url;
+  // Inert snapshot of our already sanitized live page. srcdoc inherits
+  // the trusted local origin instead of navigating an opaque blob frame.
+  iframe.dataset.lumaSnapshot='1';iframe.srcdoc='<!doctype html>'+snap.html;
   crop.append(iframe);target.append(crop);
 }
 
 /** Keep the decoded outgoing page still while the native HTML stage warms. */
 export function disposeEpubSnapshotFrames(root:HTMLElement){
-  for(const frame of root.querySelectorAll<HTMLIFrameElement>('iframe[data-luma-snapshot-url]')){
-    const url=frame.dataset.lumaSnapshotUrl;if(url){delete frame.dataset.lumaSnapshotUrl;URL.revokeObjectURL(url);}
+  for(const frame of root.querySelectorAll<HTMLIFrameElement>('iframe[data-luma-snapshot]')){
+    delete frame.dataset.lumaSnapshot;frame.remove();
   }
 }
 export function captureEpubOutgoing(surface:HTMLElement):OutgoingPage|undefined{

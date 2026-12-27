@@ -32,6 +32,20 @@ const output=await build({entryPoints:[resolve(here,'reader-entry.mjs')],bundle:
         if(modified.split(method).length!==2)throw Error('Unrecognized pinned Foliate turn guard '+method);
         modified=modified.replace(method,method+"\n        if (this.hasAttribute('data-luma-epub-turn')) return");
       }
+      // Exact hash-guarded replacements of only the two bundled iframe
+      // transport callbacks. Keep Foliate layout, location, CFI and turns.
+      const once=(from,to)=>{
+        if(modified.split(from).length!==2)throw Error('Unexpected pinned Foliate chapter frame: '+a.path);
+        modified=modified.replace(from,to);
+      };
+      if(a.path.endsWith('/paginator.js')){
+        once("return new Promise(resolve => {\n            this.#iframe.addEventListener('load', () => {\n                const doc = this.document", "return loadTrustedChapterFrame(this.#iframe, src, doc => {");
+        once("                resolve()\n            }, { once: true })\n            this.#iframe.src = src\n        })", "        })");
+      }else{
+        once("return new Promise(resolve => {\n            iframe.addEventListener('load', () => {\n                const doc = iframe.contentDocument", "return loadTrustedChapterFrame(iframe, src, doc => {");
+        once("                resolve({\n                    element, iframe,\n                    width: parseFloat(width),\n                    height: parseFloat(height),\n                    onZoom,\n                })\n            }, { once: true })\n            iframe.src = src\n        })", "                return {\n                    element, iframe,\n                    width: parseFloat(width),\n                    height: parseFloat(height),\n                    onZoom,\n                }\n        })");
+      }
+      modified='import {loadTrustedChapterFrame} from '+JSON.stringify(resolve(here,'trusted-chapter-frame.mjs'))+';\n'+modified;
       securityChanges.push({file:a.path.split('/').pop(),sourceSHA256:createHash('sha256').update(raw).digest('hex'),modifiedSHA256:createHash('sha256').update(modified).digest('hex')});
       return {contents:modified,loader:'js',resolveDir:dirname(a.path)};
     });

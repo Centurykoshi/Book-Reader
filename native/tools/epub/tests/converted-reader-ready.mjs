@@ -50,14 +50,20 @@ try{
     const done=new Promise(r=>{f.addEventListener('load',()=>{loaded=true;r();},{once:true});setTimeout(r,1500);});
     f.src=blob;document.body.append(f);await done;
     try{sameOrigin=Boolean(f.contentDocument);bodyPresent=f.contentDocument?.body?.textContent.includes('Local inert control')===true;}catch{}
-    f.remove();URL.revokeObjectURL(blob);return {fetched,loaded,sameOrigin,bodyPresent,fetchError};
+    f.remove();URL.revokeObjectURL(blob);
+    const sd=document.createElement('iframe');sd.setAttribute('sandbox','allow-same-origin');
+    let srcdocLoaded=false;const done2=new Promise(r=>{sd.addEventListener('load',()=>{srcdocLoaded=true;r();},{once:true});setTimeout(r,1500);});
+    sd.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; script-src &apos;none&apos;"><p>Local inert control</p>';document.body.append(sd);await done2;
+    let srcdocSameOrigin=false,srcdocBodyPresent=false;try{srcdocSameOrigin=Boolean(sd.contentDocument);srcdocBodyPresent=sd.contentDocument?.body?.textContent.includes('Local inert control')===true;}catch{}sd.remove();
+    return {fetched,loaded,sameOrigin,bodyPresent,fetchError,srcdocLoaded,srcdocSameOrigin,srcdocBodyPresent};
    }).catch(e=>({controlError:sanitize(e)}));
    console.log('READER_DIAG_SUMMARY',JSON.stringify({events:events.map(e=>e.type),errors,log,externalRequests:external.length,capability,frameSchemes:page.frames().map(f=>f.url().split(':',1)[0])}));
  }
  assert.ok(events.some(e=>e.type==='ready'&&e.sections===1&&e.fixed===false&&e.positionIntent===1),'real reader ready');
  assert.ok(events.some(e=>e.type==='position'&&e.cfi?.startsWith('epubcfi(')&&e.userMoved===false),'real initial CFI relocation');
  assert.ok(events.some(e=>e.type==='fixturePaint'&&e.visible===true),'actual visible synthetic text range');
- const frame=page.frames().find(f=>f!==page.mainFrame()&&f.url().startsWith('blob:'));assert.ok(frame,'actual local blob chapter');
+ const frame=page.frames().find(f=>f!==page.mainFrame()&&f.url()==='about:srcdoc');assert.ok(frame,'actual inert local srcdoc chapter');
+ assert.equal(await frame.locator('meta[name="luma-native-chapter"]').count(),1,'real sanitized chapter marker');
  const body=frame.locator('body');
  assert.ok((await body.innerText()).includes('The small luminous window faces the garden'));
  assert.equal(await frame.frameElement().then(el=>el.getAttribute('sandbox')),'allow-same-origin');
