@@ -11,6 +11,7 @@ import 'appearance.dart';
 import 'book.dart';
 import 'library_repository.dart';
 import 'local_json.dart';
+import 'local_covers.dart';
 import 'reader_session.dart';
 import 'vocabulary.dart';
 
@@ -18,13 +19,19 @@ class NativeReaderController extends ChangeNotifier {
   final LibraryRepository repository;
   final LocalJson preferences;
   final NativeDictionary dictionary;
+  final LocalCoverProvider coverProvider;
+  final Map<String, ImageProvider<Object>> _covers = {};
+  final Set<String> _coverRequests = {};
+  bool _disposed = false;
   NativeReaderController(Directory root)
     : repository = LibraryRepository(root),
       preferences = LocalJson(File(p.join(root.path, 'appearance-v1.json'))),
+      coverProvider = LocalCoverProvider(root),
       dictionary = NativeDictionary(
         LocalJson(File(p.join(root.path, 'vocabulary-v1.json'))),
       );
   ReaderAppearance appearance = const ReaderAppearance();
+  LumaPdfMode pdfMode = LumaPdfMode.automatic;
   ReaderSession? session;
   bool loading = true,
       initialized = false,
@@ -38,7 +45,11 @@ class NativeReaderController extends ChangeNotifier {
       initialized = true;
       error = null;
       try {
-        appearance = ReaderAppearance.fromJson(await preferences.read());
+        final saved = await preferences.read();
+        appearance = ReaderAppearance.fromJson(saved);
+        pdfMode = saved['pdfMode'] == 'original'
+            ? LumaPdfMode.original
+            : LumaPdfMode.automatic;
         appearanceReady = true;
       } catch (_) {
         error = 'Saved appearance could not be read; the previous settings have been kept.';
@@ -54,6 +65,27 @@ class NativeReaderController extends ChangeNotifier {
     } finally {
       loading = false;
       notifyListeners();
+      _scheduleCovers();
+    }
+  }
+
+  void _scheduleCovers() {
+    if (_disposed) return;
+    for (final item in repository.books.take(150)) {
+      if (_covers.containsKey(item.id) || !_coverRequests.add(item.id))
+        continue;
+      unawaited(
+        coverProvider
+            .coverFor(item)
+            .then((image) {
+              if (_disposed || repository.getBook(item.id) == null) return;
+              if (image != null) {
+                _covers[item.id] = image;
+                notifyListeners();
+              }
+            })
+            .catchError((Object _) {}),
+      );
     }
   }
 
@@ -83,6 +115,51 @@ class NativeReaderController extends ChangeNotifier {
       loading = false;
       notifyListeners();
     }
+  }
+
+  /// Native Windows file-open arguments use normal local imports, not a
+  /// special fixture or debug path. Never upload or overwrite original files.
+  Future<void> importArguments(List<String> arguments) async {
+    if (!Platform.isWindows || !initialized || loading || arguments.isEmpty)
+      return;
+    loading = true;
+    error = null;
+    notifyListeners();
+    NativeBook? first;
+    try {
+      for (final path in arguments.take(12)) {
+        final ext = p.extension(path).toLowerCase();
+        if ((ext != '.pdf' && ext != '.epub') || !await File(path).exists())
+          continue;
+        try {
+          final imported = await repository.importFile(XFile(path));
+          first ??= imported;
+        } on FormatException catch (e) {
+          error = e.message;
+        }
+      }
+      if (first != null) await _open(first.id);
+    } catch (_) {
+      error = 'Could not open the selected local file.';
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  void setPdfMode(LumaPdfMode mode) {
+    if (mode == pdfMode) return;
+    pdfMode = mode;
+    notifyListeners();
+    if (appearanceReady)
+      unawaited(
+        preferences
+            .write({...appearance.toJson(), 'pdfMode': pdfMode.name})
+            .catchError((Object _) {
+              error = 'Unable to save PDF reading mode.';
+              notifyListeners();
+            }),
+      );
   }
 
   Future<void> openBook(String id) async {
@@ -123,6 +200,7 @@ class NativeReaderController extends ChangeNotifier {
     );
     session!.addListener(notifyListeners);
     error = null;
+    _scheduleCovers();
   }
 
   Future<void> deleteBook(String id) async {
@@ -133,6 +211,9 @@ class NativeReaderController extends ChangeNotifier {
         session = null;
       }
       await repository.removeBook(id);
+      _covers.remove(id);
+      _coverRequests.remove(id);
+      unawaited(coverProvider.forget(id).catchError((Object _) {}));
       error = null;
     } catch (_) {
       error = 'Could not remove this book.';
@@ -192,10 +273,12 @@ class NativeReaderController extends ChangeNotifier {
     );
     notifyListeners();
     unawaited(
-      preferences.write(appearance.toJson()).catchError((Object _) {
-        error = 'Unable to save appearance.';
-        notifyListeners();
-      }),
+      preferences
+          .write({...appearance.toJson(), 'pdfMode': pdfMode.name})
+          .catchError((Object _) {
+            error = 'Unable to save appearance.';
+            notifyListeners();
+          }),
     );
   }
 
@@ -214,6 +297,7 @@ class NativeReaderController extends ChangeNotifier {
               id: item.id,
               title: item.title,
               format: item.format.name,
+              cover: _covers[item.id],
               progress: item.position?.fraction,
               lastRead: item.openedAt,
               sizeLabel:
@@ -242,13 +326,19 @@ class NativeReaderController extends ChangeNotifier {
         deleteBook: initialized,
         dictionary: dictionaryReady,
         appearance: appearanceReady,
-        typography: epub,
+        typography: epub || (pdf && pdfMode == LumaPdfMode.automatic),
+        pdfReflow: pdf,
         seek: nav,
         pdfOriginal: false,
         pdfZoom: false,
         highlights: false,
         ink: false,
         notes: false,
+      ),
+      pdfMode: pdfMode,
+      accountView: const LumaAccountView(
+        state: LumaAccountState.localOnly,
+        statusMessage: 'Account sync is not yet enabled in this preview.',
       ),
       syncStatus:
           'On this device · Account sync not available in native preview',
@@ -257,6 +347,7 @@ class NativeReaderController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     session?.removeListener(notifyListeners);
     session?.dispose();
     super.dispose();

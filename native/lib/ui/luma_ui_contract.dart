@@ -4,6 +4,36 @@ import 'package:flutter/material.dart';
 /// account services supply these values; the shell never fabricates a book.
 enum LumaThemeId { light, dark, sepia, rose, slate, custom }
 
+enum LumaPdfMode { automatic, original }
+
+enum LumaAccountState {
+  localOnly,
+  signedOut,
+  connecting,
+  linked,
+  syncing,
+  queued,
+  offline,
+  reauthRequired,
+  error,
+}
+
+@immutable
+class LumaAccountView {
+  const LumaAccountView({
+    this.state = LumaAccountState.localOnly,
+    this.displayName,
+    this.pendingCount = 0,
+    this.statusMessage = '',
+    this.lastSyncedAt,
+  });
+  final LumaAccountState state;
+  final String? displayName;
+  final int pendingCount;
+  final String statusMessage;
+  final DateTime? lastSyncedAt;
+}
+
 enum LumaTextAlignment { bookDefault, start, center, justify }
 
 const Object _unsetAppearanceValue = Object();
@@ -132,6 +162,7 @@ class LumaUiCapabilities {
     this.typography = false,
     this.pdfOriginal = false,
     this.pdfZoom = false,
+    this.pdfReflow = false,
     this.seek = false,
     this.notes = false,
   });
@@ -144,6 +175,7 @@ class LumaUiCapabilities {
       typography,
       pdfOriginal,
       pdfZoom,
+      pdfReflow,
       seek,
       notes;
 }
@@ -169,6 +201,8 @@ class LumaUiSnapshot {
     this.inkActive = false,
     this.signedIn = false,
     this.syncStatus = '',
+    this.accountView = const LumaAccountView(),
+    this.pdfMode = LumaPdfMode.automatic,
   });
   final List<LumaBookTile> books;
   final String? selectedBookId, title, error;
@@ -176,6 +210,8 @@ class LumaUiSnapshot {
   final bool loading, canPrev, canNext, inkActive, signedIn;
   final double? progress;
   final double pdfZoom;
+  final LumaAccountView accountView;
+  final LumaPdfMode pdfMode;
   final LumaAppearance visual;
   final LumaUiCapabilities capabilities;
   final Color highlightColor;
@@ -200,11 +236,18 @@ class LumaUiActions {
     this.setPdfZoom,
     this.retry,
     this.account,
+    this.signIn,
+    this.signOut,
+    this.retrySync,
+    this.linkExistingLocal,
+    this.setPdfMode,
   });
   final Future<void> Function()? importBook, retry;
   final Future<void> Function(String id)? openBook, deleteBook;
   final VoidCallback? previous, next, dictionary, ink, notes, account;
   final ValueChanged<double>? seek, setPdfZoom;
+  final VoidCallback? signIn, signOut, retrySync, linkExistingLocal;
+  final ValueChanged<LumaPdfMode>? setPdfMode;
   final ValueChanged<LumaAppearance>? setAppearance;
   final void Function(Color color, {Color? custom})? setHighlight;
 }

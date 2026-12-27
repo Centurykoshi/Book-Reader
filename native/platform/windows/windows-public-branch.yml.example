@@ -42,6 +42,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter analyze --no-pub --no-fatal-infos
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dart run test/local_epub_cover_proof.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s platform/windows -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and verify full bundle
@@ -51,7 +53,7 @@ jobs:
       - name: Launch freshly extracted Windows bundle
         shell: pwsh
         run: |
-          & ./native/platform/windows/smoke_windows.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+          & ./native/platform/windows/smoke_windows.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip -BookPath @("./native/test/fixtures/reflow/prose.pdf","./native/test/fixtures/native_sample/original/little-window.epub","./native/test/fixtures/reflow/mixed.pdf")
       - name: Upload only the packaged build and digest
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

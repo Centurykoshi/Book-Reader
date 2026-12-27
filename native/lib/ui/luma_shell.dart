@@ -36,7 +36,6 @@ class _LumaShellState extends State<LumaShell> {
   final _libraryScroll = ScrollController();
   final _readerKey = GlobalKey();
   bool _sidebar = true, _mobileReader = false;
-  double? _seekDraft;
   bool _opening = false;
   String? _localError;
   @override
@@ -132,7 +131,13 @@ class _LumaShellState extends State<LumaShell> {
   Future<void> _appearance(BuildContext context, LumaUiSnapshot s) async {
     final action = widget.actions.setAppearance;
     if (action == null || !s.capabilities.appearance) return;
-    final value = await showLumaAppearance(context, s.visual, s.capabilities);
+    final value = await showLumaAppearanceQuick(
+      context,
+      s.visual,
+      s.capabilities,
+      pdfMode: s.pdfMode,
+      setPdfMode: widget.actions.setPdfMode,
+    );
     if (value != null && mounted) action(value);
   }
 
@@ -200,7 +205,8 @@ class _LumaShellState extends State<LumaShell> {
         style: IconButton.styleFrom(
           backgroundColor: active ? palette.chip : Colors.transparent,
           foregroundColor: palette.ink,
-          minimumSize: Size(compact ? 42 : 44, 44),
+          minimumSize: Size(compact ? 40 : 42, 42),
+          side: BorderSide(color: palette.line),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
         onPressed: onPressed,
@@ -225,7 +231,11 @@ class _LumaShellState extends State<LumaShell> {
         onPressed: available ? () => _highlight(context, s) : null,
         style: TextButton.styleFrom(
           foregroundColor: p.ink,
-          minimumSize: const Size(42, 44),
+          minimumSize: const Size(40, 42),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: p.line),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 9),
         ),
         child: Column(
@@ -270,7 +280,11 @@ class _LumaShellState extends State<LumaShell> {
         onPressed: active ? () => _appearance(context, s) : null,
         style: TextButton.styleFrom(
           foregroundColor: p.ink,
-          minimumSize: const Size(45, 44),
+          minimumSize: const Size(45, 42),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: p.line),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 8),
         ),
         child: Row(
@@ -316,8 +330,12 @@ class _LumaShellState extends State<LumaShell> {
             onPressed: c.dictionary ? a.dictionary : null,
           )
         else
-          TextButton(
+          OutlinedButton(
             onPressed: c.dictionary ? a.dictionary : null,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 42),
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+            ),
             child: const Text('Dictionary'),
           ),
         _highlightButton(context, s, p),
@@ -349,111 +367,302 @@ class _LumaShellState extends State<LumaShell> {
     );
   }
 
-  Widget _cover(LumaBookTile b, LumaPalette p) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(5),
-      child: SizedBox(
-        width: 43,
-        height: 58,
-        child: b.cover == null
-            ? ColoredBox(
-                color: p.accent,
-                child: Center(
-                  child: Text(
-                    b.format.toUpperCase(),
-                    style: TextStyle(
-                      color: p.accentInk,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              )
-            : Image(
-                image: b.cover!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => ColoredBox(
-                  color: p.accent,
-                  child: Center(
-                    child: Icon(
-                      Icons.book_outlined,
-                      color: p.accentInk,
-                      size: 22,
-                    ),
-                  ),
+  Widget _cover(LumaBookTile b, LumaPalette p, bool chosen) {
+    const jackets = [
+      [Color(0xff17394b), Color(0xff254f54)],
+      [Color(0xff90342b), Color(0xffa64c24)],
+      [Color(0xff382c64), Color(0xff694c83)],
+      [Color(0xff687033), Color(0xff3b552b)],
+      [Color(0xff7f3855), Color(0xff963b69)],
+      [Color(0xff435b80), Color(0xff27445d)],
+      [Color(0xff7b5a25), Color(0xff855927)],
+      [Color(0xff1c554a), Color(0xff33735f)],
+      [Color(0xff2c4051), Color(0xff50607b)],
+    ];
+    var hash = 2166136261;
+    for (final c in b.id.codeUnits) {
+      hash = ((hash ^ c) * 16777619) & 0xffffffff;
+    }
+    final colors = jackets[hash % jackets.length];
+    final initials = b.title
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((x) => x.isNotEmpty)
+        .take(2)
+        .map((x) => x.characters.first.toUpperCase())
+        .join();
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CustomPaint(painter: _JacketMotif(hash % jackets.length)),
+          Center(
+            child: Text(
+              initials.isEmpty ? 'L' : initials,
+              style: const TextStyle(
+                fontFamily: 'Georgia',
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+                shadows: [Shadow(blurRadius: 3, color: Colors.black54)],
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0x7314212b),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                b.format.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: .6,
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return AspectRatio(
+      aspectRatio: 3 / 4,
+      child: Container(
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: chosen ? p.accent : p.shell.withAlpha(95),
+            width: chosen ? 2 : 1,
+          ),
+        ),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black26,
+              blurRadius: 10,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: b.cover == null
+              ? fallback
+              : Image(
+                  image: b.cover!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => fallback,
+                ),
+        ),
       ),
     );
   }
 
   Widget _book(LumaBookTile b, LumaUiSnapshot s, LumaPalette p, bool compact) {
     final chosen = b.id == s.selectedBookId;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Material(
-        color: chosen
-            ? Color.lerp(p.shell, p.shellInk, 0.14)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(9),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(9),
-          onTap: widget.actions.openBook == null || _opening
-              ? null
-              : () => _open(b.id, compact),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
+    return Stack(
+      children: [
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: widget.actions.openBook == null || _opening
+                ? null
+                : () => _open(b.id, compact),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _cover(b, p),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        b.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.shellInk,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                      if (b.author.isNotEmpty)
-                        Text(
-                          b.author,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: p.muted, fontSize: 12),
-                        ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          b.format.toUpperCase(),
-                          if (b.sizeLabel.isNotEmpty) b.sizeLabel,
-                          if (b.progress != null)
-                            '${(b.progress!.clamp(0, 1) * 100).round()}%',
-                        ].join(' · '),
-                        style: TextStyle(color: p.muted, fontSize: 11.5),
-                      ),
-                    ],
+                _cover(b, p, chosen),
+                const SizedBox(height: 7),
+                Text(
+                  b.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.shellInk,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.6,
+                    height: 1.24,
                   ),
                 ),
-                if (s.capabilities.deleteBook &&
-                    widget.actions.deleteBook != null)
-                  IconButton(
-                    onPressed: () => _delete(b),
-                    icon: Icon(Icons.more_horiz, color: p.muted),
-                    tooltip: 'Remove book',
-                    visualDensity: VisualDensity.compact,
+                if (b.author.isNotEmpty)
+                  Text(
+                    b.author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.muted, fontSize: 12),
                   ),
+                const SizedBox(height: 3),
+                Text(
+                  [
+                    b.format.toUpperCase(),
+                    if (b.sizeLabel.isNotEmpty) b.sizeLabel,
+                    if (b.progress != null)
+                      '${(b.progress!.clamp(0, 1) * 100).round()}%',
+                  ].join(' · '),
+                  style: TextStyle(color: p.muted, fontSize: 12, height: 1.2),
+                ),
               ],
             ),
           ),
         ),
-      ),
+        if (s.capabilities.deleteBook && widget.actions.deleteBook != null)
+          Positioned(
+            right: 1,
+            top: 1,
+            child: PopupMenuButton<String>(
+              tooltip: 'Book actions',
+              padding: EdgeInsets.zero,
+              color: p.shell,
+              constraints: const BoxConstraints(minWidth: 100),
+              onSelected: (_) => _delete(b),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'remove',
+                  child: Text('Remove', style: TextStyle(color: p.shellInk)),
+                ),
+              ],
+              child: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                child: Container(
+                  width: 27,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: const Color(0xdd15181e),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Icon(
+                    Icons.more_horiz,
+                    color: Colors.white,
+                    size: 19,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _shelf(
+    List<LumaBookTile> books,
+    LumaUiSnapshot s,
+    LumaPalette p,
+    bool compact,
+  ) => LayoutBuilder(
+    builder: (context, c) {
+      final columns = compact
+          ? (c.maxWidth >= 548
+                ? 4
+                : c.maxWidth >= 328
+                ? 3
+                : 2)
+          : 2;
+      const gap = 11.0;
+      final w = (c.maxWidth - gap * (columns - 1)) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: 15,
+        children: [
+          for (final b in books)
+            SizedBox(width: w, child: _book(b, s, p, compact)),
+        ],
+      );
+    },
+  );
+
+  Widget _account(LumaUiSnapshot s, LumaPalette p) {
+    final a = widget.actions, v = s.accountView;
+    final connected =
+        v.state == LumaAccountState.linked ||
+        v.state == LumaAccountState.syncing ||
+        v.state == LumaAccountState.queued ||
+        v.state == LumaAccountState.offline ||
+        v.state == LumaAccountState.reauthRequired;
+    final canOpen = connected ? a.account : (a.signIn ?? a.account);
+    final label = connected
+        ? (v.displayName ?? 'Account')
+        : (v.state == LumaAccountState.connecting
+              ? 'Connecting…'
+              : 'Sign in to sync');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (canOpen != null)
+          TextButton.icon(
+            onPressed: v.state == LumaAccountState.connecting ? null : canOpen,
+            style: TextButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              foregroundColor: p.shellInk,
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+              minimumSize: const Size(0, 36),
+            ),
+            icon: Icon(Icons.cloud_outlined, size: 19, color: p.accent),
+            label: Text(label),
+          ),
+        if (v.statusMessage.isNotEmpty || s.syncStatus.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(7, 3, 7, 4),
+            child: Text(
+              v.statusMessage.isNotEmpty ? v.statusMessage : s.syncStatus,
+              style: TextStyle(color: p.muted, fontSize: 11),
+            ),
+          ),
+        if (v.pendingCount > 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7),
+            child: Text(
+              '${v.pendingCount} pending',
+              style: TextStyle(color: p.muted, fontSize: 11),
+            ),
+          ),
+        if (a.retrySync != null &&
+            (v.state == LumaAccountState.error ||
+                v.state == LumaAccountState.reauthRequired ||
+                v.state == LumaAccountState.offline))
+          TextButton(
+            onPressed: a.retrySync,
+            style: TextButton.styleFrom(
+              foregroundColor: p.shellInk,
+              alignment: Alignment.centerLeft,
+            ),
+            child: const Text('Retry sync'),
+          ),
+        if (a.linkExistingLocal != null && connected)
+          TextButton(
+            onPressed: a.linkExistingLocal,
+            style: TextButton.styleFrom(
+              foregroundColor: p.shellInk,
+              alignment: Alignment.centerLeft,
+            ),
+            child: const Text('Link local library'),
+          ),
+        if (a.signOut != null && connected)
+          TextButton(
+            onPressed: a.signOut,
+            style: TextButton.styleFrom(
+              foregroundColor: p.muted,
+              alignment: Alignment.centerLeft,
+            ),
+            child: const Text('Sign out'),
+          ),
+      ],
     );
   }
 
@@ -496,56 +705,52 @@ class _LumaShellState extends State<LumaShell> {
           right: compact,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              compact ? 18 : 17,
+              compact ? 16 : 22,
+              compact ? 19 : 26,
+              compact ? 16 : 22,
               18,
-              compact ? 18 : 15,
-              12,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    Icon(
-                      Icons.auto_stories_outlined,
-                      color: p.accent,
-                      size: 27,
+                    const SizedBox(
+                      width: 42,
+                      height: 42,
+                      child: CustomPaint(painter: _LumaMark()),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 13),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Luma Reader',
+                            'Luma Book Reader',
                             style: TextStyle(
                               fontFamily: 'Georgia',
-                              fontSize: 24,
+                              fontSize: 24.8,
                               color: p.shellInk,
-                              letterSpacing: -0.6,
+                              height: 1.1,
+                              fontWeight: FontWeight.normal,
                             ),
                           ),
+                          const SizedBox(height: 3),
                           Text(
-                            'YOUR READING ROOM',
+                            'PERSONAL LIBRARY',
                             style: TextStyle(
-                              fontSize: 10,
-                              letterSpacing: 1.5,
+                              fontSize: 11,
+                              letterSpacing: 1.7,
                               color: p.muted,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    if (!compact)
-                      IconButton(
-                        onPressed: () => setState(() => _sidebar = false),
-                        icon: Icon(Icons.chevron_left, color: p.shellInk),
-                        tooltip: 'Hide library',
-                      ),
                   ],
                 ),
-                const SizedBox(height: 22),
+                SizedBox(height: compact ? 17 : 22),
                 FilledButton.icon(
                   onPressed:
                       s.capabilities.importBook &&
@@ -555,28 +760,60 @@ class _LumaShellState extends State<LumaShell> {
                       : null,
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(46),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 13,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Import books'),
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text(
+                    'Import books',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
                 ),
-                const SizedBox(height: 13),
+                SizedBox(height: compact ? 17 : 22),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Your books',
+                        style: TextStyle(
+                          color: p.shellInk,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${s.books.length}',
+                      style: TextStyle(color: p.muted, fontSize: 14),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _search,
                   onChanged: (_) => setState(() {}),
-                  style: TextStyle(color: p.shellInk),
+                  style: TextStyle(color: p.shellInk, fontSize: 15),
                   decoration: InputDecoration(
-                    prefixIcon: Icon(Icons.search, color: p.muted),
-                    hintText: 'Search library',
+                    hintText: 'Find a book…',
                     hintStyle: TextStyle(color: p.muted),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 11,
+                    ),
                     filled: true,
-                    fillColor: Color.lerp(p.shell, p.shellInk, 0.06),
+                    fillColor: Color.lerp(p.shell, p.shellInk, .06),
                     enabledBorder: OutlineInputBorder(
                       borderSide: BorderSide(color: p.muted.withAlpha(90)),
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(9),
                     ),
                   ),
                 ),
-                const SizedBox(height: 15),
+                SizedBox(height: compact ? 17 : 22),
                 if (_localError != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -593,61 +830,52 @@ class _LumaShellState extends State<LumaShell> {
                       children: [
                         if (recentIds.isNotEmpty) ...[
                           Text(
-                            'RECENT',
+                            'Recent',
                             style: TextStyle(
-                              color: p.muted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1,
+                              color: p.shellInk,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          for (final b in recent.take(3))
-                            _book(b, s, p, compact),
-                          const SizedBox(height: 13),
+                          const SizedBox(height: 8),
+                          _shelf(recent.take(3).toList(), s, p, compact),
+                          const SizedBox(height: 12),
                           Divider(color: p.muted.withAlpha(65)),
+                          const SizedBox(height: 8),
                         ],
-                        Text(
-                          'YOUR BOOKS',
-                          style: TextStyle(
-                            color: p.muted,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1,
-                          ),
-                        ),
                         if (list.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 20),
-                            child: Text(
-                              q.isEmpty
-                                  ? 'No books imported yet. Add a PDF or EPUB to get started.'
-                                  : 'No books match your search.',
-                              style: TextStyle(color: p.muted, fontSize: 13),
-                            ),
+                          Text(
+                            q.isEmpty
+                                ? 'No books imported yet.'
+                                : 'No books match your search.',
+                            style: TextStyle(color: p.muted, fontSize: 13),
                           ),
-                        for (final b in owned) _book(b, s, p, compact),
+                        if (owned.isNotEmpty) _shelf(owned, s, p, compact),
                       ],
                     ),
                   ),
                 ),
-                if (s.syncStatus.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      s.syncStatus,
-                      style: TextStyle(color: p.muted, fontSize: 11),
-                    ),
+                SizedBox(height: compact ? 17 : 22),
+                OutlinedButton(
+                  onPressed: s.capabilities.dictionary
+                      ? widget.actions.dictionary
+                      : null,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.shellInk,
+                    side: BorderSide(color: p.muted.withAlpha(95)),
+                    alignment: Alignment.centerLeft,
+                    minimumSize: const Size(0, 39),
+                    padding: const EdgeInsets.all(8),
                   ),
-                if (widget.actions.account != null)
-                  TextButton.icon(
-                    onPressed: widget.actions.account,
-                    icon: Icon(Icons.person_outline, color: p.shellInk),
-                    label: Text(
-                      s.signedIn ? 'Account' : 'Sign in',
-                      style: TextStyle(color: p.shellInk),
-                    ),
+                  child: const Text(
+                    'Dictionary',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                   ),
+                ),
+                SizedBox(height: compact ? 17 : 22),
+                Divider(height: 1, color: p.muted.withAlpha(65)),
+                const SizedBox(height: 10),
+                _account(s, p),
                 if (compact && s.selectedBookId != null)
                   TextButton(
                     onPressed: () => setState(() => _mobileReader = true),
@@ -664,53 +892,106 @@ class _LumaShellState extends State<LumaShell> {
     );
   }
 
-  Widget _empty(LumaUiSnapshot s, LumaPalette p, bool compact) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 430),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.auto_stories_outlined, size: 64, color: p.dim),
-              const SizedBox(height: 14),
-              Text(
-                'Your reading room',
+  Widget _empty(LumaUiSnapshot s, LumaPalette p, bool compact) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 575),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(
+          horizontal: 24,
+          vertical: compact ? 24 : 44,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 150,
+              height: 99,
+              child: CustomPaint(painter: _BookStack()),
+            ),
+            const SizedBox(height: 13),
+            Text(
+              'A space for your books.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Georgia',
+                fontSize: compact ? 32 : 50.4,
+                letterSpacing: compact ? -1.4 : -2.2,
+                fontWeight: FontWeight.normal,
+                color: p.ink,
+                height: 1.12,
+              ),
+            ),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Text(
+                'Open downloaded PDF or EPUB books. Your library and reading position are saved on this device.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.dim, fontSize: 16, height: 1.5),
+              ),
+            ),
+            const SizedBox(height: 15),
+            if (s.capabilities.importBook)
+              FilledButton(
+                onPressed: widget.actions.importBook != null && !_opening
+                    ? () => _import(s, compact)
+                    : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: p.dark ? p.accent : const Color(0xff203f34),
+                  foregroundColor: p.dark ? p.accentInk : Colors.white,
+                  minimumSize: const Size(0, 45),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 11,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: const Text(
+                  'Choose a file',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+            const SizedBox(height: 24),
+            Divider(height: 1, color: p.line),
+            const SizedBox(height: 10),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 10),
+              title: Text(
+                'See accepted file types',
+                textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontFamily: 'Georgia',
-                  fontSize: 32,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
                   color: p.ink,
-                  letterSpacing: -0.8,
                 ),
-                textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Choose a book from your library, or import a supported PDF or EPUB.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.dim, fontSize: 15, height: 1.5),
-              ),
-              const SizedBox(height: 16),
-              if (s.capabilities.importBook)
-                FilledButton.icon(
-                  onPressed: widget.actions.importBook != null && !_opening
-                      ? () => _import(s, compact)
-                      : null,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Import a book'),
+              children: [
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: [
+                    for (final ext in ['PDF', 'EPUB'])
+                      Chip(
+                        label: Text(ext),
+                        backgroundColor: p.chip,
+                        side: BorderSide(color: p.line),
+                      ),
+                  ],
                 ),
-              if (!s.capabilities.importBook)
                 Text(
-                  'Book import is not connected yet.',
-                  style: TextStyle(color: p.dim, fontSize: 12),
+                  'For DRM-free files.',
+                  style: TextStyle(fontSize: 13, color: p.dim),
                 ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _reader(
     BuildContext context,
@@ -733,8 +1014,8 @@ class _LumaShellState extends State<LumaShell> {
                 right: compact,
                 child: Padding(
                   padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 8 : 15,
-                    vertical: 7,
+                    horizontal: compact ? 9 : 22,
+                    vertical: compact ? 8 : 12,
                   ),
                   child: Row(
                     children: [
@@ -745,11 +1026,21 @@ class _LumaShellState extends State<LumaShell> {
                           icon: const Icon(Icons.arrow_back),
                           tooltip: 'Library',
                         )
-                      else if (!_sidebar)
+                      else
                         IconButton(
-                          onPressed: () => setState(() => _sidebar = true),
-                          icon: const Icon(Icons.menu_open),
-                          tooltip: 'Show library',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(36, 36),
+                            padding: EdgeInsets.zero,
+                            foregroundColor: p.dim,
+                          ),
+                          onPressed: () => setState(() => _sidebar = !_sidebar),
+                          icon: Icon(
+                            _sidebar
+                                ? Icons.keyboard_double_arrow_left
+                                : Icons.keyboard_double_arrow_right,
+                            size: 23,
+                          ),
+                          tooltip: _sidebar ? 'Hide library' : 'Show library',
                         ),
                       const SizedBox(width: 7),
                       Expanded(
@@ -759,9 +1050,9 @@ class _LumaShellState extends State<LumaShell> {
                             Text(
                               format,
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 11,
                                 color: p.dim,
-                                letterSpacing: 1.1,
+                                letterSpacing: 1.6,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -771,7 +1062,7 @@ class _LumaShellState extends State<LumaShell> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontFamily: 'Georgia',
-                                fontSize: compact ? 18 : 22,
+                                fontSize: compact ? 16.2 : 20.2,
                                 color: p.ink,
                               ),
                             ),
@@ -841,84 +1132,159 @@ class _LumaShellState extends State<LumaShell> {
                 ],
               ),
             ),
-            Divider(height: 1, color: p.line),
-            Material(
-              color: p.footer,
-              child: SafeArea(
-                top: false,
-                left: compact,
-                right: compact,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 11 : 14,
-                        vertical: 3,
+            if (s.selectedBookId != null) ...[
+              if (s.format.toLowerCase() != 'epub')
+                Divider(height: 1, color: p.line),
+              Material(
+                color: s.format.toLowerCase() == 'epub' ? p.paper : p.footer,
+                child: SafeArea(
+                  top: false,
+                  left: compact,
+                  right: compact,
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compact ? 9 : 18,
+                          vertical: 3,
+                        ),
+                        child: _positionBar(context, s, p, compact),
                       ),
-                      child: Row(
-                        children: [
-                          if (!compact)
-                            IconButton(
-                              onPressed: s.canPrev
-                                  ? widget.actions.previous
-                                  : null,
-                              icon: const Icon(Icons.chevron_left),
-                              tooltip: 'Previous page',
-                            ),
-                          Expanded(
-                            child: Text(
-                              s.positionLabel.isEmpty
-                                  ? 'No reading position'
-                                  : s.positionLabel,
-                              style: TextStyle(fontSize: 12, color: p.dim),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (s.progress != null &&
-                              s.capabilities.seek &&
-                              widget.actions.seek != null)
-                            Expanded(
-                              flex: 3,
-                              child: Slider(
-                                min: 0,
-                                max: 1,
-                                value: (_seekDraft ?? s.progress!)
-                                    .clamp(0, 1)
-                                    .toDouble(),
-                                activeColor: p.focus,
-                                onChanged: (v) =>
-                                    setState(() => _seekDraft = v),
-                                onChangeEnd: (v) {
-                                  setState(() => _seekDraft = null);
-                                  widget.actions.seek?.call(v);
-                                },
-                              ),
-                            ),
-                          if (s.progress != null)
-                            Text(
-                              '${(s.progress!.clamp(0, 1) * 100).round()}%',
-                              style: TextStyle(color: p.dim, fontSize: 12),
-                            ),
-                          if (!compact)
-                            IconButton(
-                              onPressed: s.canNext ? widget.actions.next : null,
-                              icon: const Icon(Icons.chevron_right),
-                              tooltip: 'Next page',
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (compact) ...[
-                      Divider(height: 1, color: p.line),
-                      _tools(context, s, p, compact: true),
+                      if (compact) ...[
+                        Divider(height: 1, color: p.line),
+                        _tools(context, s, p, compact: true),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _jump(BuildContext context, LumaUiSnapshot s) async {
+    if (s.progress == null ||
+        !s.capabilities.seek ||
+        widget.actions.seek == null)
+      return;
+    var f = s.progress!.clamp(0, 1).toDouble();
+    final result = await showDialog<double>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('Go to position'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${(f * 100).round()}%'),
+              Slider(value: f, onChanged: (v) => setLocal(() => f = v)),
+              if (s.format.toLowerCase() == 'epub')
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    OutlinedButton(
+                      onPressed: s.canPrev && widget.actions.previous != null
+                          ? () {
+                              Navigator.pop(dialog);
+                              widget.actions.previous?.call();
+                            }
+                          : null,
+                      child: const Text('Previous'),
+                    ),
+                    OutlinedButton(
+                      onPressed: s.canNext && widget.actions.next != null
+                          ? () {
+                              Navigator.pop(dialog);
+                              widget.actions.next?.call();
+                            }
+                          : null,
+                      child: const Text('Next'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, f),
+              child: const Text('Go'),
             ),
           ],
         ),
       ),
+    );
+    if (result != null && mounted) widget.actions.seek?.call(result);
+  }
+
+  Widget _positionBar(
+    BuildContext context,
+    LumaUiSnapshot s,
+    LumaPalette p,
+    bool compact,
+  ) {
+    final epub = s.format.toLowerCase() == 'epub';
+    final label = s.positionLabel.isEmpty ? 'Start' : s.positionLabel;
+    final position = TextButton(
+      onPressed:
+          s.capabilities.seek &&
+              s.progress != null &&
+              widget.actions.seek != null
+          ? () => _jump(context, s)
+          : null,
+      style: TextButton.styleFrom(
+        foregroundColor: p.dim,
+        minimumSize: const Size(0, 39),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: p.dim, fontSize: 12.8),
+      ),
+    );
+    final percent = s.progress == null
+        ? ''
+        : '${(s.progress!.clamp(0, 1) * 100).round()}%';
+    if (epub)
+      return Row(
+        children: [
+          Expanded(
+            child: Align(alignment: Alignment.centerLeft, child: position),
+          ),
+          Text(percent, style: TextStyle(color: p.dim, fontSize: 12.8)),
+        ],
+      );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        OutlinedButton(
+          onPressed: s.canPrev ? widget.actions.previous : null,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 42),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: const Text('Previous'),
+        ),
+        const SizedBox(width: 8),
+        Flexible(child: position),
+        const SizedBox(width: 8),
+        OutlinedButton(
+          onPressed: s.canNext ? widget.actions.next : null,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 42),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: const Text('Next'),
+        ),
+      ],
     );
   }
 
@@ -934,7 +1300,7 @@ class _LumaShellState extends State<LumaShell> {
             resizeToAvoidBottomInset: true,
             body: LayoutBuilder(
               builder: (context, size) {
-                final compact = size.maxWidth < 840;
+                final compact = size.maxWidth <= 760;
                 final reader = _reader(context, s, p, compact);
                 if (compact) {
                   return PopScope<Object?>(
@@ -953,7 +1319,7 @@ class _LumaShellState extends State<LumaShell> {
                   children: [
                     if (_sidebar)
                       SizedBox(
-                        width: 292,
+                        width: 310,
                         child: _library(context, s, p, false),
                       ),
                     Expanded(child: reader),
@@ -1117,11 +1483,145 @@ Future<LumaHighlightChoice?> showLumaHighlight(
     );
   return showDialog<LumaHighlightChoice>(
     context: context,
+    barrierColor: Colors.transparent,
     builder: (_) => Dialog(
+      alignment: Alignment.topRight,
+      insetPadding: const EdgeInsets.fromLTRB(8, 72, 142, 8),
+      backgroundColor: Theme.of(context).colorScheme.surface,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 330),
+        constraints: const BoxConstraints(maxWidth: 320),
         child: SingleChildScrollView(child: sheet),
       ),
     ),
   );
+}
+
+class _LumaMark extends CustomPainter {
+  const _LumaMark();
+  @override
+  void paint(Canvas c, Size size) {
+    c.save();
+    c.scale(size.width / 96, size.height / 96);
+    c.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, 96, 96),
+        const Radius.circular(24),
+      ),
+      Paint()..color = const Color(0xff81d4bc),
+    );
+    final p = Path()
+      ..moveTo(19, 26)
+      ..cubicTo(30, 23, 40, 26, 48, 32)
+      ..cubicTo(56, 26, 66, 23, 77, 26)
+      ..lineTo(77, 66)
+      ..cubicTo(66, 63, 56, 66, 48, 72)
+      ..cubicTo(40, 66, 30, 63, 19, 66)
+      ..close();
+    final pen = Paint()
+      ..color = const Color(0xff16252a)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..strokeJoin = StrokeJoin.round;
+    c.drawPath(p, pen);
+    c.drawLine(
+      const Offset(48, 32),
+      const Offset(48, 71),
+      pen..strokeWidth = 4,
+    );
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class _BookStack extends CustomPainter {
+  const _BookStack();
+  @override
+  void paint(Canvas c, Size size) {
+    c.save();
+    c.scale(size.width / 150, size.height / 99);
+    void book(double x, double bottom, double angle, Color fill, Color spine) {
+      final y = 99 - bottom - 17;
+      c.save();
+      c.translate(x + 52, y + 8.5);
+      c.rotate(angle * 3.141592653589793 / 180);
+      final rect = RRect.fromRectAndCorners(
+        const Rect.fromLTWH(-52, -8.5, 104, 17),
+        topLeft: const Radius.circular(3),
+        bottomLeft: const Radius.circular(3),
+        topRight: const Radius.circular(8),
+        bottomRight: const Radius.circular(8),
+      );
+      c.drawRRect(
+        rect.shift(const Offset(0, 4)),
+        Paint()
+          ..color = const Color(0x2723352b)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+      c.drawRRect(rect, Paint()..color = fill);
+      c.save();
+      c.clipRRect(rect);
+      c.drawRect(const Rect.fromLTWH(-52, -8.5, 8, 17), Paint()..color = spine);
+      c.restore();
+      c.restore();
+    }
+
+    book(25, 15, -9, const Color(0xffa8c6b7), const Color(0xff43615c));
+    book(22, 37, 7, const Color(0xffd5ad76), const Color(0xff936945));
+    book(28, 59, -11, const Color(0xff7aadc3), const Color(0xff427088));
+    c.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class _JacketMotif extends CustomPainter {
+  const _JacketMotif(this.skin);
+  final int skin;
+  @override
+  void paint(Canvas c, Size s) {
+    final pen = Paint()
+      ..color = Colors.white.withAlpha(35)
+      ..strokeWidth = 1;
+    if (skin == 0 || skin == 4 || skin == 8) {
+      for (double i = -s.height; i < s.width + s.height; i += 9) {
+        c.drawLine(
+          Offset(i, 0),
+          Offset(
+            skin == 8 ? i : i + (skin == 0 ? s.height : -s.height),
+            s.height,
+          ),
+          pen,
+        );
+      }
+    } else if (skin == 1 || skin == 3 || skin == 5 || skin == 7) {
+      final center = Offset(
+        s.width * (skin == 5 ? .18 : .79),
+        s.height * (skin == 1 ? .16 : .68),
+      );
+      final r = s.width * .31;
+      c.drawCircle(
+        center,
+        r,
+        pen
+          ..style = skin == 3 || skin == 7
+              ? PaintingStyle.stroke
+              : PaintingStyle.fill
+          ..strokeWidth = 4,
+      );
+    } else {
+      final path = Path()
+        ..moveTo(0, s.height * .7)
+        ..lineTo(s.width, s.height * .25)
+        ..lineTo(s.width, s.height * .48)
+        ..lineTo(0, s.height * .94)
+        ..close();
+      c.drawPath(path, pen);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _JacketMotif old) => old.skin != skin;
 }

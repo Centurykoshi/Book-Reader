@@ -8,18 +8,20 @@ import 'package:path_provider/path_provider.dart';
 import 'core/application_controller.dart';
 import 'core/book.dart';
 import 'core/vocabulary.dart';
-import 'renderers/pdf_surface.dart';
+import 'renderers/pdf_reflow_surface.dart';
 import 'reader/epub_surface.dart';
 import 'ui/luma_shell.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final base = await getApplicationSupportDirectory();
   final controller = NativeReaderController(
     Directory(p.join(base.path, 'luma-native-v1')),
   );
   runApp(LumaNativeApp(controller: controller));
-  unawaited(controller.initialize());
+  unawaited(
+    controller.initialize().then((_) => controller.importArguments(arguments)),
+  );
 }
 
 class LumaNativeApp extends StatefulWidget {
@@ -58,6 +60,7 @@ class _LumaNativeAppState extends State<LumaNativeApp> {
             next: () => unawaited(c.next()),
             seek: (f) => unawaited(c.seek(f)),
             setAppearance: c.setAppearance,
+            setPdfMode: c.setPdfMode,
             retry: c.initialize,
             dictionary: () => showDialog<void>(
               context: navigator.currentContext!,
@@ -73,10 +76,13 @@ class _LumaNativeAppState extends State<LumaNativeApp> {
             return KeyedSubtree(
               key: ValueKey(book.id),
               child: book.format == BookFormat.pdf
-                  ? NativePdfSurface(
+                  ? NativePdfReadingSurface(
                       book: book,
                       appearance: c.appearance,
                       session: session,
+                      readingMode: c.pdfMode == LumaPdfMode.original
+                          ? PdfReadingMode.original
+                          : PdfReadingMode.auto,
                     )
                   : NativeEpubSurface(
                       book: book,

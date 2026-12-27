@@ -139,6 +139,57 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'faithful desktop brand, 310px shelf, original collapse and quick theme picker',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final h = Harness();
+      h.snapshot = const LumaUiSnapshot(
+        books: [
+          LumaBookTile(id: 'a', title: 'Fixture book', format: 'PDF'),
+          LumaBookTile(id: 'b', title: 'Second book', format: 'EPUB'),
+          LumaBookTile(id: 'c', title: 'Third book', format: 'PDF'),
+        ],
+        capabilities: LumaUiCapabilities(
+          importBook: true,
+          appearance: true,
+          typography: true,
+          highlights: true,
+          seek: true,
+        ),
+      );
+      await tester.pumpWidget(h.app());
+      await tester.pumpAndSettle();
+      expect(find.text('Luma Book Reader'), findsOneWidget);
+      expect(find.text('PERSONAL LIBRARY'), findsOneWidget);
+      expect(find.text('A space for your books.'), findsOneWidget);
+      expect(find.text('No reading position'), findsNothing);
+      final cards = find.byType(AspectRatio);
+      expect(cards, findsNWidgets(3));
+      final a = tester.getTopLeft(cards.at(0)),
+          b = tester.getTopLeft(cards.at(1)),
+          c = tester.getTopLeft(cards.at(2));
+      expect(a.dy, b.dy);
+      expect(b.dx, greaterThan(a.dx));
+      expect(c.dy, greaterThan(a.dy));
+      expect(tester.getSize(cards.at(0)).aspectRatio, closeTo(.75, .001));
+      await tester.tap(find.byTooltip('Hide library'));
+      await tester.pumpAndSettle();
+      expect(find.text('Luma Book Reader'), findsNothing);
+      await tester.tap(find.byTooltip('Show library'));
+      await tester.pumpAndSettle();
+      expect(find.text('Luma Book Reader'), findsOneWidget);
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
+      expect(find.text('Active appearance'), findsOneWidget);
+      expect(find.text('Dark'), findsOneWidget);
+      await tester.tap(find.text('Dark'));
+      await tester.pumpAndSettle();
+      expect(h.snapshot.visual.theme, LumaThemeId.dark);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final width in [320.0, 390.0]) {
     testWidgets(
       'mobile library, native reader controls and H selector at ${width.round()}',
@@ -146,8 +197,31 @@ void main() {
         await tester.binding.setSurfaceSize(Size(width, 740));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         final h = Harness();
+        h.snapshot = const LumaUiSnapshot(
+          books: [
+            LumaBookTile(id: 'a', title: 'Fixture book', format: 'PDF'),
+            LumaBookTile(id: 'b', title: 'Second book', format: 'EPUB'),
+            LumaBookTile(id: 'c', title: 'Third book', format: 'PDF'),
+          ],
+          capabilities: LumaUiCapabilities(
+            importBook: true,
+            appearance: true,
+            typography: true,
+            highlights: true,
+            seek: true,
+          ),
+        );
         await tester.pumpWidget(h.app());
         await tester.pumpAndSettle();
+        final covers = find.byType(AspectRatio);
+        expect(covers, findsNWidgets(3));
+        final first = tester.getTopLeft(covers.at(0)),
+            third = tester.getTopLeft(covers.at(2));
+        if (width >= 360) {
+          expect(third.dy, first.dy);
+        } else {
+          expect(third.dy, greaterThan(first.dy));
+        }
         await tester.tap(find.text('Fixture book'));
         await tester.pumpAndSettle();
         expect(find.text('Actual fixture renderer a'), findsOneWidget);

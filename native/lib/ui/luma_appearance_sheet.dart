@@ -116,6 +116,234 @@ Future<LumaAppearance?> showLumaAppearance(
   );
 }
 
+/// Native counterpart of the website's compact Appearance popover. Presets
+/// apply immediately; Custom/typography open the existing reversible editor.
+Future<LumaAppearance?> showLumaAppearanceQuick(
+  BuildContext context,
+  LumaAppearance initial,
+  LumaUiCapabilities capabilities, {
+  LumaPdfMode pdfMode = LumaPdfMode.automatic,
+  ValueChanged<LumaPdfMode>? setPdfMode,
+}) async {
+  final compact = MediaQuery.sizeOf(context).width <= 760;
+  final p = LumaPalette.fromAppearance(initial);
+  final selection = await showDialog<Object>(
+    context: context,
+    barrierColor: Colors.transparent,
+    builder: (dialog) => Dialog(
+      alignment: compact ? Alignment.bottomCenter : Alignment.topRight,
+      insetPadding: EdgeInsets.fromLTRB(
+        8,
+        compact ? 8 : 72,
+        8,
+        compact ? 62 : 8,
+      ),
+      backgroundColor: p.footer,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: p.line),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 365, maxHeight: 510),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(13),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Active appearance',
+                style: TextStyle(color: p.dim, fontSize: 11.5),
+              ),
+              Text(
+                lumaThemeNames[initial.theme]!,
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Themes',
+                style: TextStyle(
+                  color: p.dim,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 7),
+              LayoutBuilder(
+                builder: (context, c) {
+                  final width = (c.maxWidth - 12) / 3;
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final id in LumaThemeId.values)
+                        SizedBox(
+                          width: width,
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(dialog, id),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 6,
+                              ),
+                              minimumSize: const Size(0, 62),
+                              side: BorderSide(
+                                color: initial.theme == id ? p.focus : p.line,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            child: Stack(
+                              children: [
+                                Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 42,
+                                        height: 27,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color:
+                                              (LumaAppearance.presets[id] ??
+                                                      initial)
+                                                  .paper,
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: Border.all(color: p.line),
+                                        ),
+                                        child: Text(
+                                          id == LumaThemeId.custom
+                                              ? 'Cu'
+                                              : 'Aa',
+                                          style: TextStyle(
+                                            fontFamily: 'Georgia',
+                                            fontSize: 17,
+                                            color:
+                                                (LumaAppearance.presets[id] ??
+                                                        initial)
+                                                    .ink,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        lumaThemeNames[id]!,
+                                        style: TextStyle(
+                                          color: p.ink,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (initial.theme == id)
+                                  Positioned(
+                                    top: 0,
+                                    right: 0,
+                                    child: Icon(
+                                      Icons.check,
+                                      size: 12,
+                                      color: p.focus,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              if (capabilities.typography) ...[
+                const SizedBox(height: 8),
+                Divider(color: p.line),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog, 'typography'),
+                  style: TextButton.styleFrom(
+                    alignment: Alignment.centerLeft,
+                    foregroundColor: p.ink,
+                  ),
+                  child: const Text('Typography & layout'),
+                ),
+              ],
+              if (capabilities.pdfReflow && setPdfMode != null) ...[
+                Divider(color: p.line),
+                Text(
+                  'PDF view',
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                SegmentedButton<LumaPdfMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: LumaPdfMode.automatic,
+                      label: Text('Reading'),
+                    ),
+                    ButtonSegment(
+                      value: LumaPdfMode.original,
+                      label: Text('Original'),
+                    ),
+                  ],
+                  selected: {pdfMode},
+                  onSelectionChanged: (v) {
+                    setPdfMode(v.first);
+                    Navigator.pop(dialog);
+                  },
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Reading View wraps usable text. Original pages remain available.',
+                  style: TextStyle(color: p.dim, fontSize: 11.5),
+                ),
+              ],
+              if (capabilities.pdfOriginal || capabilities.pdfZoom) ...[
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog, 'typography'),
+                  style: TextButton.styleFrom(
+                    alignment: Alignment.centerLeft,
+                    foregroundColor: p.ink,
+                  ),
+                  child: const Text('PDF appearance'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  if (!context.mounted || selection == null) return null;
+  if (selection == 'typography')
+    return showLumaAppearance(context, initial, capabilities);
+  if (selection == LumaThemeId.custom)
+    return showLumaAppearance(
+      context,
+      initial.copyWith(theme: LumaThemeId.custom),
+      capabilities,
+    );
+  if (selection is LumaThemeId) {
+    final a = LumaAppearance.presets[selection]!;
+    return initial.copyWith(
+      theme: selection,
+      paper: a.paper,
+      ink: a.ink,
+      accent: null,
+    );
+  }
+  return null;
+}
+
 class LumaAppearanceEditor extends StatefulWidget {
   const LumaAppearanceEditor({
     super.key,
