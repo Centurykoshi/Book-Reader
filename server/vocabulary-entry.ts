@@ -27,8 +27,8 @@ export default async function handler(req:IncomingMessage,res:ServerResponse){
  if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))return reply(res,415,{code:'JSON_REQUIRED'});
  const parsed=vocabularyRecord.safeParse(await readBody(req).catch(()=>null));if(!parsed.success)return reply(res,400,{code:'INVALID_VOCABULARY'});
  const v=parsed.data;
- if(!v.deleted&&createHash('sha256').update(vocabularyIdentity(v)).digest('hex')!==v.key)return reply(res,400,{code:'INVALID_KEY'});
- const stamp=BigInt(Math.min(Date.now(),v.at)),payload=v.deleted?null:JSON.stringify({term:v.term,sense:v.sense,separateHindi:v.separateHindi});
+ if(v.deleted===false&&createHash('sha256').update(vocabularyIdentity(v)).digest('hex')!==v.key)return reply(res,400,{code:'INVALID_KEY'});
+ const stamp=BigInt(Math.min(Date.now(),v.at)),payload=v.deleted===true?null:JSON.stringify({term:v.term,sense:v.sense,separateHindi:v.separateHindi});
  try{
   const [row]=await db.$queryRaw<Row[]>`INSERT INTO public.luma_vocabulary(owner,key,at,deleted,payload) VALUES(${owner},${v.key},${stamp},${v.deleted},${payload}::jsonb)
   ON CONFLICT(owner,key) DO UPDATE SET
