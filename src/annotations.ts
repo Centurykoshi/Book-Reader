@@ -1,4 +1,5 @@
 import {scoped} from './shelf';
+import {highlightKey,highlightPaint,pdfHighlightPaint,markHighlightColor,validHighlightColor} from './highlight-colors.mjs';
 import type { Book, PdfRect, Position } from './store';
 export type Offset={start:number;end:number;quote:string};
 export type MarkAnchor=
@@ -6,7 +7,7 @@ export type MarkAnchor=
   |{kind:'flow';offset:Offset;page?:number}
   |{kind:'epub';cfi:string};
 export type MarkTarget={bookId:string;anchor:MarkAnchor;position:Position;excerpt:string};
-export type ReadingMark=MarkTarget&{id:string;highlight:boolean;note:string;created:number;updated:number};
+export type ReadingMark=MarkTarget&{id:string;highlight:boolean;highlightColor?:string;note:string;created:number;updated:number};
 export type RangeResolver=(cfi:string)=>Range|undefined;
 type Input={range:Range;document:Document;place:Position};
 let db:Promise<IDBDatabase>|undefined;
@@ -125,24 +126,44 @@ const textKeys=['luma-reader-highlight','luma-reader-note'] as const;
 function paintEngine(doc:Document):Painted|undefined{
   const w=doc.defaultView as (Window&{CSS?:{highlights?:Painted['registry']};Highlight?:Painted['make']})|null;
   if(!w?.CSS?.highlights||!w.Highlight)return;
-  if(doc!==document&&!doc.getElementById('luma-mark-style')){
+  if(!doc.getElementById('luma-mark-style')){
     const style=doc.createElement('style');style.id='luma-mark-style';
     style.textContent='::highlight(luma-reader-highlight){background-color:#e5b74470}::highlight(luma-reader-note){text-decoration:underline #597fe1 solid 2px}';
     doc.head?.append(style);
   }
   return {registry:w.CSS.highlights,make:w.Highlight};
 }
-export function readingMarks(args:{surface:HTMLElement;viewport:HTMLElement;position:()=>Position}){
+export function readingMarks(args:{surface:HTMLElement;viewport:HTMLElement;position:()=>Position;highlightColor?:()=>string}){
   let id:string|undefined,loaded:ReadingMark[]=[],seq=0,tick=0,busy=false,lastPage:number|undefined;
   const docs=new Map<Document,RangeResolver>();
+  const colorKeys=new Map<Document,Set<string>>();
   const listeners=new Set<()=>void>();
   function notify(){for(const fn of listeners)fn();}
-  function wipe(doc:Document){const api=paintEngine(doc);for(const k of textKeys)api?.registry.delete(k);}
+  function wipe(doc:Document){const api=paintEngine(doc);for(const k of [...textKeys,...(colorKeys.get(doc)??[])])api?.registry.delete(k);colorKeys.delete(doc);}
   function kinds(doc:Document,items:{r:Range,m:ReadingMark}[]){
     const api=paintEngine(doc);if(!api)return;
-    const bright=items.filter(x=>x.m.highlight).map(x=>x.r),notes=items.filter(x=>x.m.note).map(x=>x.r);
-    if(bright.length)api.registry.set(textKeys[0],new api.make(...bright));else api.registry.delete(textKeys[0]);
+    const legacy:Range[]=[],notes:Range[]=[],colored=new Map<string,Range[]>();
+    for(const {r,m} of items){
+      if(m.note)notes.push(r);
+      if(!m.highlight)continue;
+      const color=validHighlightColor(m.highlightColor);
+      if(!color){legacy.push(r);continue;}
+      const list=colored.get(color)??[];list.push(r);colored.set(color,list);
+    }
+    if(legacy.length)api.registry.set(textKeys[0],new api.make(...legacy));else api.registry.delete(textKeys[0]);
     if(notes.length)api.registry.set(textKeys[1],new api.make(...notes));else api.registry.delete(textKeys[1]);
+    const next=new Set<string>(),styles:string[]=[];
+    const paper=args.surface.style.getPropertyValue('--page'),ink=args.surface.style.getPropertyValue('--ink');
+    for(const [color,ranges] of colored){
+      const key=highlightKey(color);next.add(key);api.registry.set(key,new api.make(...ranges));
+      const painted=highlightPaint(color,paper,ink);
+      styles.push('::highlight('+key+'){background-color:'+painted.background+(painted.color?';color:'+painted.color:'')+(painted.edge?';text-decoration:underline '+painted.edge+' solid 1px':'')+'}');
+    }
+    for(const k of colorKeys.get(doc)??[])if(!next.has(k))api.registry.delete(k);
+    colorKeys.set(doc,next);
+    const style=doc.getElementById('luma-mark-style');
+    const rules='::highlight(luma-reader-highlight){background-color:#e5b74470}::highlight(luma-reader-note){text-decoration:underline #597fe1 solid 2px}'+styles.join('');
+    if(style&&style.textContent!==rules)style.textContent=rules;
   }
   const flowRoot=(mark:MarkAnchor)=>mark.kind==='flow'?
     args.surface.querySelector(mark.page?'.pdf-reading-text:not([hidden])':'.paper'):null;
@@ -180,6 +201,7 @@ export function readingMarks(args:{surface:HTMLElement;viewport:HTMLElement;posi
           const node=document.createElement('i');
           node.className=(m.highlight?'has-highlight':'')+(m.note?' has-note':'');
           Object.assign(node.style,{left:r.x*100+'%',top:r.y*100+'%',width:r.w*100+'%',height:r.h*100+'%'});
+          const paint=m.highlight?pdfHighlightPaint(m.highlightColor):undefined;if(paint){node.classList.add('has-color-highlight');node.style.setProperty('--mark-color',paint.background);node.style.setProperty('--mark-edge-light',paint.edgeLight);node.style.setProperty('--mark-edge-dark',paint.edgeDark);}
           nodes.push(node);
         }
       }
@@ -215,6 +237,8 @@ export function readingMarks(args:{surface:HTMLElement;viewport:HTMLElement;posi
     if(!old&&loaded.length>=3000)throw new Error('This book’s mark limit has been reached.');
     const entry:ReadingMark={...target,id:old?.id??crypto.randomUUID(),created:old?.created??now,updated:now,
       highlight:change.highlight??old?.highlight??false,note:(change.note??old?.note??'').trim().slice(0,4000)};
+    const color=markHighlightColor(old,change.highlight,args.highlightColor?.());
+    if(color)entry.highlightColor=color;
     const remove=!entry.highlight&&!entry.note;
     await writeMark(entry,remove);
     if(v===seq){

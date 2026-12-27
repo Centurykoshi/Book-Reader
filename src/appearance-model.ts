@@ -27,7 +27,9 @@ export const appearancePreset=z.object({
 export const appearanceProfile=z.object({
   version:z.literal(1),
   selected:z.union([z.enum(builtInThemeNames),presetId]),
-  presets:z.array(appearancePreset).max(16)
+  presets:z.array(appearancePreset).max(16),
+  highlightColor:color.optional(),
+  customHighlightColor:color.optional()
 }).refine(profile=>{
   const ids=new Set(profile.presets.map(p=>p.id));
   return ids.size===profile.presets.length&&
