@@ -1,0 +1,188 @@
+import DOMPurify from 'dompurify';
+import { makeBook } from 'foliate-js/view.js';
+
+const MiB = 1024 * 1024, MAX_FILE = 150 * MiB;
+const sectionPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
+const risky = ['script','frame','iframe','embed','object','form','input','button','base','meta','video','audio','source','foreignObject','animate','set'];
+const cleanOpts = { FORBID_TAGS:risky, FORBID_ATTR:['srcset','ping','action','formaction','background','target','download'], ALLOW_UNKNOWN_PROTOCOLS:false, WHOLE_DOCUMENT:true, ADD_TAGS:['link'] };
+DOMPurify.addHook('uponSanitizeAttribute', (_node,val) => {
+  const attr=val.attrName.toLowerCase(), s=val.attrValue.trim();
+  if(attr==='src'||attr==='poster'){
+    if(!/^(?:blob:|data:image\/(?:png|jpe?g|gif|webp|avif|svg\+xml)[;,])/i.test(s)) val.keepAttr=false;
+    else if(s.startsWith('blob:')) val.forceKeepAttr=true;
+  }
+  if(attr==='xlink:href'){
+    if(s.startsWith('blob:')) val.forceKeepAttr=true; else if(!s.startsWith('#')) val.keepAttr=false;
+  }
+  if(attr==='href'){
+    if(/^(?:[a-z][a-z0-9+.-]*:|\/\/|[\\/])/i.test(s) && !s.startsWith('blob:')) val.keepAttr=false;
+    else if(s.startsWith('blob:')) val.forceKeepAttr=true;
+  }
+});
+import { validateEpub } from './zip-preflight.mjs';
+let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
+let lastPosition=null, selectionTimer=null, loadedSection=false;
+function emit(type,payload={}){
+  if(!token)return;
+  const data={token,type,...payload};
+  try { window.flutter_inappwebview?.callHandler('lumaEpubEvent',data)?.catch?.(()=>{}); } catch {}
+}
+const bound=(v,lo,hi,f)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):f;
+const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${(v&0xFFFFFF).toString(16).padStart(6,'0')}`:null;
+function theme(raw){
+  config=raw&&typeof raw==='object'?raw:{};
+  const background=rgba(config.background)||'#fffef9', foreground=rgba(config.foreground)||'#202927', selection=rgba(config.selection)||'#e5c97f';
+  const fonts={'Georgia':'Georgia,serif','Serif':'serif','Literata':'Georgia,serif','Merriweather':'Georgia,serif','sans-serif':'sans-serif','Sans Serif':'sans-serif','Arial':'Arial,sans-serif','System':'system-ui,sans-serif','Monospace':'monospace','OpenDyslexic':'sans-serif'};
+  const selectedFont=typeof config.fontFamily==='string'?config.fontFamily.trim():'';
+  // Safely quote a native/custom font name, never allow CSS declaration syntax.
+  const named=selectedFont.length<=80&&/^[\p{L}\p{N} ._'-]+$/u.test(selectedFont)?JSON.stringify(selectedFont):null;
+  const font=fonts[selectedFont]||(named?named+',serif':null), align=['left','right','center','justify','start','end'].includes(config.alignment)?config.alignment:null;
+  const size=bound(config.fontSize,10,48,18), line=bound(config.lineHeight,1,3,1.65);
+  const spacing=typeof config.measure==='number'?'em':'px';
+  const letter=typeof config.letterSpacing==='number'?bound(config.letterSpacing,-1,8,0):null;
+  const word=typeof config.wordSpacing==='number'?bound(config.wordSpacing,0,16,0):null;
+  const para=typeof config.paragraphSpacing==='number'?bound(config.paragraphSpacing,0,48,0):null;
+  document.documentElement.style.backgroundColor=background;
+  document.documentElement.style.color=foreground;
+  if(!view)return true;
+  if(!view.isFixedLayout){
+    if(typeof config.margin==='number')view.renderer?.setAttribute('margin',String(bound(config.margin,0,100,26))+'px');
+    else view.renderer?.removeAttribute('margin');
+    const width=typeof config.measure==='number'?String(bound(config.measure,25,120,68))+'ch':String(bound(config.contentWidth,260,1600,760))+'px';
+    view.renderer?.setAttribute('max-inline-size',width);
+    const extras=[font?'font-family:'+font+'!important;':'',align?'text-align:'+align+'!important;':'',letter!==null?'letter-spacing:'+letter+spacing+'!important;':'',word!==null?'word-spacing:'+word+spacing+'!important;':''].join('');
+    view.renderer?.setStyles?.(`html,body{background:${background}!important;color:${foreground}!important}
+      body{font-size:${size}px!important;line-height:${line}!important;${extras}}
+      ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:${selection}!important} img,svg{max-width:100%;height:auto}`);
+  }
+  return true;
+}
+function close(){
+  ready=false;
+  if(selectionTimer)clearTimeout(selectionTimer);
+  try{view?.close();}catch{}
+  try{book?.destroy?.();}catch{}
+  for(const p of sanitizedURLs.values())p.then(URL.revokeObjectURL).catch(()=>{});
+  sanitizedURLs.clear();view=null;book=null;chunks=[];
+}
+const sanitizedURLs=new Map();
+function wrapSections(b){
+  for(const section of b.sections){
+    const original=section.load.bind(section), unload=section.unload?.bind(section);
+    section.load=()=>{
+      if(!sanitizedURLs.has(section)) sanitizedURLs.set(section,(async()=>{
+        const url=await original();
+        if(typeof url!=='string'||!url.startsWith('blob:'))throw Error('Section not local.');
+        const raw=await(await fetch(url)).text();
+        const cleaned=DOMPurify.sanitize(raw,cleanOpts);
+        const csp='<meta http-equiv="Content-Security-Policy" content="'+sectionPolicy+'">';
+        const html=/<head\b[^>]*>/i.test(cleaned)?cleaned.replace(/<head\b[^>]*>/i,m=>m+csp):csp+cleaned;
+        return URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+      })());
+      return sanitizedURLs.get(section);
+    };
+    section.unload=()=>{sanitizedURLs.get(section)?.then(URL.revokeObjectURL).catch(()=>{});sanitizedURLs.delete(section);unload?.();};
+    delete section.mediaOverlay;
+  }
+}
+function bindSelection(doc,index){
+  // No authored JS in the book runs. This listener belongs only to the trusted renderer.
+  const selection=()=>{
+    if(selectionTimer)clearTimeout(selectionTimer);
+    selectionTimer=setTimeout(()=>{
+      if(!ready)return;
+      try{
+        const s=doc.getSelection(), text=(s?.toString()||'').trim().slice(0,4096);
+        if(!text||!s.rangeCount){emit('selection',{text:'',cfi:null});return;}
+        const cfi=view.getCFI(index,s.getRangeAt(0));
+        if(typeof cfi==='string'&&cfi.startsWith('epubcfi(')&&cfi.length<=4096)emit('selection',{text,cfi});
+      }catch{}
+    },140);
+  };
+  doc.addEventListener('selectionchange',selection);
+  doc.addEventListener('contextmenu',e=>{if(e.target?.closest?.('a'))e.preventDefault();});
+  // Prevent auxiliary link gestures from triggering any navigation outside the book.
+  doc.addEventListener('auxclick',e=>{if(e.target?.closest?.('a'))e.preventDefault();},true);
+}
+function progress(e){
+  const d=e.detail||{};
+  const cfi=typeof d.cfi==='string'&&d.cfi.startsWith('epubcfi(')&&d.cfi.length<=4096?d.cfi:null;
+  const chapter=typeof d.tocItem?.label==='string'?d.tocItem.label.slice(0,512):null;
+  const fraction=bound(d.fraction,0,1,0);
+  const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
+  lastPosition={fraction,cfi,chapter,page:current};
+  if(ready)emit('position',lastPosition);
+}
+async function finish(){
+  if(opening||ready||!started||bytes!==expected){emit('error',{message:'Incomplete book data.'});return;}
+  opening=true;
+  try{
+    const file=new File(chunks,'book.epub',{type:'application/epub+zip'});
+    chunks=[];
+    await validateEpub(file);
+    book=await makeBook(file);
+    if(!book.sections?.length)throw Error('This EPUB has no readable sections.');
+    wrapSections(book);
+    const v=document.createElement('foliate-view');
+    view=v;
+    document.querySelector('#content').replaceChildren(v);
+    v.addEventListener('external-link',e=>e.preventDefault());
+    v.addEventListener('load',e=>{
+      const {doc,index}=e.detail;
+      loadedSection=Boolean(doc?.body);
+      bindSelection(doc,index);
+      if(v.isFixedLayout) {
+        lastPosition={page:index+1,fraction:book.sections.length>1?index/(book.sections.length-1):1,cfi:v.getCFI(index),chapter:null};
+        if(ready)emit('position',lastPosition);
+      }
+    });
+    v.addEventListener('relocate',progress);
+    await v.open(book);theme(config);
+    try{
+      const cfi=typeof position.cfi==='string'&&position.cfi.startsWith('epubcfi(')?position.cfi:null;
+      const page=v.isFixedLayout&&Number.isInteger(position.page)&&position.page>0?Math.min(position.page-1,book.sections.length-1):null;
+      const loc=cfi??page??(position.fraction>0?{fraction:bound(position.fraction,0,.999999,0)}:null);
+      await v.init({lastLocation:loc,showTextStart:true});
+    }catch{await v.init({showTextStart:true});}
+    if(!loadedSection)throw Error('No readable chapter loaded.');
+    ready=true;
+    emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout});
+    if(lastPosition)emit('position',lastPosition);
+  }catch(e){
+    close();document.querySelector('#content').replaceChildren();
+    emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
+  }finally{opening=false;}
+}
+window.lumaEpub=Object.freeze({
+  begin(t,count,p,appearance){
+    if(started||typeof t!=='string'||!/^[a-f0-9]{32}$/.test(t)||!Number.isSafeInteger(count)||count<=0||count>MAX_FILE)return false;
+    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};theme(appearance);return true;
+  },
+  append(payload){
+    if(!started||opening||ready||typeof payload!=='string'||payload.length>512*1024)return false;
+    try{
+      const encoded=atob(payload), b=new Uint8Array(encoded.length);
+      if(bytes+b.length>expected||!b.length)return false;
+      for(let i=0;i<b.length;i++)b[i]=encoded.charCodeAt(i);
+      chunks.push(b);bytes+=b.length;return true;
+    }catch{return false;}
+  },
+  finish(){void finish();return true;},
+  theme,
+  command(action,arg){
+    if(!ready)return false;
+    const run=async()=>{
+      if(action==='prev')await view.prev();
+      else if(action==='next')await view.next();
+      else if(action==='seek'&&typeof arg==='number'&&Number.isFinite(arg)){
+        const f=bound(arg,0,.999999,0);
+        if(view.isFixedLayout)await view.goTo(Math.round(f*(book.sections.length-1)));
+        else await view.goToFraction(f);
+      }
+      else if(action==='cfi'&&typeof arg==='string'&&arg.startsWith('epubcfi(')&&arg.length<=4096)await view.goTo(arg);
+    };
+    void run().catch(()=>emit('error',{message:'This reading position could not be opened.'}));
+    return true;
+  },
+  close(){close();return true;}
+});

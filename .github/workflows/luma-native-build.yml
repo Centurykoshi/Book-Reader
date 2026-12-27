@@ -1,0 +1,115 @@
+# Authorized handoff: copy to .github/workflows/luma-native-build.yml on the test branch.
+# Place in .github/workflows on the explicitly approved public test branch ONLY.
+# Branch layout for this template: `native/` contains the native Flutter project.
+name: Luma native testing builds
+on:
+  push:
+    branches: [native/windows-android-preview]
+    paths: ['native/**', '.github/workflows/luma-native-build.yml']
+permissions:
+  contents: read
+concurrency:
+  group: luma-native-test-build
+  cancel-in-progress: true
+jobs:
+  windows:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Fetch official version-pinned SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sdk=Join-Path $env:RUNNER_TEMP 'luma-flutter'
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter checkout failed' }
+          if ((git -C $sdk rev-parse HEAD).Trim() -ne 'fd84ba6db81a704a5cc59ea539c3ecc244c930b3') { throw 'Unexpected Flutter revision' }
+          "$sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Analyze and run packaging tests
+        working-directory: native
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop --no-analytics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter analyze --no-pub --no-fatal-infos
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s platform/windows -p "test_*.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and verify full bundle
+        shell: pwsh
+        run: |
+          & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native
+      - name: Launch freshly extracted Windows bundle
+        shell: pwsh
+        run: |
+          & ./native/platform/windows/smoke_windows.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+      - name: Upload only the packaged build and digest
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Luma-Book-Reader-Windows-x64
+          path: |
+            native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+            native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Fetch same official version-pinned Flutter SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${RUNNER_TEMP}/luma-flutter"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          printf '%s\n' "$sdk/bin" >> "$GITHUB_PATH"
+          test -d "$JAVA_HOME_17_X64"
+          printf '%s\n' "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Build ARM64 release-mode preview and verify test signing
+        working-directory: native
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+          python3 -B -m unittest discover -s platform/android -p test_runner.py
+          bash platform/android/build_test_apk.sh
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          test -s "$apk"
+          stat --printf="APK size: %s bytes\n" "$apk"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$signer" verify --verbose --print-certs "$apk"
+          mkdir -p dist/android
+          cp "$apk" dist/android/Luma-Android-arm64-preview.apk
+          cd dist/android
+          sha256sum Luma-Android-arm64-preview.apk > Luma-Android-arm64-preview.apk.sha256
+      - name: Upload ARM64 test build and digest
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Luma-Android-arm64-preview
+          path: |
+            native/dist/android/Luma-Android-arm64-preview.apk
+            native/dist/android/Luma-Android-arm64-preview.apk.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

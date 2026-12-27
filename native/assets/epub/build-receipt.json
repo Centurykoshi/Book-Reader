@@ -1,0 +1,19 @@
+{
+  "folioSource": "78914aef4466eb960965702401634c2cb348e9b1",
+  "securityChanges": [
+    {
+      "file": "paginator.js",
+      "sourceSHA256": "51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea",
+      "modifiedSHA256": "fb0d13c4492f2633dd54a0b5bbaafc57275eebb23232f8ca5b64c65309cd2eac"
+    },
+    {
+      "file": "fixed-layout.js",
+      "sourceSHA256": "7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c",
+      "modifiedSHA256": "dbf256a5efea5417e60b68c12623fe34b438d5fc2c11d1830fd46ae696f0e13c"
+    }
+  ],
+  "dompurify": "3.5.1",
+  "esbuild": "0.28.2",
+  "assetBytes": 164064,
+  "htmlSHA256": "bf8f42522bf2d838c51d0aaf029d3e829275df8c2fad6cd185b136aa037395eb"
+}

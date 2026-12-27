@@ -1,0 +1,11 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+dist/
+android/.gradle/
+android/local.properties
+windows/flutter/ephemeral/
+**/__pycache__/
+*.pyc

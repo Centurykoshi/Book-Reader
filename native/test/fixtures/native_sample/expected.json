@@ -1,0 +1,34 @@
+{
+  "altered/little-window.epub": {
+    "bytes": 1818,
+    "sha256": "4bddfc66bfa3bb401731f0f0fd9611832d279e213bb81ef88a92e2e9b2703a66"
+  },
+  "altered/little-window.pdf": {
+    "bytes": 1024,
+    "sha256": "f412b0c3a07b3081719e079024f0eca91a468a93ff253bed1e06362500d9f22b"
+  },
+  "broken/invalid.pdf": {
+    "bytes": 18,
+    "sha256": "07c5645f33693441592d266a8e0a5fde233d050bc7f6cd019a17e37e1486bf05"
+  },
+  "broken/truncated.epub": {
+    "bytes": 13,
+    "sha256": "43590a67dc6fd1bdd55ade65ad3bb2261aea3aaca0d93111e2e34fe577bf43eb"
+  },
+  "original/little-window.epub": {
+    "bytes": 1817,
+    "sha256": "e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443"
+  },
+  "original/little-window.pdf": {
+    "bytes": 1024,
+    "sha256": "57bf7e9ee997d3f58ebdcf6a9a88c5b5a4f525e5581f55d776e6483629bc1166"
+  },
+  "renamed/renamed-local-copy.epub": {
+    "bytes": 1817,
+    "sha256": "e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443"
+  },
+  "renamed/renamed-local-copy.pdf": {
+    "bytes": 1024,
+    "sha256": "57bf7e9ee997d3f58ebdcf6a9a88c5b5a4f525e5581f55d776e6483629bc1166"
+  }
+}

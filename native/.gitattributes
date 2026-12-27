@@ -1,0 +1,7 @@
+* text=auto eol=lf
+assets/dictionary/** -text
+assets/epub/reader.html -text
+assets/epub/licenses/** -text
+test/fixtures/**/*.pdf -text
+test/fixtures/**/*.epub -text
+assets/native-notices/** -text

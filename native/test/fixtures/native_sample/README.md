@@ -1,0 +1,3 @@
+# Local-only original test books
+
+Generated entirely by `generate.py`. No downloaded assets, proprietary books, network resources or personal content. In both formats the original and renamed copies have identical SHA-256 and must reuse one shelf record; the altered copy has the original name but distinct bytes and must stay separate. The two original EPUB3 spine chapters contain “serene”, “luminous”, Unicode Hindi, a curly apostrophe, and a local navigation document. The PDF has two genuinely selectable text pages, Helvetica and different colored rectangles. Malformed small files provide the error test, not a valid book. See `expected.json` for exact full-file fingerprints and sizes.

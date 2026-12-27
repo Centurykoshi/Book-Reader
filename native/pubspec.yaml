@@ -1,0 +1,29 @@
+name: luma_book_reader_native
+description: Luma's native offline-first book reader for Windows and Android.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.7
+  file_selector: ^1.1.0
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  archive: ^4.0.9
+  pdfrx: 3.9.0
+  flutter_inappwebview: 6.1.5
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/dictionary/
+    - assets/dictionary/english/
+    - assets/dictionary/hindi/
+    - assets/epub/reader.html
+    - assets/epub/licenses/
+    - assets/native-notices/

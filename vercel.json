@@ -4,5 +4,10 @@
     "api/**/*.ts": {
       "includeFiles": "node_modules/.prisma/client/query_compiler_bg.wasm"
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "native/windows-android-preview": false
+    }
   }
 }

@@ -1,0 +1,3 @@
+tests/synthetic-local.epub
+tests/*-report.json
+tests/*.png
