@@ -47,7 +47,7 @@ class SelectionMarks extends MarkSession {
       'note': note,
       'color': color,
     });
-    final old = find(target);
+    final old = super.find(target);
     rows = [
       ...rows.where((row) => !row.target.matches(target)),
       LocalMark(target, 'mark-fixture', note ?? old?.note ?? '', color ?? old?.color,

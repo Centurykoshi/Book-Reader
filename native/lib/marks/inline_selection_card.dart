@@ -359,7 +359,7 @@ class _InlineSelectionLayout extends MultiChildLayoutDelegate {
       if (hasChild('caret')) {
         final show = target != null && separation >= 7 && separation <= 14 && cs.width >= 80;
         layoutChild('caret', BoxConstraints.tight(show ? const Size(9, 9) : Size.zero));
-        final x = show && target != null
+        final x = show
           ? target.center.dx.clamp(card.left + 17, card.right - 17).toDouble() : 0.0;
         positionChild('caret', show ? Offset(x - 4.5, cardEdge - 4.5) : Offset.zero);
       }
