@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import {strToU8,zipSync,type Zippable} from 'fflate';
-import {compactPage,imageTarget} from './image-compression';
+import {compactPage,imageTarget,shouldCompress,losslessPage} from './image-compression';
 
 const escapeXml=(value:string)=>value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu,'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const cleanTags='div span article section aside p h1 h2 h3 h4 h5 h6 em strong b i s sub sup br hr pre code blockquote ul ol li dl dt dd table thead tbody tfoot th td tr figure figcaption img ruby rt rp abbr small u'.split(' ');
@@ -14,19 +14,35 @@ export async function documentEpub(file:File,ext:string){
   async function picture(url:string){
     if(!/^(blob:|data:image\/(?:jpeg|jpg|png|gif|webp|avif)[;,])/i.test(url))throw Error('Unsupported embedded artwork.');
     const blob=await (await fetch(url)).blob();
+    const compress=shouldCompress(file);
+    async function saveImage(data:Blob,extension:string,mime:string){
+      bytes+=data.size;if(bytes>138*1024*1024)throw Error('Image storage exhausted.');
+      const id='img'+(++images),name=id+'.'+extension;
+      z[name]=[new Uint8Array(await data.arrayBuffer()),{level:0}];
+      manifest+='<item id="'+id+'" href="'+name+'" media-type="'+mime+'"/>';
+      return name;
+    }
+    if(!compress){
+      // Comic archives can yield blobs without a MIME type.
+      const head=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+      if(head[0]===255&&head[1]===216)return saveImage(blob,'jpg','image/jpeg');
+      if(head[0]===137&&head[1]===80&&head[2]===78&&head[3]===71)return saveImage(blob,'png','image/png');
+      if(String.fromCharCode(...head.slice(0,3))==='GIF')return saveImage(blob,'gif','image/gif');
+      if(String.fromCharCode(...head.slice(8,12))==='WEBP')return saveImage(blob,'webp','image/webp');
+    }
     const bitmap=await createImageBitmap(blob);
     const canvas=document.createElement('canvas');
     try{
-      const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
+      const scale=compress?Math.min(1,1600/Math.max(bitmap.width,bitmap.height)):1;
       canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
       const ctx=canvas.getContext('2d')!;
+      if(!compress){
+        ctx.drawImage(bitmap,0,0);
+        return saveImage(await losslessPage(canvas),'png','image/png');
+      }
       ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
       const jpeg=await compactPage(canvas,Math.max(24000,(imageTarget-bytes)/Math.max(1,expected-images)));
-      bytes+=jpeg.size;if(bytes>138*1024*1024)throw Error('Image storage exhausted.');
-      const id='img'+(++images);
-      z[id+'.jpg']=[new Uint8Array(await jpeg.arrayBuffer()),{level:0}];
-      manifest+='<item id="'+id+'" href="'+id+'.jpg" media-type="image/jpeg"/>';
-      return id+'.jpg';
+      return saveImage(jpeg,'jpg','image/jpeg');
     }finally{bitmap.close();canvas.width=canvas.height=1;}
   }
   async function append(raw:string){

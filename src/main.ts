@@ -937,7 +937,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       try{
         const converted=await makeImportedBook(file,plan.id,signal,(page,total,phase)=>{
           $('pdf-import-label').textContent=phase==='Finishing'?'Building EPUB…':
-            (phase==='Preserving'?'Compressing images':'Reading PDF')+' · page '+page+' of '+total;
+            (phase==='Preserving'?'Preparing images':'Reading PDF')+' · page '+page+' of '+total;
         });
         readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
         await whileConverting(signal,()=>validate(readingFile,'epub'));

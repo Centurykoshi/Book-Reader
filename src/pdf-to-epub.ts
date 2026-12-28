@@ -1,4 +1,4 @@
-import {compactPage,imageTarget} from './image-compression';
+import {compactPage,imageTarget,losslessPage,shouldCompress} from './image-compression';
 import {localPdfRange} from './pdf-local-range';
 import {taggedItems,isPaperDecoration} from './pdf-technical-tags';
 import {palettePlan} from './pdf-page-palette';
@@ -134,7 +134,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
         const kill=()=>{try{paint.cancel();}catch{}};signal.addEventListener('abort',kill,{once:true});
         try{await whileConverting(signal,()=>paint.promise);}finally{signal.removeEventListener('abort',kill);}
         const budget=Math.max(20000,Math.floor((imageTarget-imageBytes)/(fixed.length-i)));
-        const image=await whileConverting(signal,()=>compactPage(canvas,budget,signal));
+        const image=await whileConverting(signal,()=>shouldCompress(file)?compactPage(canvas,budget,signal):losslessPage(canvas));
         if(!cover&&n<=endOfCoverSearch){
           try{
             if(isCoverCanvas(canvas)){

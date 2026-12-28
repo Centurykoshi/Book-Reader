@@ -1,3 +1,11 @@
+// Use the entire original file size, never the size of an individual page.
+export const shouldCompress=(source:Blob)=>source.size>=10_000_000;
+
+export function losslessPage(canvas:HTMLCanvasElement){
+  return new Promise<Blob>((resolve,reject)=>canvas.toBlob(
+    blob=>blob?resolve(blob):reject(Error('Could not preserve the page as PNG.')),'image/png'));
+}
+
 // Reserve room for markup and the ZIP directory. Reuse spare bytes from simpler pages.
 export const imageTarget=108*1024*1024;
 export async function compactPage(source:HTMLCanvasElement,budget:number,signal?:AbortSignal){
