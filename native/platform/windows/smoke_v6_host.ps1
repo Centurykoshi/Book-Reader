@@ -101,10 +101,10 @@ try{
     $actualPrepare=@(Read-PrepareTrace | ForEach-Object {$_.stage})
     if(($actualPrepare -join ',') -cne ($expectedPrepare -join ',')){throw 'Missing exact compact-cache prepare lifecycle trace.'}
     $proof=Read-BoundedJson $proofFile 8192
-    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
+    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','page31FreshSurfaceSameCfiPainted','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
     if(@($proof.PSObject.Properties.Name).Count -ne $keys.Count -or @($proof.PSObject.Properties.Name|Where-Object {$keys -cnotcontains $_}).Count -ne 0){throw 'Unexpected lifecycle proof schema.'}
     if($proof.schema -ne 1 -or $proof.revision -cne 'english-scan-v6' -or $proof.sourceId -cne $raw -or $proof.checkpointReady -ne 30 -or $proof.totalSourcePages -ne 31 -or
-        $proof.checkpointPainted -isnot [bool] -or !$proof.checkpointPainted -or $proof.page25ActualMovedCfiSaved -isnot [bool] -or !$proof.page25ActualMovedCfiSaved -or $proof.finalSameCfiPainted -isnot [bool] -or !$proof.finalSameCfiPainted -or $proof.page31ActualMovedCfiSaved -isnot [bool] -or !$proof.page31ActualMovedCfiSaved -or
+        $proof.checkpointPainted -isnot [bool] -or !$proof.checkpointPainted -or $proof.page25ActualMovedCfiSaved -isnot [bool] -or !$proof.page25ActualMovedCfiSaved -or $proof.finalSameCfiPainted -isnot [bool] -or !$proof.finalSameCfiPainted -or $proof.page31ActualMovedCfiSaved -isnot [bool] -or !$proof.page31ActualMovedCfiSaved -or $proof.page31FreshSurfaceSameCfiPainted -isnot [bool] -or !$proof.page31FreshSurfaceSameCfiPainted -or
         $proof.mode -cne 'programmatic-native-host-lifecycle' -or $proof.physicalKeyboardVerified -isnot [bool] -or $proof.physicalKeyboardVerified -or
         $proof.checkpointSha256 -cnotmatch '^[a-f0-9]{64}$' -or $proof.finalSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         $proof.checkpointSha256 -ceq $proof.finalSha256 -or $proof.createdAtMs -lt $started -or $proof.createdAtMs -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000)){throw 'Incomplete real host lifecycle evidence.'}
@@ -139,7 +139,7 @@ try{
     $png=Join-Path $out 'Luma-Windows-V6-Actual-Final-Reader.png'
     & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $png
     if(!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1000){throw 'Missing actual v6 final reader screenshot.'}
-    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
+    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;freshSurfaceSameCfiPainted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
     $summary|ConvertTo-Json -Compress|Write-Output
     $summary|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-V6-Host-Proof.json') -Encoding UTF8
 }catch{

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: luma-integrated-native-3
+  group: luma-integrated-native-reopen
   cancel-in-progress: true
 jobs:
   converter-proof:
@@ -93,7 +93,12 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts
           LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/v6-source-reader-ready.mjs native/tools/pdf_conversion_v6/tests/output/long31.pdf.checkpoint-30.epub native/tools/pdf_conversion_v6/tests/output/long31.pdf.resumed.epub native/tools/pdf_conversion_v6/tests/fixtures/long31.pdf
-          LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/navigation-reader-ready.mjs
+          export LUMA_CHROMIUM=/usr/bin/google-chrome
+          cd native
+          node tools/epub/tests/navigation-reader-ready.mjs
+          node tools/epub/tests/static-spread-fold-ready.mjs
+          node tools/epub/tests/derived-default-font-ready.mjs
+          node tools/epub/tests/marks-offline.mjs
   windows-v6:
     needs: converter-proof
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/reader-integration-20261228' && github.event.repository.private == false
