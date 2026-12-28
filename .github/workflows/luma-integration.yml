@@ -68,26 +68,6 @@ jobs:
         run: |
           set -euo pipefail
           flutter test --no-pub --dart-define=LUMA_PDF_V7_PREVIEW=true test/native_revision_test.dart
-          mkdir -p ~/.gradle/init.d
-          cat > ~/.gradle/init.d/central.gradle <<'GRADLE'
-          beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-              google()
-              maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-              gradlePluginPortal()
-            }
-          }
-          allprojects {
-            buildscript.repositories {
-              google()
-              maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-            }
-            repositories {
-              google()
-              maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-            }
-          }
-          GRADLE
           flutter build apk --dart-define=LUMA_PDF_V6_PREVIEW=true --no-pub --release --target-platform android-arm64 --split-per-abi
           apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           test -s "$apk"
