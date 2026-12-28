@@ -57,6 +57,48 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  browser:
+    runs-on: ubuntu-24.04
+    if: github.event.repository.private == false
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Generate exact packaged offline conversion assets
+        working-directory: native/tools/pdf_conversion_v6
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+      - name: Generate synthetic fixtures and prove current original web converter parity offline
+        working-directory: native/tools/pdf_conversion_v6
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/luma-v6-test-venv"
+          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==13.0.0'
+          test -f /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf
+          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" tests/fixtures.py
+          test "$(wc -c < tests/fixtures/long31.pdf)" -eq 20704
+          test "$(sha256sum tests/fixtures/long31.pdf | cut -d ' ' -f1)" = 80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff
+          test -x /usr/bin/google-chrome
+      - name: Check web parity and pinned editions
+        working-directory: native/tools/pdf_conversion_v6
+        run: |
+          LUMA_CHROMIUM=/usr/bin/google-chrome npm test
+          python3 -B tests/package_assets.py
+      - name: Prove actual generated EPUB source page and ordinary EPUB navigation
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/v6-source-reader-ready.mjs native/tools/pdf_conversion_v6/tests/output/long31.pdf.checkpoint-30.epub native/tools/pdf_conversion_v6/tests/output/long31.pdf.resumed.epub native/tools/pdf_conversion_v6/tests/fixtures/long31.pdf
+          export LUMA_CHROMIUM=/usr/bin/google-chrome
+          cd native
+          node tools/epub/tests/navigation-reader-ready.mjs
+          node tools/epub/tests/static-spread-fold-ready.mjs
+          node tools/epub/tests/derived-default-font-ready.mjs tools/pdf_conversion_v6/tests/output/short29.pdf.native.epub
+          node tools/epub/tests/marks-offline.mjs
   windows-v6:
     needs: converter-proof
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/reader-integration-20261228' && github.event.repository.private == false
