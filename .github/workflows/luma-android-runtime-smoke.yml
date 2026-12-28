@@ -1,0 +1,108 @@
+# Isolated diagnostic workflow only. Never runs for main/production.
+name: Luma Android real emulator smoke
+on:
+  push:
+    branches: [native/android-runtime-smoke]
+permissions:
+  contents: read
+concurrency:
+  group: luma-android-runtime-smoke
+  cancel-in-progress: true
+jobs:
+  android_runtime:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/android-runtime-smoke' && github.event.repository.private == false && contains(github.event.head_commit.message, '[android-runtime]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CI: 'true'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      ANDROID_SERIAL: emulator-5554
+      LUMA_ANDROID_RUNTIME_SMOKE: 375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55
+      LUMA_ANDROID_SMOKE_OUTPUT: ${{ runner.temp }}/luma-android-proof
+      LUMA_ANDROID_SMOKE_APK: ${{ github.workspace }}/native/build/app/outputs/flutter-apk/app-debug.apk
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Check exact Android fixture instrumentation in candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -F 'LUMA_ANDROID_EPUB_SMOKE' native/lib/reader/epub_surface.dart
+          echo '375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55  native/test/fixtures/reflow/prose.pdf' | sha256sum --check
+          echo 'e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443  native/test/fixtures/native_sample/original/little-window.epub' | sha256sum --check
+      - name: Fetch exact pinned Flutter SDK and Java 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/luma-flutter"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          printf '%s\n' "$sdk/bin" >> "$GITHUB_PATH"
+          test -d "$JAVA_HOME_17_X64"
+          printf '%s\n' "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Check free runner virtualization, install official Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub's documented permission rule for hosted Linux Android testing.
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          command -v sdkmanager
+          sdkmanager --install "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
+          printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          if ! command -v tesseract >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y tesseract-ocr
+          fi
+      - name: Build separate DEBUG x86_64 emulator APK; leave ARM64 packaging untouched
+        shell: bash
+        working-directory: native
+        run: |
+          set -euo pipefail
+          test ! -d android
+          stage="$(mktemp -d)"
+          trap 'rm -rf -- "$stage"' EXIT
+          flutter config --no-analytics
+          flutter create --no-pub --platforms=android --org com.centurykoshi --project-name luma_book_reader_native "$stage/runner"
+          python3 platform/android/configure_runner.py "$stage/runner/android"
+          python3 platform/android/auth/install_auth_runner.py "$stage/runner/android"
+          cp -R "$stage/runner/android" android
+          flutter pub get --enforce-lockfile
+          python3 platform/android/patch_webview_gradle.py "$PWD"
+          flutter build apk --no-pub --debug --target-platform android-x64 --dart-define="LUMA_ANDROID_EPUB_SMOKE=$LUMA_ANDROID_RUNTIME_SMOKE"
+          test -s "$LUMA_ANDROID_SMOKE_APK"
+          unzip -l "$LUMA_ANDROID_SMOKE_APK" | grep -F "lib/x86_64/libflutter.so"
+          # Never publish this fixture-gated debug APK as the user's ARM64 release.
+      - name: Launch fresh actual emulator, use Android picker and test EPUB rendering
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$LUMA_ANDROID_SMOKE_OUTPUT"
+          test ! -e "$out"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          echo no | avdmanager create avd --force -n luma_reader_runtime -k "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -avd luma_reader_runtime -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
+            >"$RUNNER_TEMP/luma-emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true; kill "$pid" >/dev/null 2>&1 || true' EXIT
+          timeout 240 adb -s "$ANDROID_SERIAL" wait-for-device
+          timeout 240 bash -c 'while [[ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d "\r")" != 1 ]]; do sleep 2; done'
+          adb -s "$ANDROID_SERIAL" shell settings put global window_animation_scale 0
+          adb -s "$ANDROID_SERIAL" shell settings put global transition_animation_scale 0
+          adb -s "$ANDROID_SERIAL" shell settings put global animator_duration_scale 0
+          # Foreground real OS UI on this fresh disposable emulator.
+          adb -s "$ANDROID_SERIAL" shell input keyevent 82
+          python3 native/platform/android/smoke_android.py
+      - name: Retain synthetic-only runtime evidence, never the debug APK
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Luma-Android-Emulator-Runtime-Evidence
+          path: "${{ env.LUMA_ANDROID_SMOKE_OUTPUT }}"
+          if-no-files-found: ignore
+          retention-days: 1
