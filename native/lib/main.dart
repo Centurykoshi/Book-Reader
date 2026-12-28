@@ -207,9 +207,37 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             final book = c.book, session = c.session;
             if (book == null || session == null) return const SizedBox.shrink();
             final variant = c.activeVariant;
+            final markScope = c.account.scope;
             Widget withMarks(Widget reader) => SelectionMarkTools(
               marks: session.marks,
+              session: session,
               color: c.appearance.highlight,
+              onDictionary: (captured) async {
+                final marks = session.marks;
+                final nav = navigator.currentState;
+                final dialogContext = navigator.currentContext;
+                if (captured.trim().isEmpty ||
+                    marks?.isActive != true ||
+                    !identical(c.session, session) ||
+                    c.account.scope != markScope ||
+                    nav == null ||
+                    dialogContext == null)
+                  return;
+                final route = DialogRoute<void>(
+                  context: dialogContext,
+                  builder: (_) =>
+                      _DictionaryDialog(controller: c, selected: captured),
+                );
+                void close() => scheduleMicrotask(() {
+                  if (route.isActive) nav.removeRoute(route);
+                });
+                marks!.onClose(close);
+                try {
+                  await nav.push(route);
+                } finally {
+                  marks.removeClose(close);
+                }
+              },
               child: reader,
             );
             if (book.format == BookFormat.epub) {

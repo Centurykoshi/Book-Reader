@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/reader_session.dart';
+
 import 'mark_session.dart';
 import 'local_marks.dart';
 
@@ -115,97 +117,177 @@ Future<void> _note(BuildContext ctx, MarkSession m, MarkTarget t) async {
   if (note != null && ctx.mounted) await _save(ctx, m, t, note: note);
 }
 
-/// Appears only after a real selection; the permanent H button remains a color picker.
+/// Actual selection action bar. Place it by the validated reader range when
+/// supplied; renderers without geometry keep the previous safe bottom dock.
+/// The local selection text is enough for Dictionary, but mark operations
+/// still require the exact storage-validated annotation target.
 class SelectionMarkTools extends StatelessWidget {
   final Widget child;
   final MarkSession? marks;
+  final ReaderSession? session;
+  final Future<void> Function(String selection)? onDictionary;
   final Color color;
   const SelectionMarkTools({
     super.key,
     required this.marks,
     required this.color,
     required this.child,
+    this.session,
+    this.onDictionary,
   });
+
+  Rect? _localAnchor(BuildContext context, Rect anchor) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final local = Rect.fromPoints(
+      box.globalToLocal(anchor.topLeft),
+      box.globalToLocal(anchor.bottomRight),
+    );
+    return local.isFinite && !local.isEmpty ? local : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final m = marks;
     if (m == null) return child;
+    final current = session;
+    final changes = current == null ? m : Listenable.merge([m, current]);
     return Stack(
       fit: StackFit.expand,
       children: [
         child,
         ListenableBuilder(
-          listenable: m,
+          listenable: changes,
           builder: (ctx, _) {
             if (!m.isActive) return const SizedBox.shrink();
             final t = m.selected;
-            if (m.error != null)
-              return Align(
-                alignment: Alignment.bottomCenter,
-                child: TextButton(onPressed: m.reload, child: Text(m.error!)),
-              );
-            if (m.paintError != null && (!m.ready || t == null))
-              return Align(
-                alignment: Alignment.bottomCenter,
-                child: Material(
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Text(m.paintError!),
-                  ),
-                ),
-              );
-            if (!m.ready || t == null) return const SizedBox.shrink();
-            final selected = m.find(t)?.highlight == true;
-            return Align(
-              alignment: Alignment.bottomCenter,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
+            final text =
+                (current?.selection.trim().isNotEmpty == true
+                        ? current!.selection
+                        : t?.excerpt ?? '')
+                    .replaceAll(RegExp(r'\s+'), ' ')
+                    .trim();
+            final excerpt = text.length > 420 ? text.substring(0, 420) : text;
+            final marking = m.ready && t != null && t.excerpt == excerpt;
+            final dictionary = onDictionary != null && text.isNotEmpty;
+            if (!marking && !dictionary) {
+              if (m.error != null)
+                return Align(
+                  alignment: Alignment.bottomCenter,
+                  child: TextButton(onPressed: m.reload, child: Text(m.error!)),
+                );
+              if (m.paintError != null)
+                return Align(
+                  alignment: Alignment.bottomCenter,
                   child: Material(
-                    elevation: 4,
-                    borderRadius: BorderRadius.circular(16),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (m.paintError != null)
-                          Padding(
-                            padding: const EdgeInsets.all(6),
-                            child: Text(m.paintError!),
-                          ),
-                        Wrap(
-                          children: [
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text(m.paintError!),
+                    ),
+                  ),
+                );
+              return const SizedBox.shrink();
+            }
+            final selected = marking && m.find(t)?.highlight == true;
+            return CustomSingleChildLayout(
+              delegate: _SelectionToolbarLayout(
+                current?.selectionAnchor,
+                (anchor) => _localAnchor(context, anchor),
+              ),
+              child: Material(
+                key: const ValueKey('luma-selection-actions'),
+                color: Theme.of(ctx).colorScheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                elevation: 4,
+                child: Semantics(
+                  label: 'Selection actions',
+                  container: true,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (m.paintError != null)
+                        Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Text(m.paintError!),
+                        ),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (dictionary)
                             TextButton.icon(
-                              icon: const Icon(Icons.highlight),
+                              key: const ValueKey('luma-selection-dictionary'),
+                              icon: const Icon(
+                                Icons.menu_book_outlined,
+                                size: 17,
+                              ),
+                              label: const Text('Dictionary'),
+                              onPressed: () {
+                                if (!m.isActive ||
+                                    current != null &&
+                                        current.selection.trim().isNotEmpty &&
+                                        current.selection
+                                                .replaceAll(RegExp(r'\s+'), ' ')
+                                                .trim() !=
+                                            text)
+                                  return;
+                                unawaited(onDictionary!(text));
+                              },
+                            ),
+                          if (marking) ...[
+                            TextButton.icon(
+                              key: const ValueKey('luma-selection-highlight'),
+                              icon: const Icon(Icons.highlight, size: 17),
                               label: Text(
                                 selected ? 'Remove highlight' : 'Highlight',
                               ),
-                              onPressed: () => _save(
-                                ctx,
-                                m,
-                                t,
-                                highlight: !selected,
-                                color:
-                                    '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}',
-                              ),
+                              onPressed: () {
+                                if (!m.isActive ||
+                                    m.selected?.matches(t) != true)
+                                  return;
+                                unawaited(
+                                  _save(
+                                    ctx,
+                                    m,
+                                    t,
+                                    highlight: !selected,
+                                    color:
+                                        '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}',
+                                  ),
+                                );
+                              },
                             ),
                             TextButton.icon(
-                              icon: const Icon(Icons.edit_note),
+                              key: const ValueKey('luma-selection-note'),
+                              icon: const Icon(Icons.edit_note, size: 17),
                               label: Text(
                                 m.find(t)?.note.isNotEmpty == true
                                     ? 'Edit note'
                                     : 'Note',
                               ),
-                              onPressed: () => _note(ctx, m, t),
-                            ),
-                            IconButton(
-                              tooltip: 'Dismiss selection tools',
-                              icon: const Icon(Icons.close),
-                              onPressed: () => m.select(null),
+                              onPressed: () {
+                                if (m.isActive &&
+                                    m.selected?.matches(t) == true)
+                                  unawaited(_note(ctx, m, t));
+                              },
                             ),
                           ],
-                        ),
-                      ],
-                    ),
+                          IconButton(
+                            key: const ValueKey('luma-selection-dismiss'),
+                            tooltip: 'Dismiss selection tools',
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: () {
+                              if (!m.isActive) return;
+                              if (current == null) {
+                                m.select(null);
+                              } else {
+                                unawaited(current.dismissSelection());
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -215,6 +297,56 @@ class SelectionMarkTools extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Keep the toolbar entirely inside the actual reader pane. Prefer above
+/// the selected range, then below; large/multiline selection and tiny
+/// screens clamp the small controls to visible space.
+class _SelectionToolbarLayout extends SingleChildLayoutDelegate {
+  const _SelectionToolbarLayout(this.anchor, this.localize);
+  final Rect? anchor;
+  final Rect? Function(Rect) localize;
+  static const double pad = 8, gap = 8;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        maxWidth: (constraints.maxWidth - 2 * pad)
+            .clamp(0.0, double.infinity)
+            .toDouble(),
+        maxHeight: (constraints.maxHeight - 2 * pad)
+            .clamp(0.0, double.infinity)
+            .toDouble(),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final edgeX = (size.width - childSize.width - pad)
+        .clamp(pad, double.infinity)
+        .toDouble();
+    final edgeY = (size.height - childSize.height - pad)
+        .clamp(pad, double.infinity)
+        .toDouble();
+    final viewport = Offset.zero & size;
+    final local = anchor == null ? null : localize(anchor!);
+    final target = local?.intersect(viewport);
+    if (target == null || target.isEmpty)
+      return Offset(
+        ((size.width - childSize.width) / 2).clamp(pad, edgeX).toDouble(),
+        edgeY,
+      );
+    final x = (target.center.dx - childSize.width / 2)
+        .clamp(pad, edgeX)
+        .toDouble();
+    final above = target.top - childSize.height - gap;
+    final below = target.bottom + gap;
+    final y = above >= pad ? above : (below <= edgeY ? below : edgeY);
+    return Offset(x, y.clamp(pad, edgeY).toDouble());
+  }
+
+  @override
+  bool shouldRelayout(covariant _SelectionToolbarLayout oldDelegate) =>
+      oldDelegate.anchor != anchor;
 }
 
 Future<void> showReadingMarks(

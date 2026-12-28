@@ -76,6 +76,80 @@ function Close-Owned([Diagnostics.Process]$p){
             if($null -ne $still -and $still.Name -eq $child.Name -and $still.CreationDate -eq $child.CreationDate){Stop-Process -Id $child.ProcessId -Force -ErrorAction Stop}}catch{}
     }
 }
+# Optional wide actual owned-window capture only after the strict final31
+# lifecycle proof. A service desktop may limit size/capture; that cannot be
+# counted as a wide screenshot or invalidate the earlier reading proof.
+function Capture-WideReader([Diagnostics.Process]$p,[string]$png) {
+    $result=[ordered]@{captured=$false;clientWidth=0;clientHeight=0}
+    try {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LumaOwnedWideReader {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out RECT r);
+  [DllImport("user32.dll",SetLastError=true)] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+  static bool Owned(IntPtr h,uint pid) {
+    uint owner; return h!=IntPtr.Zero && GetWindowThreadProcessId(h,out owner)!=0 && owner==pid && IsWindowVisible(h);
+  }
+  public static bool Client(IntPtr h,uint pid,out int width,out int height) {
+    width=0;height=0; RECT c;
+    if(!Owned(h,pid)||!GetClientRect(h,out c))return false;
+    width=c.Right-c.Left;height=c.Bottom-c.Top;
+    return width>0&&height>0&&width<=8192&&height<=8192;
+  }
+  public static bool Resize(IntPtr h,uint pid,int wantedWidth,int wantedHeight) {
+    int cw,ch;RECT r;
+    if(wantedWidth!=1919||wantedHeight!=976||!Client(h,pid,out cw,out ch)||!GetWindowRect(h,out r))return false;
+    int dx=r.Right-r.Left-cw,dy=r.Bottom-r.Top-ch;
+    if(dx<0||dy<0||dx>300||dy>300||!Owned(h,pid))return false;
+    // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER |
+    // SWP_ASYNCWINDOWPOS: no foreground or other-window manipulation.
+    return SetWindowPos(h,IntPtr.Zero,0,0,wantedWidth+dx,wantedHeight+dy,0x4216);
+  }
+}
+'@
+      $p.Refresh()
+      if($p.HasExited -or $p.MainWindowTitle -cne 'Luma Book Reader' -or $p.MainWindowHandle -eq 0){return [pscustomobject]$result}
+      $hwnd=$p.MainWindowHandle
+      [int]$w=0;[int]$h=0
+      if(![LumaOwnedWideReader]::Client($hwnd,[uint32]$p.Id,[ref]$w,[ref]$h)){return [pscustomobject]$result}
+      $result.clientWidth=$w;$result.clientHeight=$h
+      if(![LumaOwnedWideReader]::Resize($hwnd,[uint32]$p.Id,1919,976)){return [pscustomobject]$result}
+      $timer=[Diagnostics.Stopwatch]::StartNew()
+      do {
+        Start-Sleep -Milliseconds 250
+        $p.Refresh()
+        if($p.HasExited -or $p.MainWindowTitle -cne 'Luma Book Reader' -or $p.MainWindowHandle -ne $hwnd){return [pscustomobject]$result}
+        if(![LumaOwnedWideReader]::Client($hwnd,[uint32]$p.Id,[ref]$w,[ref]$h)){return [pscustomobject]$result}
+        $result.clientWidth=$w;$result.clientHeight=$h
+        if($w -ge 1500 -and $h -ge 800){break}
+      }while($timer.Elapsed.TotalSeconds -lt 6)
+      if($w -lt 1500 -or $h -lt 800){return [pscustomobject]$result}
+      # Allow the actual WebView layout to settle; screenshot only this HWND.
+      Start-Sleep -Milliseconds 1200
+      $p.Refresh()
+      if($p.HasExited -or $p.MainWindowTitle -cne 'Luma Book Reader' -or $p.MainWindowHandle -ne $hwnd -or ![LumaOwnedWideReader]::Client($hwnd,[uint32]$p.Id,[ref]$w,[ref]$h) -or $w -lt 1500 -or $h -lt 800){return [pscustomobject]$result}
+      $result.clientWidth=$w;$result.clientHeight=$h
+      & "$PSScriptRoot/capture_window.ps1" -Process $p -Output $png | Out-Host
+      if(!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1000){return [pscustomobject]$result}
+      Add-Type -AssemblyName System.Drawing
+      $image=[Drawing.Image]::FromFile($png)
+      try{$exact=$image.Width -eq $w -and $image.Height -eq $h}finally{$image.Dispose()}
+      $p.Refresh()
+      [int]$afterW=0;[int]$afterH=0
+      if(!$exact -or $p.HasExited -or $p.MainWindowHandle -ne $hwnd -or ![LumaOwnedWideReader]::Client($hwnd,[uint32]$p.Id,[ref]$afterW,[ref]$afterH) -or $afterW -ne $w -or $afterH -ne $h){return [pscustomobject]$result}
+      $result.captured=$true
+    }catch {
+      Write-Warning 'Wide actual owned-window capture unavailable on this hosted display.'
+    }finally {
+      if(!$result.captured -and (Test-Path -LiteralPath $png -PathType Leaf)){Remove-Item -LiteralPath $png -Force -ErrorAction SilentlyContinue}
+    }
+    return [pscustomobject]$result
+}
 try{
     Expand-Archive -LiteralPath $zip -DestinationPath $root
     $app=Join-Path $root 'luma_book_reader_native.exe'
@@ -184,7 +258,21 @@ try{
     $png=Join-Path $out 'Luma-Windows-V6-Actual-Final-Reader.png'
     & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $png
     if(!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1000){throw 'Missing actual v6 final reader screenshot.'}
-    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;historicalOriginalPagePainted=17;previewTarget=$proof.previewTarget;previewCardDidNotMove=$true;previewGoPointerPaintedSaved=$true;previewScreenshotCaptured=$true;loadingScreenshotCaptured=$loadingCaptured;nextWidgetPointerToPaintMs=$proof.nextWidgetPointerToPaintMs;previousWidgetPointerToPaintMs=$proof.previousWidgetPointerToPaintMs;nextWidgetPointerActualRendered=$true;previousWidgetPointerReturnedHistoricalSpread=$true;previousWidgetSpreadCfiSame=$proof.previousWidgetSpreadCfiSame;nextWidgetSourcePage=$proof.nextWidgetSourcePage;previousWidgetSourcePage=$proof.previousWidgetSourcePage;widgetPointerInput='programmatic-flutter-hit-test-not-os-input';sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;freshSurfaceSameCfiPainted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
+    # The resize is deliberately non-user navigation. Any changed sidecar
+    # bytes or final CFI is a real regression, not an optional capture miss.
+    $positionFile=Join-Path $cache 'reader-position-v1.json'
+    $positionHash=(Get-FileHash -LiteralPath $positionFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $widePng=Join-Path $out 'Luma-Windows-V6-Actual-Wide-Reader.png'
+    $wide=Capture-WideReader $process $widePng
+    $afterPosition=Read-BoundedJson $positionFile 16384
+    if((Get-FileHash -LiteralPath $positionFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $positionHash -or
+       $afterPosition.position.page -ne 31 -or $afterPosition.position.pageCount -ne 31 -or
+       $afterPosition.position.cfi -cne $position.position.cfi -or $afterPosition.generation -cne $finalGen){
+      if(Test-Path -LiteralPath $widePng -PathType Leaf){Remove-Item -LiteralPath $widePng -Force}
+      throw 'Wide display resize changed the previously verified exact final reading position.'
+    }
+    Write-Output ("Actual wide owned capture: "+$wide.captured+"; client "+$wide.clientWidth+"x"+$wide.clientHeight+"; saved CFI unchanged")
+    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;historicalOriginalPagePainted=17;previewTarget=$proof.previewTarget;previewCardDidNotMove=$true;previewGoPointerPaintedSaved=$true;previewScreenshotCaptured=$true;loadingScreenshotCaptured=$loadingCaptured;wideScreenshotCaptured=$wide.captured;wideClientWidth=$wide.clientWidth;wideClientHeight=$wide.clientHeight;wideSavedPositionUnchanged=$true;nextWidgetPointerToPaintMs=$proof.nextWidgetPointerToPaintMs;previousWidgetPointerToPaintMs=$proof.previousWidgetPointerToPaintMs;nextWidgetPointerActualRendered=$true;previousWidgetPointerReturnedHistoricalSpread=$true;previousWidgetSpreadCfiSame=$proof.previousWidgetSpreadCfiSame;nextWidgetSourcePage=$proof.nextWidgetSourcePage;previousWidgetSourcePage=$proof.previousWidgetSourcePage;widgetPointerInput='programmatic-flutter-hit-test-not-os-input';sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;freshSurfaceSameCfiPainted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
     $summary|ConvertTo-Json -Compress|Write-Output
     $summary|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-V6-Host-Proof.json') -Encoding UTF8
 }catch{

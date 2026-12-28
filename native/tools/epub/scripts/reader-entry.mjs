@@ -8,6 +8,7 @@ import { nativeRustle } from './native-rustle.mjs';
 import { shouldTurn } from './turn-intent.mjs';
 import { pagePreviewReader } from './page-preview.mjs';
 import {inspectHostedHybridFixture} from './hosted-hybrid-fixture.mjs';
+import {createSelectionBridge} from './selection-bridge.mjs';
 
 const MiB = 1024 * 1024, MAX_FILE = 150 * MiB;
 const sectionPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
@@ -30,7 +31,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (_node,val) => {
 import { validateEpub } from './zip-preflight.mjs';
 import { PositionIntent } from './position-intent.mjs';
 let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
-let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false,hostedNavigationProbe=false,generatedSourcePages=null,lastSourceRange=null,sourcePageMap=null,sourcePageCommand=false,hostedV6Probe=false,lastV6Paint='',lastV6SpreadCfi=null,v6PaintTimer=0;
+let lastPosition=null, loadedSection=false, hostedFixtureProbe=false,hostedNavigationProbe=false,generatedSourcePages=null,lastSourceRange=null,sourcePageMap=null,sourcePageCommand=false,hostedV6Probe=false,lastV6Paint='',lastV6SpreadCfi=null,v6PaintTimer=0;
 const positionIntent=new PositionIntent();
 let tracePhase='not-started';
 function trace(phase){if(!hostedFixtureProbe)return;tracePhase=phase;console.info('LUMA_EPUB_TRACE '+phase);}
@@ -52,6 +53,7 @@ function bindCspTrace(doc){
 let hostedHybridProbe=false,hybridProbeTimer=0,lastHybridProbe='';
 let rawRelocationReason=null, navPaintTimer=0, lastNavPaint='', lastNavSection=null;
 const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
+const selectionBridge=createSelectionBridge({getView:()=>view,isReady:()=>ready,content,emit:payload=>emit('selection',payload)});
 let nav=[],draining=null,revealing=false,markTxn=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
 const reduced=()=>motion.matches||config.reduceMotion===true;
 const zoomed=()=> (window.visualViewport?.scale??1)>1.025;
@@ -227,7 +229,7 @@ const markRenderer=createMarkRenderer(()=>view,()=>({paper:rgba(config.backgroun
 function theme(raw){
   const beforeReduced=reduced(),beforeSound=config.pageTurnSound;
   config=raw&&typeof raw==='object'?raw:{};
-  const key=JSON.stringify(['background','foreground','selection','fontFamily','derivedPdfDefault','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
+  const key=JSON.stringify(['background','foreground','selection','fontFamily','derivedPdfDefault','autoWideRead','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
   const changed=visualKey!==key||themeAppliedView!==view;
   if(config.pageTurnSound===false&&beforeSound!==false)rustle.stop();
   if(reduced()){stopTurn();clearWarm();}
@@ -253,7 +255,10 @@ function theme(raw){
     if(typeof config.margin==='number')view.renderer?.setAttribute('margin',String(bound(config.margin,0,100,26))+'px');
     else view.renderer?.removeAttribute('margin');
     const width=typeof config.measure==='number'?String(bound(config.measure,25,120,68))+'ch':String(bound(config.contentWidth,260,1600,760))+'px';
-    view.renderer?.setAttribute('max-inline-size',width);
+    // Native host opts in only for the default-width Windows derived
+    // edition; preserve the web reader's Foliate default width.
+    if(config.autoWideRead===true)view.renderer?.removeAttribute('max-inline-size');
+    else view.renderer?.setAttribute('max-inline-size',width);
     const extras=[font?'font-family:'+font+'!important;':'',align?'text-align:'+align+'!important;':'',letter!==null?'letter-spacing:'+letter+spacing+'!important;':'',word!==null?'word-spacing:'+word+spacing+'!important;':''].join('');
     view.renderer?.setStyles?.(`html,body{background:${background}!important;color:${foreground}!important}
       body{font-size:${size}px!important;line-height:${line}!important;${extras}}
@@ -265,7 +270,7 @@ function close(){
   clearTimeout(hybridProbeTimer);lastHybridProbe='';hostedHybridProbe=false;
   markTxn=null;revealing=false;markRenderer.close();
   ready=false;clearNavigation();cancelPreview();swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
-  if(selectionTimer)clearTimeout(selectionTimer);
+  selectionBridge.close();
   try{view?.close();}catch{}
   try{book?.destroy?.();}catch{}
   for(const p of sanitizedURLs.values())p.then(URL.revokeObjectURL).catch(()=>{});
@@ -320,20 +325,7 @@ function bindSelection(doc,index){
   markRenderer.bind(doc,index);
   bindMovement(doc);bindTurnGestures(doc,doc);if(doc.documentElement)doc.documentElement.style.touchAction=ready&&!zoomed()?'pan-y pinch-zoom':'';touchPolicy();
   // No authored JS in the book runs. This listener belongs only to the trusted renderer.
-  const selection=()=>{
-    if(selectionTimer)clearTimeout(selectionTimer);
-    selectionTimer=setTimeout(()=>{
-      if(!ready)return;
-      try{
-        const s=doc.getSelection(), text=(s?.toString()||'').trim();
-        if(!text||text.length>4096||!s.rangeCount||s.isCollapsed){emit('selection',{text:'',cfi:null});return;}
-        const cfi=view.getCFI(index,s.getRangeAt(0));
-        if(typeof cfi==='string'&&cfi.startsWith('epubcfi(')&&cfi.endsWith(')')&&cfi.length<=4096)emit('selection',{text,cfi});
-        else emit('selection',{text:'',cfi:null});
-      }catch{emit('selection',{text:'',cfi:null});}
-    },140);
-  };
-  doc.addEventListener('selectionchange',selection);
+  selectionBridge.bind(doc,index);
   doc.addEventListener('contextmenu',e=>{if(e.target?.closest?.('a'))e.preventDefault();});
   // Prevent auxiliary link gestures from triggering any navigation outside the book.
   doc.addEventListener('auxclick',e=>{if(e.target?.closest?.('a'))e.preventDefault();},true);
@@ -472,7 +464,7 @@ function explicitSourcePosition(n,restoreCfi=null){
  }catch{return null;}
 }
 function progress(e){
-  syncSpread();const d=e.detail||{};
+  syncSpread();selectionBridge.reconcile();const d=e.detail||{};
   const cfi=typeof d.cfi==='string'&&d.cfi.startsWith('epubcfi(')&&d.cfi.length<=4096?d.cfi:null;
   const chapter=typeof d.tocItem?.label==='string'?d.tocItem.label.slice(0,512):null;
   const publisherPage=typeof d.pageItem?.label==='string'?d.pageItem.label.slice(0,160):null;
@@ -757,6 +749,7 @@ window.lumaEpub=Object.freeze({
     return markRenderer.setRows(rows);
   },
   revealMark:revealReadingMark,
+  clearSelection(){return selectionBridge.clear();},
   theme,
   command(action,arg,id=null){return requestTurn(action,arg,true,id);},
   previewStart:beginPreview,

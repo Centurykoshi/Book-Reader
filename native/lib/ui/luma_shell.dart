@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -41,6 +42,8 @@ class _LumaShellState extends State<LumaShell> {
   final _libraryScroll = ScrollController();
   final _shortLibraryScroll = ScrollController();
   final _readerKey = GlobalKey();
+  final _readerKeyboardKey = GlobalKey();
+  final _readerKeyboardFocus = FocusNode(debugLabel: 'Reading keyboard');
   final _previewTriggerFocus = FocusNode(debugLabel: 'Page preview trigger');
   LumaUiSnapshot? _pagePreviewFor;
   bool _sidebar = true, _mobileReader = false;
@@ -77,6 +80,7 @@ class _LumaShellState extends State<LumaShell> {
     }
     widget.changes.addListener(_observeExternalReader);
     _searchFocus.addListener(_searchFocusChanged);
+    _requestReaderKeyboard(initial);
   }
 
   void _searchFocusChanged() {
@@ -143,6 +147,84 @@ class _LumaShellState extends State<LumaShell> {
     }
   }
 
+  // Windows InAppWebView is a texture-backed Flutter Focus subtree. The
+  // pinned plugin forwards pointer input but not hardware key events to its
+  // WebView DOM; route these two keys through the same guarded actions as
+  // the real footer buttons. Other platforms retain their DOM key path.
+  bool get _windowsReaderKeys =>
+      defaultTargetPlatform == TargetPlatform.windows;
+
+  bool _focusedEditor() {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused == null || !focused.mounted) return false;
+    bool isEditor(Widget w) => w is EditableText || w is TextField || w is Slider;
+    if (isEditor(focused.widget)) return true;
+    var editing = false;
+    focused.visitAncestorElements((element) {
+      if (isEditor(element.widget)) {
+        editing = true;
+        return false;
+      }
+      return true;
+    });
+    return editing;
+  }
+
+  bool _readerKeyboardAvailable(LumaUiSnapshot s) =>
+      _windowsReaderKeys &&
+      s.selectedBookId != null &&
+      s.readerScope != null &&
+      !s.loading &&
+      s.error == null &&
+      !s.preparingReadingCopy &&
+      !_editionBusy &&
+      !s.inkActive &&
+      (_compactLayout ? _mobileReader : true) &&
+      _pagePreviewFor == null &&
+      ModalRoute.isCurrentOf(context) == true;
+
+  void _requestReaderKeyboard(LumaUiSnapshot before) {
+    if (!_windowsReaderKeys || before.selectedBookId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_sameReader(before)) return;
+      final now = widget.read();
+      if (!_readerKeyboardAvailable(now) ||
+          _readerKeyboardFocus.hasFocus ||
+          (!_compactLayout && _sidebar) ||
+          _focusedEditor()) return;
+      _readerKeyboardFocus.requestFocus();
+    });
+  }
+
+  KeyEventResult _readerKeyboardEvent(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight) return KeyEventResult.ignored;
+    final now = widget.read(), keyboard = HardwareKeyboard.instance;
+    if (!_readerKeyboardAvailable(now) ||
+        !_readerKeyboardFocus.hasFocus ||
+        now.hasReaderSelection ||
+        _focusedEditor() ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed) return KeyEventResult.ignored;
+    // Key-up, auto-repeat and synthesized resynchronization must not queue
+    // a second page turn. Each deliberate unmodified key down can turn once.
+    if (event is KeyDownEvent && !event.synthesized) {
+      // Match the physical order of the native Previous/Next controls,
+      // including an RTL shell. Foliate itself resolves logical turns.
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      final previous = (key == LogicalKeyboardKey.arrowLeft) != rtl;
+      if (previous && now.canPrev) {
+        widget.actions.previous?.call();
+      } else if (!previous && now.canNext) {
+        widget.actions.next?.call();
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
   void _readerOpened(int sidebarIntent) {
     _searchFocus.unfocus();
     setState(() {
@@ -157,6 +239,7 @@ class _LumaShellState extends State<LumaShell> {
         if (_sidebarIntent == sidebarIntent) _sidebar = false;
       }
     });
+    _requestReaderKeyboard(widget.read());
   }
 
   bool _opening = false;
@@ -167,6 +250,7 @@ class _LumaShellState extends State<LumaShell> {
     _searchFocus.removeListener(_searchFocusChanged);
     _searchFocus.dispose();
     _previewTriggerFocus.dispose();
+    _readerKeyboardFocus.dispose();
     _search.dispose();
     _libraryScroll.dispose();
     _shortLibraryScroll.dispose();
@@ -575,14 +659,6 @@ class _LumaShellState extends State<LumaShell> {
         onPressed: c.notes ? a.notes : null,
       ),
       _appearanceButton(context, s, p, iconOnly),
-      _tool(
-        label: 'Pen / ink',
-        icon: Icons.draw_outlined,
-        palette: p,
-        compact: iconOnly,
-        active: s.inkActive,
-        onPressed: c.ink ? a.ink : null,
-      ),
       if (c.pdfZoom)
         _tool(
           label: 'Page zoom',
@@ -1670,7 +1746,17 @@ class _LumaShellState extends State<LumaShell> {
           excluding: previewVisible,
           child: IgnorePointer(
             ignoring: previewVisible,
-            child: ExcludeSemantics(excluding: previewVisible, child: reader),
+            child: ExcludeSemantics(
+              excluding: previewVisible,
+              child: Focus(
+                key: _readerKeyboardKey,
+                focusNode: _readerKeyboardFocus,
+                canRequestFocus: _windowsReaderKeys && s.selectedBookId != null,
+                skipTraversal: true,
+                onKeyEvent: _windowsReaderKeys ? _readerKeyboardEvent : null,
+                child: reader,
+              ),
+            ),
           ),
         ),
         if (previewVisible)

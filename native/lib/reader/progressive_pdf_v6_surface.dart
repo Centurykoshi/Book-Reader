@@ -28,6 +28,7 @@ import '../ui/luma_conversion_loading.dart';
 import '../platform/hosted_reader_pointer_probe.dart';
 import '../platform/hosted_hybrid_reader_probe.dart';
 import 'epub_surface.dart';
+import 'epub_viewport.dart';
 
 const nativePdfV6Variant = 'reflow-$pdfV6Revision';
 
@@ -1071,9 +1072,23 @@ class _NativeProgressivePdfV6SurfaceState
   @override
   Widget build(BuildContext context) {
     final store = _store, display = _display;
+    final quietFinal = redundantFinalConversionStatus(
+      displayFinal: display?.isFinal == true,
+      sameGeneration:
+          display != null && _latest?.generation == display.generation,
+      readerReady: _readerReady,
+      converting: _converting,
+      paused: _paused,
+      readerFailed: _readerFailed,
+      unaccepted: _unaccepted != null,
+      total: display?.output.total,
+      status: _status,
+    );
     return Column(
       children: [
-        if (display != null || (!(_converting || store == null))) _statusBar(),
+        if (!quietFinal &&
+            (display != null || (!(_converting || store == null))))
+          _statusBar(),
         Expanded(
           child: Stack(
             fit: StackFit.expand,

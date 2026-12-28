@@ -1,3 +1,5 @@
+import 'dart:ui' show Rect;
+
 import 'package:flutter/foundation.dart';
 
 import 'book.dart';
@@ -8,6 +10,12 @@ abstract interface class ReaderNavigation {
   Future<void> previous();
   Future<void> next();
   Future<void> seek(double fraction);
+}
+
+/// Optional real renderer selection dismissal; other renderers keep their
+/// existing local selection behavior.
+abstract interface class ReaderSelectionNavigation implements ReaderNavigation {
+  Future<void> clearSelection();
 }
 
 /// Optional capabilities supplied by the active EPUB renderer. Unlike the
@@ -43,17 +51,47 @@ class ReaderSession extends ChangeNotifier {
   bool? get canGoNext => _epubNavigation?.canGoNext;
   String? _error;
   String _selection = '';
+  Rect? _selectionAnchor;
   String get selection => _selection;
-  void setSelection(String text) {
-    if (_disposed || text == _selection) return;
+  Rect? get selectionAnchor => _selectionAnchor;
+  bool isNavigationCurrent(ReaderNavigation source) =>
+      !_disposed && identical(_navigation, source);
+  void setSelection(String text, {Rect? anchor, ReaderNavigation? source}) {
+    if (_disposed || (source != null && !isNavigationCurrent(source))) return;
+    final safe =
+        text.trim().isEmpty || anchor?.isFinite != true || anchor!.isEmpty
+        ? null
+        : anchor;
+    if (text == _selection && safe == _selectionAnchor) return;
     _selection = text;
+    _selectionAnchor = safe;
     notifyListeners();
+  }
+
+  Future<void> dismissSelection() async {
+    if (_disposed) return;
+    final active = _navigation;
+    setSelection('');
+    marks?.select(null);
+    if (active is ReaderSelectionNavigation && isNavigationCurrent(active)) {
+      try {
+        await active.clearSelection();
+      } catch (_) {
+        // The local toolbar is already dismissed; actual selection events
+        // remain scoped to the current renderer.
+      }
+    }
   }
 
   String? get error => _error;
   bool _disposed = false;
   void attach(ReaderNavigation navigation) {
     if (_disposed) return;
+    if (!identical(_navigation, navigation)) {
+      _selection = '';
+      _selectionAnchor = null;
+      marks?.select(null);
+    }
     _navigation = navigation;
     notifyListeners();
   }
@@ -68,6 +106,9 @@ class ReaderSession extends ChangeNotifier {
   void detach(ReaderNavigation navigation) {
     if (_disposed || !identical(_navigation, navigation)) return;
     _navigation = null;
+    _selection = '';
+    _selectionAnchor = null;
+    marks?.select(null);
     notifyListeners();
   }
 

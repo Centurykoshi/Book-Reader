@@ -1540,6 +1540,7 @@ class NativeReaderController extends ChangeNotifier {
           ? 'Page ${pos!.page}${pos.pageCount != null ? ' / ${pos.pageCount}' : ''}'
           : (pos?.chapter ??
                 (nav ? '${((pos?.fraction ?? 0) * 100).round()}%' : '')),
+      hasReaderSelection: s?.selection.trim().isNotEmpty == true,
       canPrev: _canGoPrevious(s),
       canNext: _canGoNext(s),
       visual: visual,

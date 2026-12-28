@@ -15,7 +15,9 @@ import '../core/pdf_progressive_edition.dart';
 import '../core/reader_session.dart';
 import '../marks/local_marks.dart';
 import '../platform/hosted_hybrid_reader_probe.dart';
+import '../platform/hosted_reader_keyboard_probe.dart';
 import '../ui/luma_ui_contract.dart';
+import 'epub_viewport.dart';
 
 /// Windows InAppWebView 0.6.0 creates separate public controller wrappers
 /// for onWebViewCreated and onLoadStop. Only their underlying platform
@@ -25,6 +27,37 @@ bool sameNativeEpubController(
   InAppWebViewController callback,
   InAppWebViewController? registered,
 ) => registered != null && identical(callback.platform, registered.platform);
+
+/// Only accept the trusted renderer's visible CSS-pixel rectangle. Convert
+/// to the real platform view's logical dimensions; stale resize/aspect or
+/// arbitrary out-of-viewport coordinates cannot place an app action menu.
+@visibleForTesting
+Rect? nativeEpubSelectionLocalRect(Object? value, Size size) {
+  const keys = {
+    'left', 'top', 'width', 'height', 'viewportWidth', 'viewportHeight',
+  };
+  if (value is! Map || value.length != keys.length ||
+      !value.keys.every(keys.contains) || !size.isFinite ||
+      size.width <= 0 || size.height <= 0) return null;
+  double? number(String key) {
+    final raw = value[key];
+    return raw is num && raw.isFinite ? raw.toDouble() : null;
+  }
+  final left = number('left'), top = number('top'),
+      width = number('width'), height = number('height'),
+      vw = number('viewportWidth'), vh = number('viewportHeight');
+  if (left == null || top == null || width == null || height == null ||
+      vw == null || vh == null || vw < 1 || vh < 1 ||
+      vw > 32768 || vh > 32768 || left < 0 || top < 0 ||
+      width < .5 || height < .5 || left + width > vw + 1 ||
+      top + height > vh + 1) return null;
+  final sx = size.width / vw, sy = size.height / vh;
+  if (!sx.isFinite || !sy.isFinite || sx < .25 || sy < .25 ||
+      sx > 4 || sy > 4 || (sx / sy - 1).abs() > .05) return null;
+  final rect = Rect.fromLTRB(left * sx, top * sy,
+    min(vw, left + width) * sx, min(vh, top + height) * sy);
+  return rect.isFinite && !rect.isEmpty ? rect : null;
+}
 
 /// A derived EPUB is a renderer input, never a second library book.
 class DerivedEpubSource {
@@ -111,33 +144,84 @@ class NativeEpubSurface extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => _EpubContent(
-    key: derivedSource == null
-        ? ObjectKey(session)
-        : ValueKey((
-            session,
-            derivedSource!.sourceId,
-            derivedSource!.revision,
-            derivedSource!.file.path,
-            derivedSource!.bytes,
-          )),
-    book: book,
-    appearance: appearance,
-    session: session,
-    derivedSource: derivedSource,
-    initialPosition: initialPosition,
-    onPosition: onPosition,
-    onSelection: onSelection,
-    onFailure: onFailure,
-    onUnavailableSourcePage: onUnavailableSourcePage,
-    onNavigationAvailability: onNavigationAvailability,
-    navigationAllowed: navigationAllowed,
-    onHostedV6Paint: onHostedV6Paint,
-    onHostedHybridPaint: onHostedHybridPaint,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final layout = NativeEpubViewport.resolve(
+        available: bounds.maxWidth,
+        windows: Platform.isWindows,
+        verifiedDerivedReflow: derivedSource?.sourceAnchored == true,
+        appearance: appearance,
+      );
+      final gutter = bounds.maxWidth.isFinite
+          ? max(0.0, (bounds.maxWidth - layout.width) / 2)
+          : 0.0;
+      Widget paperGutter() => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: () {
+          if (session.selection.isNotEmpty || session.marks?.selected != null) {
+            unawaited(session.dismissSelection());
+          }
+        },
+        child: const SizedBox.expand(),
+      );
+      return ColoredBox(
+        color: appearance.background,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+          Align(
+            alignment: Alignment.center,
+            child: SizedBox(
+              key: const ValueKey('luma-epub-webview-bounds'),
+              width: layout.width.isFinite ? layout.width : null,
+              height: bounds.hasBoundedHeight ? bounds.maxHeight : null,
+              child: _EpubContent(
+                key: derivedSource == null
+                    ? ObjectKey(session)
+                    : ValueKey((
+                        session,
+                        derivedSource!.sourceId,
+                        derivedSource!.revision,
+                        derivedSource!.file.path,
+                        derivedSource!.bytes,
+                      )),
+                book: book,
+                appearance: appearance,
+                session: session,
+                derivedSource: derivedSource,
+                initialPosition: initialPosition,
+                onPosition: onPosition,
+                onSelection: onSelection,
+                onFailure: onFailure,
+                onUnavailableSourcePage: onUnavailableSourcePage,
+                onNavigationAvailability: onNavigationAvailability,
+                navigationAllowed: navigationAllowed,
+                onHostedV6Paint: onHostedV6Paint,
+                onHostedHybridPaint: onHostedHybridPaint,
+                wideDefaultLayout: layout.wideDefault,
+              ),
+            ),
+          ),
+            // The outer Flutter paper is not WebView texture; a gutter tap may
+            // dismiss a real selection, but never invents text or a page turn.
+            Positioned(
+              left: 0, top: 0, bottom: 0, width: gutter,
+              child: paperGutter(),
+            ),
+            Positioned(
+              right: 0, top: 0, bottom: 0, width: gutter,
+              child: paperGutter(),
+            ),
+          ],
+        ),
+      );
+    },
   );
 }
 
 class _EpubContent extends StatefulWidget {
+  final bool wideDefaultLayout;
   final NativeBook book;
   final ReaderAppearance appearance;
   final ReaderSession session;
@@ -154,6 +238,7 @@ class _EpubContent extends StatefulWidget {
 
   const _EpubContent({
     super.key,
+    required this.wideDefaultLayout,
     required this.book,
     required this.appearance,
     required this.session,
@@ -174,7 +259,7 @@ class _EpubContent extends StatefulWidget {
 }
 
 class _EpubContentState extends State<_EpubContent>
-    implements ReaderNavigation, ReaderPagePreviewNavigation {
+    implements ReaderNavigation, ReaderPagePreviewNavigation, ReaderSelectionNavigation {
   static const _asset = 'assets/epub/reader.html';
   static const _max = 150 * 1024 * 1024;
   static const _chunk = 192 * 1024;
@@ -348,6 +433,7 @@ class _EpubContentState extends State<_EpubContent>
   static const _navRaw =
       'e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443';
   String? _navPhase;
+  HostedReaderKeyboardProbe? _hostedKeys;
   File? _navReceipt;
   int _navCount = 0;
   bool _v6SmokeFixture = false, _hybridSmokeFixture = false;
@@ -516,6 +602,11 @@ class _EpubContentState extends State<_EpubContent>
       await receipt.create(exclusive: true);
       _navPhase = phase;
       _navReceipt = receipt;
+      _hostedKeys = HostedReaderKeyboardProbe.prepare(
+        widget.session, raw,
+        () => mounted && !_failed && _navPhase == 'first',
+        _recordNav,
+      );
     } catch (_) {
       // A stale or unavailable diagnostic file cannot affect ordinary reads.
     }
@@ -777,6 +868,19 @@ class _EpubContentState extends State<_EpubContent>
       ? x
       : '';
 
+  Rect? _selectionAnchor(Object? value) {
+    if (!mounted || !widget.session.isNavigationCurrent(this)) return null;
+    final render = context.findRenderObject();
+    if (render is! RenderBox || !render.attached || !render.hasSize) return null;
+    final local = nativeEpubSelectionLocalRect(value, render.size);
+    if (local == null) return null;
+    final start = render.localToGlobal(local.topLeft),
+        end = render.localToGlobal(local.bottomRight);
+    if (!start.isFinite || !end.isFinite) return null;
+    final global = Rect.fromPoints(start, end);
+    return global.isFinite && !global.isEmpty ? global : null;
+  }
+
   void _setFailure(String message) {
     if (!mounted || _failed) return;
     _trace('native-failure');
@@ -785,9 +889,11 @@ class _EpubContentState extends State<_EpubContent>
     _cancelPreview();
     _cancelCommands();
     _deadline?.cancel();
+    if (widget.session.isNavigationCurrent(this)) {
+      widget.session.setSelection('', source: this);
+      widget.session.marks?.select(null);
+    }
     widget.session.detach(this);
-    widget.session.setSelection('');
-    widget.session.marks?.select(null);
     _cancelMarkReveal();
     if (widget.session.marks?.reveal == _revealMark)
       widget.session.marks?.reveal = null;
@@ -971,6 +1077,7 @@ class _EpubContentState extends State<_EpubContent>
             'chapter': chapter,
             'cfiSha256': _navCfiDigest(cfi),
           });
+          _hostedKeys?.painted(chapter, cfi);
         }
         break;
       case 'fixtureTurnSound':
@@ -997,10 +1104,10 @@ class _EpubContentState extends State<_EpubContent>
         }
         break;
       case 'selection':
-        if (!_ready) return;
+        if (!_ready || !widget.session.isNavigationCurrent(this)) return;
         if (e['text'] is! String || (e['text'] as String).length > 4096) {
           widget.session.marks?.select(null);
-          widget.session.setSelection('');
+          widget.session.setSelection('', source: this);
           widget.onSelection?.call('', null);
           return;
         }
@@ -1021,7 +1128,10 @@ class _EpubContentState extends State<_EpubContent>
             marks.select(null);
           }
         }
-        widget.session.setSelection(text);
+        widget.session.setSelection(text,
+          anchor: text.trim().isEmpty ? null : _selectionAnchor(e['rect']),
+          source: this,
+        );
         widget.onSelection?.call(text, cfi.isEmpty ? null : cfi);
         break;
       case 'error':
@@ -1169,6 +1279,21 @@ class _EpubContentState extends State<_EpubContent>
   }
 
   @override
+  Future<void> clearSelection() async {
+    final c = _controller;
+    if (!mounted || !_ready || _failed || c == null ||
+        !widget.session.isNavigationCurrent(this)) return;
+    try {
+      await c.evaluateJavascript(
+        source: 'typeof window.lumaEpub.clearSelection === "function" && window.lumaEpub.clearSelection()',
+      );
+    } catch (_) {
+      // The Flutter action menu has already dismissed locally. An old
+      // WebView or a failed clear must not resurrect stale selected text.
+    }
+  }
+
+  @override
   Future<void> previous() async { await _command('prev'); }
   @override
   Future<void> next() async { await _command('next'); }
@@ -1192,6 +1317,7 @@ class _EpubContentState extends State<_EpubContent>
     ...widget.appearance.toJson(),
     'reduceMotion': _reduceMotion,
     'derivedPdfDefault': widget.derivedSource != null,
+    'autoWideRead': widget.wideDefaultLayout,
     'hostedV6Fixture': _v6SmokeFixture,
     'hostedHybridFixture': _hybridSmokeFixture,
   };
@@ -1226,8 +1352,9 @@ class _EpubContentState extends State<_EpubContent>
       widget.session.marks?.reveal = _revealMark;
       _paintMarks();
     }
-    if (jsonEncode(oldWidget.appearance.toJson()) !=
-        jsonEncode(widget.appearance.toJson()))
+    if (oldWidget.wideDefaultLayout != widget.wideDefaultLayout ||
+        jsonEncode(oldWidget.appearance.toJson()) !=
+            jsonEncode(widget.appearance.toJson()))
       _sendTheme();
   }
 
@@ -1240,7 +1367,10 @@ class _EpubContentState extends State<_EpubContent>
     widget.session.marks?.removeListener(_paintMarks);
     if (widget.session.marks?.reveal == _revealMark)
       widget.session.marks?.reveal = null;
-    widget.session.marks?.select(null);
+    if (widget.session.isNavigationCurrent(this)) {
+      widget.session.setSelection('', source: this);
+      widget.session.marks?.select(null);
+    }
     widget.session.detach(this);
     final c = _controller;
     if (c != null && _started)

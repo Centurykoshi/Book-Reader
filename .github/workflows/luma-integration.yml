@@ -1,5 +1,5 @@
 # Isolated native dual-edition correction. No deployment, Android build or user content.
-name: Luma native Windows dual-edition reader proof
+name: Luma native Windows dual-edition reader and keyboard proof
 on:
   push:
     branches: [native/windows-reader-controls-20261228]
@@ -18,16 +18,17 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 7
       - name: Verify exact isolated source ancestry
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c3039337933876655a25137e1eab91518254e843
-          test "$(git rev-parse HEAD^^)" = a41801556f0f116d80f4df81cdce5da011883108
-          test "$(git rev-parse HEAD^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
+          test "$(git rev-parse HEAD^)" = 95d6277933bfc05365a44d318aded2230c7705f7
+          test "$(git rev-parse HEAD^^)" = c3039337933876655a25137e1eab91518254e843
+          test "$(git rev-parse HEAD^^^)" = a41801556f0f116d80f4df81cdce5da011883108
+          test "$(git rev-parse HEAD^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
+          test "$(git rev-parse HEAD^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
+          test "$(git rev-parse HEAD^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
       - name: Rebuild combined reader from locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -89,7 +90,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 6
+          fetch-depth: 7
       - name: Fetch exact version-pinned Flutter SDK
         shell: pwsh
         run: |
@@ -133,7 +134,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dart test/native_v6_portable_sync_smoke.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart
+          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart test/native_windows_reader_keyboard_test.dart test/native_epub_selection_geometry_test.dart test/native_reader_wide_selection_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true test/native_pdf_hybrid_policy_test.dart test/native_pdf_hybrid_bridge_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -186,6 +187,7 @@ jobs:
           path: |
             native/dist/windows/Luma-Windows-V6-Host-Failure.png
             native/dist/windows/Luma-Windows-V6-Actual-Final-Reader.png
+            native/dist/windows/Luma-Windows-V6-Actual-Wide-Reader.png
             native/dist/windows/Luma-Windows-V6-Actual-Page-Preview.png
             native/dist/windows/Luma-Windows-V6-Actual-Conversion-Loading.png
             native/dist/windows/Luma-Windows-V6-Host-Proof.json
@@ -203,6 +205,7 @@ jobs:
             native/dist/windows/Luma-Book-Reader-Windows-x64.zip
             native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
             native/dist/windows/Luma-Windows-V6-Actual-Final-Reader.png
+            native/dist/windows/Luma-Windows-V6-Actual-Wide-Reader.png
             native/dist/windows/Luma-Windows-V6-Actual-Page-Preview.png
             native/dist/windows/Luma-Windows-V6-Actual-Conversion-Loading.png
             native/dist/windows/Luma-Windows-V6-Host-Proof.json
@@ -213,3 +216,43 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+
+  windows-keyboard:
+    needs: windows-v6
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-reader-controls-20261228' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Retrieve exact verified same-binary Windows package only (no rebuild)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: Luma-Windows-Dual-Edition-Build-Unreleased
+          path: native/dist/windows
+      - name: Actual owned-window reader keyboard proof on fresh synthetic guest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='native/dist/windows/Luma-Book-Reader-Windows-x64.zip'
+          $receipt=(Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()
+          $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($receipt -cne "$hash  Luma-Book-Reader-Windows-x64.zip") { throw 'Exact dual package checksum mismatch' }
+          & ./native/platform/windows/smoke_reader_keyboard.ps1 -BundleZip $zip -Fixture ./native/test/fixtures/native_sample/original/little-window.epub
+          foreach ($name in @('Luma-Windows-Keyboard-Actual-Right.png','Luma-Windows-Keyboard-Actual-Left.png','Luma-Windows-Keyboard-Actual-Proof.json')) {
+            $file=Join-Path 'native/dist/windows' $name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual keyboard host proof: $name" }
+          }
+      - name: Upload only actual synthetic keyboard screenshots and proof
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Luma-Windows-Keyboard-Actual-Proof
+          path: |
+            native/dist/windows/Luma-Windows-Keyboard-Actual-Right.png
+            native/dist/windows/Luma-Windows-Keyboard-Actual-Left.png
+            native/dist/windows/Luma-Windows-Keyboard-Actual-Proof.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

@@ -308,6 +308,7 @@ class LumaUiSnapshot {
     this.customHighlightColor,
     this.pdfZoom = 1,
     this.inkActive = false,
+    this.hasReaderSelection = false,
     this.signedIn = false,
     this.syncStatus = '',
     this.accountView = const LumaAccountView(),
@@ -325,6 +326,7 @@ class LumaUiSnapshot {
   // Opaque generation identifiers from the native controller, not user IDs.
   final Object? accountScope, readerScope;
   final bool loading, canPrev, canNext, inkActive, signedIn;
+  final bool hasReaderSelection;
   final double? progress;
   final double pdfZoom;
   final LumaAccountView accountView;
