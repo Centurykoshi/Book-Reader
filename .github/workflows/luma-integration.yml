@@ -36,7 +36,6 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
-          node ../pdf_conversion_v7/prepare.mjs
       - name: Generate synthetic fixtures and prove current original web converter parity offline
         working-directory: native/tools/pdf_conversion_v6
         shell: bash
@@ -71,7 +70,6 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
-          node ../pdf_conversion_v7/prepare.mjs
       - name: Generate synthetic fixtures and prove current original web converter parity offline
         working-directory: native/tools/pdf_conversion_v6
         shell: bash
@@ -96,15 +94,6 @@ jobs:
           npm ci --ignore-scripts
           LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/v6-source-reader-ready.mjs native/tools/pdf_conversion_v6/tests/output/long31.pdf.checkpoint-30.epub native/tools/pdf_conversion_v6/tests/output/long31.pdf.resumed.epub native/tools/pdf_conversion_v6/tests/fixtures/long31.pdf
           LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/navigation-reader-ready.mjs
-      - name: Check v7 scan corpus and revision rejection
-        working-directory: native/tools/pdf_conversion_v7
-        run: |
-          py="$RUNNER_TEMP/luma-v6-test-venv/bin/python"
-          "$py" -m pip install numpy
-          "$py" tests/generate.py
-          "$py" tests/heldout.py
-          "$py" tests/scan_pdf.py
-          LUMA_CHROMIUM=/usr/bin/google-chrome node tests/proof.mjs
   windows-v6:
     needs: converter-proof
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/reader-integration-20261228' && github.event.repository.private == false
@@ -135,7 +124,6 @@ jobs:
           npm ci --ignore-scripts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
-          node ../pdf_conversion_v7/prepare.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retrieve only the exact synthetic long31 source
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -162,7 +150,7 @@ jobs:
           & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native -V6Preview
           python ./native/tools/verify_reader_assets.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python ./native/tools/pdf_conversion_v7/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+          python ./native/tools/pdf_conversion_v6/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Actual fresh native 30 to 31 source-page lifecycle proof
         shell: pwsh
@@ -212,7 +200,6 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
-          node ../pdf_conversion_v7/prepare.mjs
       - name: Fetch exact official Flutter SDK
         shell: bash
         run: |
@@ -258,7 +245,7 @@ jobs:
           test -x "$aapt" && test -x "$signer"
           python3 platform/android/offline_preview.py verify "$apk" --aapt "$aapt"
           python3 tools/verify_reader_assets.py "$apk" --android
-          python3 tools/pdf_conversion_v7/verify_bundle.py "$apk" --android
+          python3 tools/pdf_conversion_v6/verify_bundle.py "$apk" --android
           "$signer" verify --verbose --print-certs "$apk"
           mkdir -p dist/android
           cp "$apk" dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk
