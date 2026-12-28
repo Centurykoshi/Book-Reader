@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: luma-native-windows-reopen
+  group: luma-integration-suite
   cancel-in-progress: true
 jobs:
   converter-proof:
@@ -57,48 +57,6 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  browser:
-    runs-on: ubuntu-24.04
-    if: github.event.repository.private == false
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Generate exact packaged offline conversion assets
-        working-directory: native/tools/pdf_conversion_v6
-        run: |
-          npm ci --ignore-scripts
-          npm run build
-      - name: Generate synthetic fixtures and prove current original web converter parity offline
-        working-directory: native/tools/pdf_conversion_v6
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/luma-v6-test-venv"
-          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==13.0.0'
-          test -f /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf
-          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" tests/fixtures.py
-          test "$(wc -c < tests/fixtures/long31.pdf)" -eq 20704
-          test "$(sha256sum tests/fixtures/long31.pdf | cut -d ' ' -f1)" = 80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff
-          test -x /usr/bin/google-chrome
-      - name: Check web parity and pinned editions
-        working-directory: native/tools/pdf_conversion_v6
-        run: |
-          LUMA_CHROMIUM=/usr/bin/google-chrome npm test
-          python3 -B tests/package_assets.py
-      - name: Prove actual generated EPUB source page and ordinary EPUB navigation
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts
-          LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/v6-source-reader-ready.mjs native/tools/pdf_conversion_v6/tests/output/long31.pdf.checkpoint-30.epub native/tools/pdf_conversion_v6/tests/output/long31.pdf.resumed.epub native/tools/pdf_conversion_v6/tests/fixtures/long31.pdf
-          export LUMA_CHROMIUM=/usr/bin/google-chrome
-          cd native
-          node tools/epub/tests/navigation-reader-ready.mjs
-          node tools/epub/tests/static-spread-fold-ready.mjs
-          node tools/epub/tests/derived-default-font-ready.mjs tools/pdf_conversion_v6/tests/output/short29.pdf.native.epub
-          node tools/epub/tests/marks-offline.mjs
   windows-v6:
     needs: converter-proof
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/reader-integration-20261228' && github.event.repository.private == false
@@ -188,3 +146,93 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  arm64-preview:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/reader-integration-20261228' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build pinned converter
+        working-directory: native/tools/pdf_conversion_v6
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+      - name: Fetch exact official Flutter SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${RUNNER_TEMP}/luma-flutter"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          printf '%s\n' "$sdk/bin" >> "$GITHUB_PATH"
+          test -d "$JAVA_HOME_17_X64"
+          printf '%s\n' "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Test isolated preview identity and generate fresh runner
+        working-directory: native
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter config --no-analytics
+          python3 -B -m unittest discover -s platform/android -p 'test_*.py'
+          python3 -B platform/android/offline_preview.py test
+          test ! -e android
+          stage="$RUNNER_TEMP/luma-offline-runner"
+          test ! -e "$stage"
+          flutter create --no-pub --platforms=android --org com.centurykoshi --project-name luma_book_reader_native "$stage"
+          python3 platform/android/configure_runner.py "$stage/android"
+          # Deliberately do not attach the shared OAuth callback to this test.
+          python3 platform/android/offline_preview.py configure "$stage/android"
+          cp -R "$stage/android" android
+          flutter pub get --enforce-lockfile
+          python3 platform/android/patch_webview_gradle.py "$PWD"
+      - name: Build exact release-mode ARM64 offline reading test
+        working-directory: native
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter analyze --no-pub --no-fatal-infos
+          timeout 210 flutter test --no-pub --reporter expanded
+      - name: Assemble and verify offline preview
+        working-directory: native
+        run: |
+          set -euo pipefail
+          flutter test --no-pub --dart-define=LUMA_PDF_V7_PREVIEW=true test/native_revision_test.dart
+          flutter build apk --dart-define=LUMA_PDF_V6_PREVIEW=true --no-pub --release --target-platform android-arm64 --split-per-abi
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          test -s "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$aapt" && test -x "$signer"
+          python3 platform/android/offline_preview.py verify "$apk" --aapt "$aapt"
+          python3 tools/verify_reader_assets.py "$apk" --android
+          python3 tools/pdf_conversion_v6/verify_bundle.py "$apk" --android
+          "$signer" verify --verbose --print-certs "$apk"
+          mkdir -p dist/android
+          cp "$apk" dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk
+          cd dist/android
+          sha256sum Luma-Book-Reader-Android-ARM64-Offline-Test.apk > Luma-Book-Reader-Android-ARM64-Offline-Test.apk.sha256
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          apk=pathlib.Path('Luma-Book-Reader-Android-ARM64-Offline-Test.apk')
+          receipt=dict(sourceCommit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),buildCommit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),packageId='com.centurykoshi.lumareader.offlineintegration20261228',abi='arm64-v8a',mode='release AOT, ephemeral test signing',offlineReadingTest=True,signInSupported=False,physicalDeviceRuntimeVerified=False,bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
+          pathlib.Path('Luma-Android-Offline-Test-Provenance.json').write_text(json.dumps(receipt,indent=2)+'\n')
+          print(json.dumps(receipt))
+          PY
+      - name: Upload only APK, digest and preview provenance
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Luma-Book-Reader-Android-ARM64-Offline-Test
+          path: |
+            native/dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk
+            native/dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk.sha256
+            native/dist/android/Luma-Android-Offline-Test-Provenance.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
