@@ -20,7 +20,44 @@ $preference=Join-Path $base 'paper-turn-style-v1.json'
 $phase='first'
 $trace="$local.paper-$phase.jsonl"
 $process=$null
+$clientAnimationBefore=$null
+$clientAnimationChanged=$false
+$proofSucceeded=$false
 
+# Windows accessibility setting diagnostics in this disposable hosted desktop only.
+# The production app still respects OS and CSS reduced-motion unchanged.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LumaDisposableRunnerMotion {
+ [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
+ static extern bool Get(uint action,uint uiParam,out int value,uint flags);
+ [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", SetLastError=true)]
+ static extern bool Set(uint action,uint uiParam,IntPtr value,uint flags);
+ public static bool Read(uint action) {
+  int value;
+  if(!Get(action,0,out value,0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+  return value!=0;
+ }
+ public static void SetClientAnimation(bool enabled) {
+  // Only transient current-session client area animation, no profile write.
+  // Broadcast WM_SETTINGCHANGE so the fresh app will observe the real setting.
+  if(!Set(0x1043,0,new IntPtr(enabled?1:0),2))
+    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+ }
+}
+'@
+function Read-Motion {
+  return [ordered]@{
+    clientAreaAnimation=[LumaDisposableRunnerMotion]::Read(0x1042)
+    uiEffects=[LumaDisposableRunnerMotion]::Read(0x103e)
+  }
+}
+function Write-MotionReceipt([object]$before,[object]$after,[bool]$changed){
+  [ordered]@{before=$before;effective=$after;changedTemporaryHostedClientAnimation=$changed;productionOverride=$false} |
+    ConvertTo-Json -Depth 4 |
+    Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-Smooth-Host-Motion.json') -Encoding UTF8
+}
 function Events {
     if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
     $info=Get-Item -LiteralPath $trace
@@ -85,6 +122,24 @@ function Wait-Initial([string]$style) {
       }
     }while($timer.Elapsed.TotalSeconds -lt 35)
     throw "Missing actual initial paint with $style."
+}
+function Wait-StableInitial([string]$style) {
+    $hash=Wait-Initial $style
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $stable=[Diagnostics.Stopwatch]::StartNew()
+    do{
+      Start-Sleep -Milliseconds 100
+      Assert-Running
+      $all=@(Events)
+      $latest=@($all|Where-Object {$_.stage -ceq 'paint'})
+      $positions=@($all|Where-Object {$_.stage -ceq 'position'})
+      if($latest.Count -eq 0 -or $positions.Count -eq 0){$stable.Restart();continue}
+      $actual=$latest[-1].cfiSha256
+      if($positions[-1].cfiSha256 -cne $actual){$stable.Restart();continue}
+      if($actual -cne $hash){$hash=$actual;$stable.Restart();continue}
+      if($stable.Elapsed.TotalMilliseconds -ge 1200){return $hash}
+    }while($timer.Elapsed.TotalSeconds -lt 10)
+    throw 'Actual initial painted CFI did not settle for 1.2 seconds.'
 }
 function Signal([int]$step,[string]$action) {
     [void](GuestBook)
@@ -270,6 +325,9 @@ function Real-Turn([int]$step,[string]$direction,[string]$engine,[string]$before
           }while($ack.Count -ne 1 -and $ackTimer.Elapsed.TotalSeconds -lt 3)
           if($ack.Count -ne 1){throw 'Actual OS turn completed but bounded fixture acknowledgement missing.'}
         }
+        # Animation preparation warms only after the preceding real stage settles.
+        Start-Sleep -Milliseconds 350
+        if((SavedHash) -cne $paint.cfiSha256){throw 'Actual position changed after completed turn.'}
         return [pscustomobject]@{hash=$paint.cfiSha256;engine=$engine;mode=$mode;osSubmission=$osSubmission;elapsedMs=$ended[0].elapsedMs;movingFrames=$ended[0].movingFrames;medianGapMs=$ended[0].medianGapMs;p95GapMs=$ended[0].p95GapMs;maxGapMs=$ended[0].maxGapMs;capture=$capture}
       }
     }while($timer.Elapsed.TotalSeconds -lt 16)
@@ -294,12 +352,25 @@ function Close-App {
     }
 }
 try {
+  $beforeMotion=Read-Motion
+  $clientAnimationBefore=$beforeMotion.clientAreaAnimation
+  Write-Output ("Disposable hosted motion settings before launch: "+($beforeMotion|ConvertTo-Json -Compress))
+  if(!$clientAnimationBefore){
+    # Explicitly authorized normal-motion test context, only this fresh disposable
+    # GHA desktop and before the native process starts. Never touch user settings.
+    [LumaDisposableRunnerMotion]::SetClientAnimation($true)
+    $clientAnimationChanged=$true
+  }
+  $effectiveMotion=Read-Motion
+  Write-MotionReceipt $beforeMotion $effectiveMotion $clientAnimationChanged
+  Write-Output ("Disposable hosted effective motion settings: "+($effectiveMotion|ConvertTo-Json -Compress))
+  if(!$effectiveMotion.clientAreaAnimation){throw 'Hosted Windows client-area animation remains disabled; normal-animation test blocked.'}
   Expand-Archive -LiteralPath $zip -DestinationPath $root
   $app=Join-Path $root 'luma_book_reader_native.exe'
   $info=(Get-Item -LiteralPath $app).VersionInfo
   if($info.CompanyName -cne 'com.centurykoshi' -or $info.ProductName -cne 'Luma Book Reader'){throw 'Unexpected exact native binary.'}
   $process=Open-App
-  $initial=Wait-Initial 'classic'
+  $initial=Wait-StableInitial 'classic'
   [void](GuestBook)
   $cr=Real-Turn 1 'right' 'stpageflip' $initial
   $cl=Real-Turn 2 'left' 'stpageflip' $cr.hash
@@ -312,7 +383,7 @@ try {
   $phase='reopen'
   $trace="$local.paper-$phase.jsonl"
   $process=Open-App
-  $reopen=Wait-Initial 'smooth'
+  $reopen=Wait-StableInitial 'smooth'
   if((Current-Style) -cne 'smooth' -or $reopen -cne $vl.hash -or (SavedHash) -cne $vl.hash){throw 'Reopened Smooth preference or exact saved CFI mismatch.'}
   $rr=Real-Turn 1 'right' 'luma-lite-paper' $reopen
   $rl=Real-Turn 2 'left' 'luma-lite-paper' $rr.hash
@@ -323,8 +394,29 @@ try {
   $summary=[ordered]@{sourceId=$raw;interaction='ownedOsSyntheticKeyInputOrHitTestedFallback';osSyntheticKeyInputAll=(@($cr,$cl,$sr,$sl,$vr,$vl,$rr,$rl,$br,$bl|Where-Object {$_.mode -cne 'osSyntheticKeyInput'}).Count -eq 0);physicalHumanKeyboardVerified=$false;platformCompositorFpsVerified=$false;bothDirectionsPaintedAndSaved=$true;classicDefault=$true;smoothChosenByVisibleUi=$true;smoothReopenExactCfi=$true;classicRestoredByVisibleUi=$true;classicTiming=@($cr,$cl);smoothTiming=@($sr,$sl);visualTurns=@($vr,$vl)}
   $summary|ConvertTo-Json -Depth 6 -Compress|Write-Output
   $summary|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-Smooth-Actual-Proof.json') -Encoding UTF8
+  $proofSucceeded=$true
 }finally{
+  # Only allowlisted synthetic stage records and a static failure screenshot,
+  # never raw CFI, book text, account data, or arbitrary-window capture.
+  if(!$proofSucceeded){
+    try{
+      @(Events)|ConvertTo-Json -Depth 5|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-Smooth-Host-Failure-Trace.json') -Encoding UTF8
+    }catch{}
+    try{
+      if($null -ne $process -and !$process.HasExited){
+        [void](Capture-OwnedPaperFrame $process (Join-Path $out 'Luma-Windows-Smooth-Host-Failure.png'))
+      }
+    }catch{Write-Warning 'No genuine owned static failure capture available.'}
+  }
   try{Write-Output ('Paper proof stages: '+(@(Events|ForEach-Object {$_.stage}) -join ','))}catch{}
   try{Close-App}catch{}
+  if($clientAnimationChanged){
+    try{
+      [LumaDisposableRunnerMotion]::SetClientAnimation([bool]$clientAnimationBefore)
+      $restored=([LumaDisposableRunnerMotion]::Read(0x1042) -eq $clientAnimationBefore)
+      Write-Output "Disposable hosted prior client-area animation restored: $restored"
+      if(!$restored){Write-Warning 'Temporary hosted client-animation restoration could not be verified.'}
+    }catch{Write-Warning 'Temporary hosted client-animation restoration unavailable; disposable runner will be discarded.'}
+  }
   if(Test-Path -LiteralPath $root){try{Remove-Item -LiteralPath $root -Recurse -Force}catch{Write-Warning 'Owned extracted fixture remains locked; runner will discard it.'}}
 }
