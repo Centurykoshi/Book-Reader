@@ -4,12 +4,12 @@
     {
       "file": "fixed-layout.js",
       "sourceSHA256": "7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c",
-      "modifiedSHA256": "cb22c89c524b8341cf2c159fa75347aac0455f9c4f7a4f29653aa2890ab5f9ea"
+      "modifiedSHA256": "806a20a8deffaf98bf59fa2480ed31e8b405a4beff952c59fab0484138fe33ce"
     },
     {
       "file": "paginator.js",
       "sourceSHA256": "51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea",
-      "modifiedSHA256": "8d810b9eeaf234cb63e6693cb26171d9071cb999d55d2bd9ef53c9c48bbf8ebe"
+      "modifiedSHA256": "5f72555bea5edabf7dd07ae1d07b06b05397627661031f4543ed996862c3e70b"
     }
   ],
   "dompurify": "3.5.1",

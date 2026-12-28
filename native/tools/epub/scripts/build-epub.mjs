@@ -45,8 +45,12 @@ const output=await build({entryPoints:[resolve(here,'reader-entry.mjs')],bundle:
         once("return new Promise(resolve => {\n            iframe.addEventListener('load', () => {\n                const doc = iframe.contentDocument", "return loadTrustedChapterFrame(iframe, src, doc => {");
         once("                resolve({\n                    element, iframe,\n                    width: parseFloat(width),\n                    height: parseFloat(height),\n                    onZoom,\n                })\n            }, { once: true })\n            iframe.src = src\n        })", "                return {\n                    element, iframe,\n                    width: parseFloat(width),\n                    height: parseFloat(height),\n                    onZoom,\n                }\n        })");
       }
+      // The only checkout-dependent text is the resolved absolute import.
+      // Hash its canonical relative spelling in the provenance receipt; the
+      // actual compiled input keeps the same exact absolute trusted module.
+      const canonical='import {loadTrustedChapterFrame} from '+JSON.stringify('./trusted-chapter-frame.mjs')+';\n'+modified;
       modified='import {loadTrustedChapterFrame} from '+JSON.stringify(resolve(here,'trusted-chapter-frame.mjs'))+';\n'+modified;
-      securityChanges.push({file:a.path.split('/').pop(),sourceSHA256:createHash('sha256').update(raw).digest('hex'),modifiedSHA256:createHash('sha256').update(modified).digest('hex')});
+      securityChanges.push({file:a.path.split('/').pop(),sourceSHA256:createHash('sha256').update(raw).digest('hex'),modifiedSHA256:createHash('sha256').update(canonical).digest('hex')});
       return {contents:modified,loader:'js',resolveDir:dirname(a.path)};
     });
   }}]});
