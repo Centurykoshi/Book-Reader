@@ -18,7 +18,7 @@ jobs:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       ANDROID_SERIAL: emulator-5554
       LUMA_ANDROID_RUNTIME_SMOKE: 375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55
-      LUMA_ANDROID_SMOKE_OUTPUT: ${{ github.workspace }}/.luma-android-proof
+      LUMA_ANDROID_SMOKE_OUTPUT: ${{ github.workspace }}/luma-android-proof
       LUMA_ANDROID_SMOKE_APK: ${{ github.workspace }}/native/build/app/outputs/flutter-apk/app-debug.apk
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -47,26 +47,53 @@ jobs:
         run: |
           set -euo pipefail
           # GitHub's documented permission rule for hosted Linux Android testing.
-          test -c /dev/kvm
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
-          command -v sdkmanager
+          if test -c /dev/kvm; then
+            echo "KVM character device present"
+            ls -l /dev/kvm
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+            if test -r /dev/kvm && test -w /dev/kvm; then echo "KVM accessible"; else echo "KVM not accessible"; fi
+          else
+            echo "No KVM character device on this hosted runner"
+            if grep -m1 -qE '(^| )(vmx|svm)( |$)' /proc/cpuinfo; then echo "Virtualization CPU flag present"; else echo "Virtualization CPU flag absent"; fi
+          fi
+          command -v sdkmanager || { echo "No official sdkmanager"; exit 1; }
           sdkmanager --install "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
           printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           if ! command -v tesseract >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install --no-install-recommends -y tesseract-ocr
           fi
-      - name: Build separate DEBUG x86_64 emulator APK; leave ARM64 packaging untouched
+      - name: Boot bounded actual emulator before building, then exercise stock picker
         shell: bash
-        working-directory: native
         run: |
           set -euo pipefail
+          out="$LUMA_ANDROID_SMOKE_OUTPUT"
+          test ! -e "$out"
+          accel=off
+          if test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm && "$ANDROID_HOME/emulator/emulator" -accel-check; then
+            accel=on
+          else
+            echo "KVM unavailable: one bounded unsupported software-emulation attempt (not a performance test)"
+            export ANDROID_I_WANT_MY_TCG=yes
+          fi
+          echo no | avdmanager create avd --force -n luma_reader_runtime -k "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -avd luma_reader_runtime -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel "$accel" \
+            >"$RUNNER_TEMP/luma-emulator.log" 2>&1 &
+          pid=$!
+          trap 'adb -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true; kill "$pid" >/dev/null 2>&1 || true' EXIT
+          echo "Waiting for actual Android device"
+          if ! timeout 360 adb -s "$ANDROID_SERIAL" wait-for-device; then echo "Device connection timed out"; tail -30 "$RUNNER_TEMP/luma-emulator.log"; exit 1; fi
+          if ! timeout 720 bash -c 'while [[ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d "\r")" != 1 ]]; do sleep 2; done'; then echo "Android boot timed out"; tail -30 "$RUNNER_TEMP/luma-emulator.log"; exit 1; fi
+          echo "Android boot confirmed; now compile APK"
+          adb -s "$ANDROID_SERIAL" shell settings put global window_animation_scale 0
+          adb -s "$ANDROID_SERIAL" shell settings put global transition_animation_scale 0
+          adb -s "$ANDROID_SERIAL" shell settings put global animator_duration_scale 0
+          adb -s "$ANDROID_SERIAL" shell input keyevent 82
+          cd native
           test ! -d android
           stage="$(mktemp -d)"
-          trap 'rm -rf -- "$stage"' EXIT
           flutter config --no-analytics
           flutter create --no-pub --platforms=android --org com.centurykoshi --project-name luma_book_reader_native "$stage/runner"
           python3 platform/android/configure_runner.py "$stage/runner/android"
@@ -77,26 +104,9 @@ jobs:
           flutter build apk --no-pub --debug --target-platform android-x64 --dart-define="LUMA_ANDROID_EPUB_SMOKE=$LUMA_ANDROID_RUNTIME_SMOKE"
           test -s "$LUMA_ANDROID_SMOKE_APK"
           unzip -l "$LUMA_ANDROID_SMOKE_APK" | grep -F "lib/x86_64/libflutter.so"
+          rm -rf -- "$stage"
           # Never publish this fixture-gated debug APK as the user's ARM64 release.
-      - name: Launch fresh actual emulator, use Android picker and test EPUB rendering
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$LUMA_ANDROID_SMOKE_OUTPUT"
-          test ! -e "$out"
-          "$ANDROID_HOME/emulator/emulator" -accel-check
-          echo no | avdmanager create avd --force -n luma_reader_runtime -k "system-images;android-35;google_apis;x86_64"
-          "$ANDROID_HOME/emulator/emulator" -avd luma_reader_runtime -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on \
-            >"$RUNNER_TEMP/luma-emulator.log" 2>&1 &
-          pid=$!
-          trap 'adb -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true; kill "$pid" >/dev/null 2>&1 || true' EXIT
-          timeout 240 adb -s "$ANDROID_SERIAL" wait-for-device
-          timeout 240 bash -c 'while [[ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed | tr -d "\r")" != 1 ]]; do sleep 2; done'
-          adb -s "$ANDROID_SERIAL" shell settings put global window_animation_scale 0
-          adb -s "$ANDROID_SERIAL" shell settings put global transition_animation_scale 0
-          adb -s "$ANDROID_SERIAL" shell settings put global animator_duration_scale 0
-          # Foreground real OS UI on this fresh disposable emulator.
-          adb -s "$ANDROID_SERIAL" shell input keyevent 82
+          cd ..
           python3 native/platform/android/smoke_android.py
       - name: Retain synthetic-only runtime evidence, never the debug APK
         if: always()
