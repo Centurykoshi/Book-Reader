@@ -18,22 +18,23 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 12
+          fetch-depth: 13
       - name: Verify exact isolated source ancestry
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = cea1c1c23b47d7dc0ecb46d73ba53ddbe73bbe04
-          test "$(git rev-parse HEAD^^)" = 6f23065a29f36d56d308bc232726399312e4d9b0
-          test "$(git rev-parse HEAD^^^)" = b34cc45ee8fed925927271b17a120a8d7cf5fc57
-          test "$(git rev-parse HEAD^^^^)" = 0409d350d591490bc5ec06e3cce381c7dc53b7a1
-          test "$(git rev-parse HEAD^^^^^)" = 8b49c7987158128370928e0fb1a2d215c2214b14
-          test "$(git rev-parse HEAD^^^^^^)" = 95d6277933bfc05365a44d318aded2230c7705f7
-          test "$(git rev-parse HEAD^^^^^^^)" = c3039337933876655a25137e1eab91518254e843
-          test "$(git rev-parse HEAD^^^^^^^^)" = a41801556f0f116d80f4df81cdce5da011883108
-          test "$(git rev-parse HEAD^^^^^^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^^^^^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^^^^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
+          test "$(git rev-parse HEAD^)" = c670e0bc962d1873a1e62dce61ec7ecbc4b1f49c
+          test "$(git rev-parse HEAD^^)" = cea1c1c23b47d7dc0ecb46d73ba53ddbe73bbe04
+          test "$(git rev-parse HEAD^^^)" = 6f23065a29f36d56d308bc232726399312e4d9b0
+          test "$(git rev-parse HEAD^^^^)" = b34cc45ee8fed925927271b17a120a8d7cf5fc57
+          test "$(git rev-parse HEAD^^^^^)" = 0409d350d591490bc5ec06e3cce381c7dc53b7a1
+          test "$(git rev-parse HEAD^^^^^^)" = 8b49c7987158128370928e0fb1a2d215c2214b14
+          test "$(git rev-parse HEAD^^^^^^^)" = 95d6277933bfc05365a44d318aded2230c7705f7
+          test "$(git rev-parse HEAD^^^^^^^^)" = c3039337933876655a25137e1eab91518254e843
+          test "$(git rev-parse HEAD^^^^^^^^^)" = a41801556f0f116d80f4df81cdce5da011883108
+          test "$(git rev-parse HEAD^^^^^^^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
+          test "$(git rev-parse HEAD^^^^^^^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
+          test "$(git rev-parse HEAD^^^^^^^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
       - name: Rebuild combined reader from locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -104,7 +105,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 12
+          fetch-depth: 13
       - name: Fetch exact version-pinned Flutter SDK
         shell: pwsh
         run: |

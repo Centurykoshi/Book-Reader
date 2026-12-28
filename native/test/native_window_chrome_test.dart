@@ -19,7 +19,8 @@ void main() {
       final p = nativeWindowCaptionColors(a);
       final bg = Color(0xff000000 | p.caption);
       final fg = Color(0xff000000 | p.text);
-      expect(bg, LumaPalette.fromAppearance(a).footer);
+      // Native DWM receives 8-bit COLORREF channels, not Flutter's float Color.
+      expect(bg.toARGB32(), LumaPalette.fromAppearance(a).footer.toARGB32());
       expect(p.text, anyOf(0, 0xffffff));
       expect(lumaContrast(bg, fg), greaterThanOrEqualTo(4.5));
     }
