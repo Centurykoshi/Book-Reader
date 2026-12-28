@@ -26,13 +26,13 @@ export function nativeRustle(usable,env=window){
  }
  function commit(){
    const output=ctx;
-   if(!output||!buffer||!usable()||output.state!=='running'||output.currentTime-last<.095)return;
+   if(!output||!buffer||!usable()||output.state!=='running'||output.currentTime-last<.095)return false;
    try{stop();const play=output.createBufferSource(),gain=output.createGain();
      play.buffer=buffer;play.playbackRate.value=playbackRate;gain.gain.value=rustleGain;
      play.connect(gain);gain.connect(output.destination);
      play.onended=()=>{play.disconnect();gain.disconnect();if(source?.play===play)source=undefined;};
-     source={play,gain};last=output.currentTime;play.start();
-   }catch{stop();}
+     source={play,gain};last=output.currentTime;play.start();return true;
+   }catch{stop();return false;}
  }
  function close(){stop();const output=ctx;ctx=undefined;buffer=undefined;if(output&&output.state!=='closed')void output.close().catch(()=>{});}
  return {prime,commit,stop,close,preload:prepare};

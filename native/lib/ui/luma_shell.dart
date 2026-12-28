@@ -36,65 +36,162 @@ class _LumaShellState extends State<LumaShell> {
   final _libraryScroll = ScrollController();
   final _readerKey = GlobalKey();
   bool _sidebar = true, _mobileReader = false;
+  // The real allocated layout can differ from the window MediaQuery (for
+  // example an embedded pane). Async opens use the latest actual layout.
+  bool _compactLayout = false;
+  int _sidebarIntent = 0;
+  late Object? _observedAccount;
+  late bool _observedSignedIn;
+  String? _observedBook;
+
+  // Match the web library: an empty reading room always exposes its shelf;
+  // confirmed book opens hide it, and an explicit toggle remains in force
+  // through progress/theme/cover notifications. Do not continuously resize
+  // the embedded reader during the shelf animation.
+  bool _showDesktopLibrary(LumaUiSnapshot state) =>
+      state.selectedBookId == null || _sidebar;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.read();
+    _sidebar = initial.selectedBookId == null;
+    _observedAccount = initial.accountScope;
+    _observedSignedIn = initial.signedIn;
+    _observedBook = initial.selectedBookId;
+    widget.changes.addListener(_observeExternalReader);
+  }
+
+  @override
+  void didUpdateWidget(covariant LumaShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.changes != widget.changes) {
+      oldWidget.changes.removeListener(_observeExternalReader);
+      final current = widget.read();
+      _observedAccount = current.accountScope;
+      _observedSignedIn = current.signedIn;
+      _observedBook = current.selectedBookId;
+      widget.changes.addListener(_observeExternalReader);
+    }
+  }
+
+  // Windows file-open arguments enter through the controller, not _open or
+  // _import. Observe a genuinely different selected book, not a replacement
+  // readerScope from PDF-mode/appearance/progress activity on the same book.
+  void _observeExternalReader() {
+    if (!mounted) return;
+    final next = widget.read();
+    if (next.accountScope != _observedAccount ||
+        next.signedIn != _observedSignedIn) {
+      _observedAccount = next.accountScope;
+      _observedSignedIn = next.signedIn;
+      _observedBook = next.selectedBookId;
+      return;
+    }
+    if (next.loading || next.error != null) return;
+    final changed = next.selectedBookId != _observedBook;
+    _observedBook = next.selectedBookId;
+    if (changed && next.selectedBookId != null && !_opening) {
+      _readerOpened(_sidebarIntent);
+    }
+  }
+
+  void _readerOpened(int sidebarIntent) {
+    setState(() {
+      if (_compactLayout) _mobileReader = true;
+      if (_sidebarIntent == sidebarIntent) _sidebar = false;
+    });
+  }
+
   bool _opening = false;
   String? _localError;
   @override
   void dispose() {
+    widget.changes.removeListener(_observeExternalReader);
     _search.dispose();
     _libraryScroll.dispose();
     super.dispose();
   }
 
-  Future<void> _open(String id, bool compact) async {
+  Future<void> _open(String id) async {
     final open = widget.actions.openBook;
     if (open == null || _opening) return;
+    final before = widget.read();
+    final sidebarIntent = _sidebarIntent;
     setState(() {
       _opening = true;
       _localError = null;
     });
     try {
       await open(id);
-      if (mounted && compact) {
+      if (_sameAccount(before)) {
         final result = widget.read();
-        if (result.selectedBookId == id)
-          setState(() => _mobileReader = true);
-        else if (result.error != null)
-          setState(() => _localError = result.error);
+        // A verified account-shelf reattachment replaces its remote row with
+        // local:<raw id> and installs a new reader session.
+        final reattached =
+            id.startsWith('remote:') &&
+            result.selectedBookId?.startsWith('local:') == true &&
+            result.readerScope != null &&
+            result.readerScope != before.readerScope;
+        if ((result.selectedBookId == id || reattached) &&
+            result.error == null &&
+            !result.loading) {
+          _readerOpened(sidebarIntent);
+        } else if (result.error != null) {
+          setState(() {
+            _localError = result.error;
+            _sidebar = true;
+          });
+        }
       }
     } catch (e) {
-      if (mounted)
-        setState(
-          () => _localError =
-              widget.read().error ?? 'Could not open this book. Try again.',
-        );
+      if (_sameAccount(before)) {
+        setState(() {
+          _localError =
+              widget.read().error ?? 'Could not open this book. Try again.';
+          _sidebar = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => _opening = false);
     }
   }
 
-  Future<void> _import(LumaUiSnapshot state, bool compact) async {
+  Future<void> _import(LumaUiSnapshot state) async {
     final import = widget.actions.importBook;
     if (import == null || _opening || !state.capabilities.importBook) return;
+    final sidebarIntent = _sidebarIntent;
     setState(() {
       _opening = true;
       _localError = null;
     });
     try {
       await import();
-      if (mounted && compact) {
+      if (_sameAccount(state)) {
         final result = widget.read();
+        // A canceled picker may leave a previous book selected. Do not hide
+        // the library unless a different book or a new reader actually opened.
         if (result.selectedBookId != null &&
-            result.selectedBookId != state.selectedBookId)
-          setState(() => _mobileReader = true);
-        else if (result.error != null)
-          setState(() => _localError = result.error);
+            (result.selectedBookId != state.selectedBookId ||
+                result.readerScope != state.readerScope) &&
+            result.error == null &&
+            !result.loading) {
+          _readerOpened(sidebarIntent);
+        } else if (result.error != null) {
+          setState(() {
+            _localError = result.error;
+            _sidebar = true;
+          });
+        }
       }
     } catch (e) {
-      if (mounted)
-        setState(
-          () => _localError =
-              'Could not import the file. Try another supported book.',
-        );
+      if (_sameAccount(state)) {
+        setState(() {
+          _localError =
+              'Could not import the file. Try another supported book.';
+          _sidebar = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => _opening = false);
     }
@@ -382,58 +479,73 @@ class _LumaShellState extends State<LumaShell> {
     BuildContext context,
     LumaUiSnapshot s,
     LumaPalette p, {
+    required double readerWidth,
     bool compact = false,
   }) {
     final a = widget.actions, c = s.capabilities;
+    // Use the allocated reader pane width, not the surrounding window's
+    // MediaQuery. The exact 14px desktop web gaps collapse only if needed.
+    final dense = !compact && readerWidth < 650;
+    final iconOnly = compact || dense;
+    final gap = dense ? 4.0 : 14.0;
+    final tools = <Widget>[
+      if (iconOnly)
+        _tool(
+          label: 'Dictionary',
+          icon: Icons.menu_book_outlined,
+          palette: p,
+          compact: true,
+          onPressed: c.dictionary ? a.dictionary : null,
+        )
+      else
+        OutlinedButton(
+          onPressed: c.dictionary ? a.dictionary : null,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 42),
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+          ),
+          child: const Text('Dictionary'),
+        ),
+      _highlightButton(context, s, p),
+      _tool(
+        label: 'Notes & highlights',
+        icon: Icons.sticky_note_2_outlined,
+        palette: p,
+        compact: iconOnly,
+        onPressed: c.notes ? a.notes : null,
+      ),
+      _appearanceButton(context, s, p, iconOnly),
+      _tool(
+        label: 'Pen / ink',
+        icon: Icons.draw_outlined,
+        palette: p,
+        compact: iconOnly,
+        active: s.inkActive,
+        onPressed: c.ink ? a.ink : null,
+      ),
+      if (c.pdfZoom)
+        _tool(
+          label: 'Page zoom',
+          icon: Icons.zoom_in,
+          palette: p,
+          compact: iconOnly,
+          onPressed: a.setPdfZoom != null ? () => _zoom(context, s) : null,
+        ),
+    ];
     return Row(
+      key: const ValueKey('reader-toolbar'),
       mainAxisAlignment: compact
           ? MainAxisAlignment.spaceEvenly
           : MainAxisAlignment.end,
       mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
-      children: [
-        if (compact)
-          _tool(
-            label: 'Dictionary',
-            icon: Icons.menu_book_outlined,
-            palette: p,
-            compact: true,
-            onPressed: c.dictionary ? a.dictionary : null,
-          )
-        else
-          OutlinedButton(
-            onPressed: c.dictionary ? a.dictionary : null,
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(0, 42),
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-            ),
-            child: const Text('Dictionary'),
-          ),
-        _highlightButton(context, s, p),
-        _appearanceButton(context, s, p, compact),
-        _tool(
-          label: 'Notes & highlights',
-          icon: Icons.sticky_note_2_outlined,
-          palette: p,
-          compact: compact,
-          onPressed: c.notes ? a.notes : null,
-        ),
-        _tool(
-          label: 'Pen / ink',
-          icon: Icons.draw_outlined,
-          palette: p,
-          compact: compact,
-          active: s.inkActive,
-          onPressed: c.ink ? a.ink : null,
-        ),
-        if (c.pdfZoom)
-          _tool(
-            label: 'Page zoom',
-            icon: Icons.zoom_in,
-            palette: p,
-            compact: compact,
-            onPressed: a.setPdfZoom != null ? () => _zoom(context, s) : null,
-          ),
-      ],
+      children: compact
+          ? tools
+          : [
+              for (var i = 0; i < tools.length; i++) ...[
+                if (i > 0) SizedBox(width: gap),
+                tools[i],
+              ],
+            ],
     );
   }
 
@@ -552,7 +664,7 @@ class _LumaShellState extends State<LumaShell> {
             borderRadius: BorderRadius.circular(8),
             onTap: widget.actions.openBook == null || _opening
                 ? null
-                : () => _open(b.id, compact),
+                : () => _open(b.id),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -751,7 +863,8 @@ class _LumaShellState extends State<LumaShell> {
     final list = s.books
         .where(
           (b) =>
-              q.isEmpty || '${b.title} ${b.author}'.toLowerCase().contains(q),
+              q.isEmpty ||
+              '${b.title} ${b.author} ${b.format}'.toLowerCase().contains(q),
         )
         .toList();
     final recent = list.where((b) => b.lastRead != null).toList()
@@ -831,7 +944,7 @@ class _LumaShellState extends State<LumaShell> {
                       s.capabilities.importBook &&
                           widget.actions.importBook != null &&
                           !_opening
-                      ? () => _import(s, compact)
+                      ? () => _import(s)
                       : null,
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(46),
@@ -1009,11 +1122,11 @@ class _LumaShellState extends State<LumaShell> {
             if (s.capabilities.importBook)
               FilledButton(
                 onPressed: widget.actions.importBook != null && !_opening
-                    ? () => _import(s, compact)
+                    ? () => _import(s)
                     : null,
                 style: FilledButton.styleFrom(
-                  backgroundColor: p.dark ? p.accent : const Color(0xff203f34),
-                  foregroundColor: p.dark ? p.accentInk : Colors.white,
+                  backgroundColor: p.shell,
+                  foregroundColor: p.shellInk,
                   minimumSize: const Size(0, 45),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 22,
@@ -1073,6 +1186,7 @@ class _LumaShellState extends State<LumaShell> {
     LumaUiSnapshot s,
     LumaPalette p,
     bool compact,
+    double readerWidth,
   ) {
     final format = s.format.isEmpty ? 'READING ROOM' : s.format.toUpperCase();
     return KeyedSubtree(
@@ -1101,14 +1215,17 @@ class _LumaShellState extends State<LumaShell> {
                           icon: const Icon(Icons.arrow_back),
                           tooltip: 'Library',
                         )
-                      else
+                      else if (s.selectedBookId != null && !s.loading)
                         IconButton(
                           style: IconButton.styleFrom(
                             minimumSize: const Size(36, 36),
                             padding: EdgeInsets.zero,
                             foregroundColor: p.dim,
                           ),
-                          onPressed: () => setState(() => _sidebar = !_sidebar),
+                          onPressed: () => setState(() {
+                            _sidebarIntent++;
+                            _sidebar = !_showDesktopLibrary(s);
+                          }),
                           icon: Icon(
                             _sidebar
                                 ? Icons.keyboard_double_arrow_left
@@ -1144,7 +1261,8 @@ class _LumaShellState extends State<LumaShell> {
                           ],
                         ),
                       ),
-                      if (!compact) _tools(context, s, p),
+                      if (!compact)
+                        _tools(context, s, p, readerWidth: readerWidth),
                     ],
                   ),
                 ),
@@ -1239,7 +1357,13 @@ class _LumaShellState extends State<LumaShell> {
                       ),
                       if (compact) ...[
                         Divider(height: 1, color: p.line),
-                        _tools(context, s, p, compact: true),
+                        _tools(
+                          context,
+                          s,
+                          p,
+                          compact: true,
+                          readerWidth: readerWidth,
+                        ),
                       ],
                     ],
                   ),
@@ -1252,12 +1376,45 @@ class _LumaShellState extends State<LumaShell> {
     );
   }
 
+  bool _hasExactOriginalPage(LumaUiSnapshot s) =>
+      s.format.toLowerCase() == 'pdf' &&
+      s.originalPdfPage != null &&
+      s.originalPdfPageCount != null &&
+      s.originalPdfPage! >= 1 &&
+      s.originalPdfPage! <= s.originalPdfPageCount!;
+
+  Future<void> _jumpOriginalPdf(BuildContext context, LumaUiSnapshot s) async {
+    final total = s.originalPdfPageCount!, current = s.originalPdfPage!;
+    bool valid() {
+      if (!_sameReader(s)) return false;
+      final now = widget.read();
+      return _hasExactOriginalPage(now) &&
+          now.originalPdfPageCount == total &&
+          now.capabilities.seek &&
+          widget.actions.seek != null;
+    }
+
+    final result = await showDialog<int>(
+      context: context,
+      builder: (dialog) => _scopeDialog(
+        dialog,
+        valid,
+        _OriginalPdfPageDialog(current: current, total: total),
+      ),
+    );
+    if (result == null || result < 1 || result > total || !valid()) return;
+    // This exactly reverses PDFium's existing page seek conversion. A one-
+    // page original has only the real page 1; no artificial EPUB page count.
+    widget.actions.seek?.call(total == 1 ? 0 : (result - 1) / (total - 1));
+  }
+
   Future<void> _jump(BuildContext context, LumaUiSnapshot s) async {
     if (!_sameReader(s) ||
         s.progress == null ||
         !s.capabilities.seek ||
         widget.actions.seek == null)
       return;
+    if (_hasExactOriginalPage(s)) return _jumpOriginalPdf(context, s);
     var f = s.progress!.clamp(0, 1).toDouble();
     final result = await showDialog<double>(
       context: context,
@@ -1324,7 +1481,10 @@ class _LumaShellState extends State<LumaShell> {
     bool compact,
   ) {
     final epub = s.format.toLowerCase() == 'epub';
-    final label = s.positionLabel.isEmpty ? 'Start' : s.positionLabel;
+    final exactOriginal = _hasExactOriginalPage(s);
+    final label = exactOriginal
+        ? 'Page ${s.originalPdfPage} / ${s.originalPdfPageCount}'
+        : (s.positionLabel.isEmpty ? 'Start' : s.positionLabel);
     final position = TextButton(
       onPressed:
           s.capabilities.seek &&
@@ -1395,26 +1555,41 @@ class _LumaShellState extends State<LumaShell> {
             body: LayoutBuilder(
               builder: (context, size) {
                 final compact = size.maxWidth <= 760;
-                final reader = _reader(context, s, p, compact);
+                _compactLayout = compact;
+                final shelfVisible = !compact && _showDesktopLibrary(s);
+                final readerWidth = size.maxWidth - (shelfVisible ? 310 : 0);
+                final reader = _reader(context, s, p, compact, readerWidth);
                 if (compact) {
+                  final showReader = _mobileReader && s.selectedBookId != null;
                   return PopScope<Object?>(
-                    canPop: !_mobileReader,
+                    canPop: !showReader,
                     onPopInvokedWithResult: (didPop, result) {
-                      if (!didPop && _mobileReader && mounted)
+                      if (!didPop && showReader && mounted)
                         setState(() => _mobileReader = false);
                     },
                     child: IndexedStack(
-                      index: _mobileReader ? 1 : 0,
+                      index: showReader ? 1 : 0,
                       children: [_library(context, s, p, true), reader],
                     ),
                   );
                 }
                 return Row(
                   children: [
-                    if (_sidebar)
+                    if (shelfVisible)
                       SizedBox(
                         width: 310,
-                        child: _library(context, s, p, false),
+                        // The web explicitly resizes the reader only once and
+                        // fades in the returning shelf instead of reflowing
+                        // the book at each frame of a width tween.
+                        child: TweenAnimationBuilder<double>(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 120),
+                          tween: Tween<double>(begin: 0, end: 1),
+                          builder: (context, opacity, child) =>
+                              Opacity(opacity: opacity, child: child),
+                          child: _library(context, s, p, false),
+                        ),
                       ),
                     Expanded(child: reader),
                   ],
@@ -1425,6 +1600,71 @@ class _LumaShellState extends State<LumaShell> {
         ),
       );
     },
+  );
+}
+
+/// Numeric input matches the original web reader's whole-page validation.
+/// No input or book state is saved until the real seek action is accepted.
+class _OriginalPdfPageDialog extends StatefulWidget {
+  const _OriginalPdfPageDialog({required this.current, required this.total});
+  final int current, total;
+  @override
+  State<_OriginalPdfPageDialog> createState() => _OriginalPdfPageDialogState();
+}
+
+class _OriginalPdfPageDialogState extends State<_OriginalPdfPageDialog> {
+  final _form = GlobalKey<FormState>();
+  late final TextEditingController _page;
+  @override
+  void initState() {
+    super.initState();
+    _page = TextEditingController(text: '${widget.current}');
+  }
+
+  @override
+  void dispose() {
+    _page.dispose();
+    super.dispose();
+  }
+
+  int? _parse(String? raw) {
+    final text = raw?.trim() ?? '';
+    if (!RegExp(r'^[0-9]+$').hasMatch(text)) return null;
+    final value = int.tryParse(text);
+    return value != null && value >= 1 && value <= widget.total ? value : null;
+  }
+
+  void _go() {
+    if (_form.currentState?.validate() != true) return;
+    Navigator.pop(context, _parse(_page.text));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Go to page'),
+    content: Form(
+      key: _form,
+      child: TextFormField(
+        controller: _page,
+        decoration: InputDecoration(
+          labelText: 'Page number',
+          helperText: 'Pages 1–${widget.total}',
+        ),
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.go,
+        onFieldSubmitted: (_) => _go(),
+        validator: (raw) => _parse(raw) == null
+            ? 'Enter a whole page number from 1 to ${widget.total}.'
+            : null,
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _go, child: const Text('Go')),
+    ],
   );
 }
 

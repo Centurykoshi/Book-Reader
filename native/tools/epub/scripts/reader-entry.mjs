@@ -27,7 +27,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (_node,val) => {
 import { validateEpub } from './zip-preflight.mjs';
 import { PositionIntent } from './position-intent.mjs';
 let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
-let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false;
+let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false,hostedNavigationProbe=false;
 const positionIntent=new PositionIntent();
 let tracePhase='not-started';
 function trace(phase){if(!hostedFixtureProbe)return;tracePhase=phase;console.info('LUMA_EPUB_TRACE '+phase);}
@@ -46,7 +46,7 @@ function bindCspTrace(doc){
   console.info('LUMA_EPUB_TRACE CSP '+directive+' '+(['blob','data','file','http','https','inline','eval','wasm-eval'].includes(scheme)?scheme:'other'));
  });
 }
-let rawRelocationReason=null;
+let rawRelocationReason=null, navPaintTimer=0, lastNavPaint='', lastNavSection=null;
 const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let nav=[],draining=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
 const reduced=()=>motion.matches||config.reduceMotion===true;
@@ -70,13 +70,17 @@ function takeWarm(){const old=warm;warm=null;clearTimeout(warmTimer);warmTimer=0
  if(usable()&&old?.key===warmKey())return old.page;
  old?.page.dispose();return usable()?captureEpubOutgoing(content):undefined;
 }
+function commitTurnSound(){
+ const started=rustle.commit()===true;
+ if(hostedNavigationProbe)emit('fixtureTurnSound',{enabled:config.pageTurnSound!==false,started});
+}
 function showTurn(direction,old){
  if(!usable()){old?.dispose();return;}
  stopTurn();
- const effect=startStPageFlip(content,direction==='next',old,()=>rustle.commit(),()=>{
+ const effect=startStPageFlip(content,direction==='next',old,commitTurnSound,()=>{
    if(turnEffect===effect){stopTurn(false);scheduleWarm();}
  });
- if(effect)turnEffect=effect;else{old?.dispose();rustle.commit();}
+ if(effect)turnEffect=effect;else{old?.dispose();commitTurnSound();}
 }
 function syncSpread(){if(view)view.toggleAttribute('data-spread',!view.isFixedLayout&&view.renderer?.heads?.length===2);}
 function touchPolicy(){
@@ -259,17 +263,18 @@ function progress(e){
   const cfi=typeof d.cfi==='string'&&d.cfi.startsWith('epubcfi(')&&d.cfi.length<=4096?d.cfi:null;
   const chapter=typeof d.tocItem?.label==='string'?d.tocItem.label.slice(0,512):null;
   const fraction=bound(d.fraction,0,1,0);
+  if(hostedNavigationProbe)lastNavSection=Number.isInteger(d.section?.current)?d.section.current:null;
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
   lastPosition={fraction,cfi,chapter,page:current};
-  if(ready){emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});scheduleWarm();}
+  if(ready){emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});scheduleWarm();scheduleNavigationPaint(view);}
 }
 // Hosted synthetic test only. Verify a real painted text Range in a real
 // sanitized Foliate chapter, never serialize any book text or raw CFI.
-function fixtureTextVisible(){
- const phrase='The small luminous window faces the garden';
+function fixtureTextVisible(phrase='The small luminous window faces the garden',section=null){
  const outer=content.getBoundingClientRect();
  if(outer.width<=0||outer.height<=0||document.hidden)return false;
- for(const {doc} of view?.renderer?.getContents?.()??[]){
+ for(const {doc,index} of view?.renderer?.getContents?.()??[]){
+  if(section!==null&&index!==section)continue;
   const frame=doc?.defaultView?.frameElement;
   if(!doc?.body||!frame)continue;
   const fr=frame.getBoundingClientRect();
@@ -294,6 +299,25 @@ function fixtureTextVisible(){
   }
  }
  return false;
+}
+function scheduleNavigationPaint(active){
+ if(!hostedNavigationProbe||!active)return;
+ clearTimeout(navPaintTimer);
+ const until=performance.now()+5000;
+ const probe=()=>{
+   if(!ready||view!==active||performance.now()>until)return;
+   const cfi=lastPosition?.cfi;
+   // Use the same real Foliate relocation's spine index, not whichever
+   // adjacent preloaded/visible chapter happens to contain our phrase.
+   const section=lastNavSection;
+   const phrase=section===0?'the windowsill was serene':section===1?'A luminous white lamp lit the table':null;
+   const chapter=phrase&&fixtureTextVisible(phrase,section)?section+1:0;
+   if(chapter&&cfi){
+     const key=chapter+'|'+cfi;
+     if(key!==lastNavPaint){lastNavPaint=key;emit('fixtureNavigationPaint',{chapter,cfi});}
+   }else navPaintTimer=setTimeout(()=>requestAnimationFrame(probe),100);
+ };
+ requestAnimationFrame(()=>requestAnimationFrame(probe));
 }
 function scheduleHostedFixturePaint(active){
  if(!hostedFixtureProbe)return;
@@ -355,16 +379,17 @@ async function finish(){
     trace('ready-emitting');emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
     if(lastPosition){trace('initial-position-emitting');emit('position',{...lastPosition,userMoved:false});}
     scheduleHostedFixturePaint(v);
+    scheduleNavigationPaint(v);
   }catch(e){
     traceError(e);close();document.querySelector('#content').replaceChildren();
     emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
   }finally{opening=false;}
 }
 window.lumaEpub=Object.freeze({
-  begin(t,count,p,appearance,smoke=false){
+  begin(t,count,p,appearance,smoke=false,navigationSmoke=false){
     if(started||typeof t!=='string'||!/^[a-f0-9]{32}$/.test(t)||!Number.isSafeInteger(count)||count<=0||count>MAX_FILE)return false;
     if(typeof window.flutter_inappwebview?.callHandler!=='function')return false;
-    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;bindCspTrace(document);trace('begin-accepted');theme(appearance);return true;
+    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;hostedNavigationProbe=navigationSmoke===true;bindCspTrace(document);trace('begin-accepted');theme(appearance);return true;
   },
   append(payload){
     if(!started||opening||ready||typeof payload!=='string'||payload.length>512*1024)return false;

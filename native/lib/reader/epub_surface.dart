@@ -144,6 +144,11 @@ class _EpubContentState extends State<_EpubContent>
   static const _smokeRaw =
       '375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55';
   static const _smokeRevision = 'prose-dialogue-v3';
+  static const _navRaw =
+      'e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443';
+  String? _navPhase;
+  File? _navReceipt;
+  int _navCount = 0;
   bool _smokeFixture = false;
   bool _smokePosition = false;
   bool _smokePaint = false;
@@ -276,6 +281,54 @@ class _EpubContentState extends State<_EpubContent>
     }
   }
 
+  // Independent navigation probe for the exact two-chapter synthetic EPUB.
+  // Hosted Windows only. Never serialize the actual CFI, book contents,
+  // metadata, path, account, or token. Android and normal builds remain inert.
+  Future<void> _prepareNavigationFixture(DerivedEpubSource? source) async {
+    if (source != null ||
+        !Platform.isWindows ||
+        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
+        widget.book.format != BookFormat.epub ||
+        widget.session.book.format != BookFormat.epub ||
+        widget.session.book.id != _navRaw ||
+        widget.book.id != _navRaw ||
+        widget.book.bytes != 1817 ||
+        widget.session.book.bytes != 1817)
+      return;
+    final phase = Platform.environment['LUMA_NATIVE_EPUB_NAV_SMOKE'];
+    if (phase != 'first' && phase != 'reopen') return;
+    try {
+      final raw = File(widget.book.localPath);
+      if (!raw.uri.path.endsWith('/$_navRaw.epub') ||
+          await raw.length() != 1817 ||
+          (await sha256.bind(raw.openRead()).first).toString() != _navRaw)
+        return;
+      final receipt = File('${raw.path}.nav-$phase.jsonl');
+      await receipt.create(exclusive: true);
+      _navPhase = phase;
+      _navReceipt = receipt;
+    } catch (_) {
+      // A stale or unavailable diagnostic file cannot affect ordinary reads.
+    }
+  }
+
+  String _navCfiDigest(String cfi) =>
+      sha256.convert(utf8.encode(cfi)).toString();
+
+  void _recordNav(Map<String, Object> event) {
+    final receipt = _navReceipt;
+    if (receipt == null || _navCount >= 32) return;
+    _navCount++;
+    try {
+      // Bounded synthetic-only write, one small record per real event.
+      receipt.writeAsStringSync(
+        '${jsonEncode(event)}\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _recordHostedFixtureReady() async {
     if (!_smokeFixture ||
         !_smokePaint ||
@@ -377,6 +430,9 @@ class _EpubContentState extends State<_EpubContent>
           return;
         }
         _trace('ready-received');
+        if (_navPhase != null) {
+          _recordNav({'stage': 'ready', 'sections': sections});
+        }
         _sections = sections;
         _deadline?.cancel();
         _ready = true;
@@ -399,6 +455,13 @@ class _EpubContentState extends State<_EpubContent>
           chapter: chapter is String && chapter.length <= 512 ? chapter : null,
           page: page,
         );
+        if (_navPhase != null && cfi.isNotEmpty && e['userMoved'] is bool) {
+          _recordNav({
+            'stage': 'position',
+            'cfiSha256': _navCfiDigest(cfi),
+            'moved': e['userMoved'] == true,
+          });
+        }
         if (_smokeFixture && cfi.isNotEmpty && e['userMoved'] == false) {
           _smokePosition = true;
           _trace('fixture-position-received');
@@ -422,6 +485,29 @@ class _EpubContentState extends State<_EpubContent>
           _smokePaint = true;
           _trace('fixture-paint-received');
           unawaited(_recordHostedFixtureReady());
+        }
+        break;
+      case 'fixtureNavigationPaint':
+        final cfi = _safeCfi(e['cfi']);
+        final chapter = _boundedInt(e['chapter'], 2);
+        if (_navPhase != null && _ready && cfi.isNotEmpty && chapter != null) {
+          _recordNav({
+            'stage': 'paint',
+            'chapter': chapter,
+            'cfiSha256': _navCfiDigest(cfi),
+          });
+        }
+        break;
+      case 'fixtureTurnSound':
+        if (_navPhase != null &&
+            _ready &&
+            e['enabled'] is bool &&
+            e['started'] is bool) {
+          _recordNav({
+            'stage': 'sound',
+            'enabled': e['enabled'] as bool,
+            'started': e['started'] as bool,
+          });
         }
         break;
       case 'selection':
@@ -498,12 +584,13 @@ class _EpubContentState extends State<_EpubContent>
       }
       _trace('book-identity-accepted');
       _smokeFixture = await _hostedFixtureGate;
+      await _prepareNavigationFixture(source);
       if (!mounted || _failed) return;
       final began = await c.evaluateJavascript(
         source:
             'window.lumaEpub.begin(${jsonEncode(_token)},$length,'
             '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
-            '${jsonEncode(_appearancePayload())},$_smokeFixture)',
+            '${jsonEncode(_appearancePayload())},$_smokeFixture,${_navPhase != null})',
       );
       if (!_trueResult(began)) {
         _trace('begin-rejected');

@@ -31,6 +31,8 @@ jobs:
         run: npm test
       - name: Open actual generated EPUB in the packaged trusted local reader
         run: node native/tools/epub/tests/converted-reader-ready.mjs
+      - name: Verify actual EPUB page turn and reopen position
+        run: node native/tools/epub/tests/navigation-reader-ready.mjs
 
   windows:
     if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-android-preview' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[android-only]') && !contains(github.event.head_commit.message, '[parity-only]')
@@ -119,6 +121,8 @@ jobs:
             native/dist/windows/Luma-Book-Reader-Windows-x64.zip
             native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
             native/dist/windows/Luma-Windows-Actual-Shell.png
+            native/dist/windows/Luma-Windows-EPUB-Reopen.png
+            native/dist/windows/Luma-Windows-EPUB-Navigation.json
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
