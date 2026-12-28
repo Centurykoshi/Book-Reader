@@ -85,14 +85,24 @@ try{
  assert.equal(guest.h['Referrer-Policy'],'no-referrer');assert.equal(guest.h['Cache-Control'],'private, no-store');
  const authPage=await route(f.authorizePath,'GET',undefined,{cookie:'a'});
  assert(authPage.data.includes('&lt;script&gt;test&lt;/script&gt;'));assert(!authPage.data.includes('<script>test</script>'));
+ assert.equal(authPage.h['Referrer-Policy'],'strict-origin');
+ assert.equal(authPage.h['Cache-Control'],'private, no-store');
+ assert(authPage.h['Content-Security-Policy'].includes("form-action 'self'"));
  const a=authPage.data.match(/name="approval" value="([A-Za-z0-9_-]{43})"/)?.[1];assert(a);
- pass('real authorize route: existing Google endpoint, explicit consent, escaping, CSP and no-referrer');
+ pass('real authorize route: existing Google endpoint, explicit consent, escaping, CSP; only approval form uses origin-only referrer');
  // Cookie/session/Origin/approval mismatch never issues a code.
- assert.equal((await route('authorize','POST',{flowId:f.flowId,approval:a},{...htmlPost,origin:'https://attacker.invalid'})).status,403);
+ for(const origin of ['null','https://attacker.invalid',nativeOrigin+'.attacker.invalid']){
+  const rejected=await route('authorize','POST',{flowId:f.flowId,approval:a},{...htmlPost,origin});
+  assert.equal(rejected.status,403);assert.equal(rejected.json().code,'UNTRUSTED_ORIGIN');assertNoCallback(rejected);
+ }
+ const missing=await route('authorize','POST',{flowId:f.flowId,approval:a},{'content-type':htmlPost['content-type'],cookie:htmlPost.cookie});
+ assert.equal(missing.status,403);assert.equal(missing.json().code,'UNTRUSTED_ORIGIN');assertNoCallback(missing);
  assert.equal((await route('authorize','POST',{flowId:f.flowId,approval:a},{...htmlPost,cookie:'unknown'})).status,401);
  assertNoCallback(await approve(f,a,'a2'));assertNoCallback(await approve(f,a,'b'));assertNoCallback(await approve(f,token(),'a'));
  assert.equal((await route('authorize','POST','flowId='+f.flowId+'&approval='+a+'&approval='+a,htmlPost)).status,400);
- const cb=callback(await approve(f,a),f);assertNoCallback(await approve(f,a));
+ const approved=await approve(f,a);
+ assert.equal(approved.h['Referrer-Policy'],'no-referrer');
+ const cb=callback(approved,f);assertNoCallback(await approve(f,a));
  pass('wrong Origin, missing web session, other owner/session, wrong nonce, duplicate form and reapproval rejected');
  const [rawFlow]=await sql.query<any>('SELECT * FROM public.luma_native_auth_flow WHERE id=$1',[f.flowId]);
  assert.equal(rawFlow.code_hash,tokenHash(cb.code));assert.equal(rawFlow.approval_hash,null);assert(!JSON.stringify(rawFlow,(_,v)=>typeof v==='bigint'?String(v):v).includes(cb.code));

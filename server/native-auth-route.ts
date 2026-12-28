@@ -30,9 +30,12 @@ export async function authenticatedNative(req:IncomingMessage,store:NativeAuthSt
   const access=bearer(req.headers.authorization);
   return access?await store.session(access):null;
 }
-function browserPage(res:ServerResponse,body:string,script=''){
+// Navigation form POSTs need their same-origin Origin header; no-referrer
+// serializes it to null. Only the authenticated approval page opts into an
+// origin-only referrer. Guest and final callback pages stay no-referrer.
+function browserPage(res:ServerResponse,body:string,script='',referrerPolicy:'no-referrer'|'strict-origin'='no-referrer'){
   const nonce=token();
-  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':referrerPolicy,
     'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
     'Content-Security-Policy':"default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
   res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Luma Book Reader sign-in</title><style nonce="'+nonce+'">body{margin:0;background:#edf0eb;color:#202927;font:16px system-ui;display:grid;place-items:center;min-height:100vh}main{max-width:390px;margin:20px;padding:24px;border-radius:16px;background:#fffef9}button{padding:12px;background:#86d6bd;border:0;border-radius:8px;font:inherit;cursor:pointer}p{line-height:1.5}h1{font:27px Georgia,serif}</style></head><body><main><h1>Luma Book Reader</h1>'+body+'</main>'+(script?'<script nonce="'+nonce+'">'+script+'</script>':'')+'</body></html>');
@@ -68,7 +71,7 @@ export async function nativeAuthRoute(req:IncomingMessage,res:ServerResponse,sto
         }
         const approval=await store.approval(p.data,user.id,user.sessionId);
         if(!approval)return browserPage(res,'<p>This sign-in request expired. Return to Luma and try again.</p>');
-        return browserPage(res,'<p>Connect the Luma native app to <strong>'+safe(user.email)+'</strong>?</p><p>Only approve if you just started sign-in in the Luma app. Saved meanings, reading metadata and appearance preferences sync. Books and annotations stay on your device.</p><form action="/api/native-auth/authorize" method="POST"><input type="hidden" name="flowId" value="'+p.data+'"><input type="hidden" name="approval" value="'+approval+'"><button>Approve this device</button></form><p><button id="change" type="button">Use a different account</button></p><p id="status" role="status"></p><p>You can close this page to cancel.</p>',"document.getElementById('change').onclick=async()=>{const s=document.getElementById('status');if(!confirm('Sign out of your current web reader account to choose another?'))return;try{const r=await fetch('/api/auth/sign-out',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error();location.reload()}catch{s.textContent='Unable to switch accounts. Open Luma in your browser to switch.'}};");
+        return browserPage(res,'<p>Connect the Luma native app to <strong>'+safe(user.email)+'</strong>?</p><p>Only approve if you just started sign-in in the Luma app. Saved meanings, reading metadata and appearance preferences sync. Books and annotations stay on your device.</p><form action="/api/native-auth/authorize" method="POST"><input type="hidden" name="flowId" value="'+p.data+'"><input type="hidden" name="approval" value="'+approval+'"><button>Approve this device</button></form><p><button id="change" type="button">Use a different account</button></p><p id="status" role="status"></p><p>You can close this page to cancel.</p>',"document.getElementById('change').onclick=async()=>{const s=document.getElementById('status');if(!confirm('Sign out of your current web reader account to choose another?'))return;try{const r=await fetch('/api/auth/sign-out',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error();location.reload()}catch{s.textContent='Unable to switch accounts. Open Luma in your browser to switch.'}};",'strict-origin');
       }
       if(req.method==='POST'){
         if(req.headers.origin!==nativeOrigin)return json(res,403,{code:'UNTRUSTED_ORIGIN'});
