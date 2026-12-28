@@ -1,4 +1,4 @@
-import {compactPage,imageTarget,losslessPage,shouldCompress} from './image-compression';
+import {pageCompressor,imageTarget,losslessPage,shouldCompress} from './image-compression';
 import {localPdfRange} from './pdf-local-range';
 import {taggedItems,isPaperDecoration} from './pdf-technical-tags';
 import {palettePlan} from './pdf-page-palette';
@@ -120,9 +120,11 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
         }else fixed.push(n);
       }finally{page.cleanup();}
     }
+    const compactPage=pageCompressor();
     let imageBytes=0,cover:GeneratedCover|undefined;
     for(const [i,n] of fixed.entries()){
-      if(i%2===0)await pause(signal);else assertConverting(signal);
+      // Rendering, canvas encoding and the worker round trip already yield on each page.
+      assertConverting(signal);
       report(n,total,'Preserving');
       const page=await whileConverting(signal,()=>doc.getPage(n)),canvas=document.createElement('canvas');
       try{

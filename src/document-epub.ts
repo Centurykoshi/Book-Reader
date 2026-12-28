@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import {strToU8,zipSync,type Zippable} from 'fflate';
-import {compactPage,imageTarget,shouldCompress,losslessPage} from './image-compression';
+import {pageCompressor,imageTarget,shouldCompress,losslessPage} from './image-compression';
 
 const escapeXml=(value:string)=>value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu,'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const cleanTags='div span article section aside p h1 h2 h3 h4 h5 h6 em strong b i s sub sup br hr pre code blockquote ul ol li dl dt dd table thead tbody tfoot th td tr figure figcaption img ruby rt rp abbr small u'.split(' ');
@@ -11,6 +11,7 @@ export async function documentEpub(file:File,ext:string){
   function add(name:string,value:string){z[name]=strToU8(value);}
   const page=(body:string)=>'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>'+escapeXml(title)+'</title><style>img{max-width:100%;height:auto}body{line-height:1.55;overflow-wrap:anywhere}pre{white-space:pre-wrap}</style></head><body>'+body+'</body></html>';
   let spine='',manifest='',toc='',images=0,bytes=0,sections=0,expected=1;
+  const compactPage=pageCompressor();
   async function picture(url:string){
     if(!/^(blob:|data:image\/(?:jpeg|jpg|png|gif|webp|avif)[;,])/i.test(url))throw Error('Unsupported embedded artwork.');
     const blob=await (await fetch(url)).blob();
