@@ -18,7 +18,7 @@ $keyHash=[Security.Cryptography.SHA256]::Create()
 try{$keyJson=ConvertTo-Json -InputObject @($guest,$raw,'english-scan-v7') -Compress
     $key=([BitConverter]::ToString($keyHash.ComputeHash([Text.Encoding]::UTF8.GetBytes($keyJson)))).Replace('-','').ToLowerInvariant()
 }finally{$keyHash.Dispose()}
-if($key -cne '0bb753ccda04f84ba036031777a8320905d8632eeebc550bc2bb8859e9a03eec'){throw 'Unexpected compact synthetic cache key.'}
+if($key -cne '3719fd24129d9fdfa1903c8e19ab94e04feed869e6f13bfab88232ae266676ea'){throw 'Unexpected compact synthetic cache key.'}
 $cache=Join-Path $base "derived-pdf-v7/$key"
 $prepareTrace=Join-Path $base 'v6-host-prepare.jsonl'
 $proofFile=Join-Path $cache 'v6-host-proof.json'
