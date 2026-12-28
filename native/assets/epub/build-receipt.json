@@ -4,18 +4,18 @@
     {
       "file": "paginator.js",
       "sourceSHA256": "51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea",
-      "modifiedSHA256": "9f8aa587d8420e506fa8e3812f05250e4e48e42c71234b4bf5a02342f35f3398"
+      "modifiedSHA256": "f7f0fc6ef853dd7a78eb594e52e811c60aeee63a8d2b22202859999701b40bfd"
     },
     {
       "file": "fixed-layout.js",
       "sourceSHA256": "7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c",
-      "modifiedSHA256": "ec190af5c99ddb8e49da46907da679d17007662c432e14f1e0ae3178675cbbb9"
+      "modifiedSHA256": "b2ce64343fdc0f5a8286ea1d203a3f3e55e8a6df373044d10dfc99eaf91e3f27"
     }
   ],
   "dompurify": "3.5.1",
   "esbuild": "0.28.2",
   "pageFlip": "2.0.7",
   "rustleSHA256": "3282e0eac4157e04279ab8a65d1da43724203ebe8e9256e0620cadcdd90fd61a",
-  "assetBytes": 232709,
-  "htmlSHA256": "e7047f9c40f2991bae3a4fde1e43a20ce77841a445e206b9cbded5d78ef8c555"
+  "assetBytes": 233428,
+  "htmlSHA256": "054137cfdd48a35f8e2400232bdc294d3c730655277499002b3063c03d65364c"
 }

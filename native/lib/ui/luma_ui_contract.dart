@@ -197,6 +197,8 @@ class LumaUiSnapshot {
     this.readerNotice,
     this.progress,
     this.positionLabel = '',
+    this.originalPdfPage,
+    this.originalPdfPageCount,
     this.accountScope,
     this.readerScope,
     this.canPrev = false,
@@ -215,6 +217,8 @@ class LumaUiSnapshot {
   final List<LumaBookTile> books;
   final String? selectedBookId, title, error, readerNotice;
   final String format, positionLabel, syncStatus;
+  // Exact fixed-page PDFium positions only, never inferred for EPUB/reflow.
+  final int? originalPdfPage, originalPdfPageCount;
   // Opaque generation identifiers from the native controller, not user IDs.
   final Object? accountScope, readerScope;
   final bool loading, canPrev, canNext, inkActive, signedIn;

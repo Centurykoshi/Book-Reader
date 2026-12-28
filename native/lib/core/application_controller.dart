@@ -832,6 +832,7 @@ class NativeReaderController extends ChangeNotifier {
     final pdf = b?.format == BookFormat.pdf,
         epub = b?.format == BookFormat.epub;
     final nav = s?.canNavigate == true;
+    final originalPdf = nav && pdf && activeVariant == 'pdf';
     return LumaUiSnapshot(
       books: (account.transitioning || account.blocked) && !account.signedIn
           ? const []
@@ -878,6 +879,8 @@ class NativeReaderController extends ChangeNotifier {
       error: error ?? s?.error,
       readerNotice: _conversionFallback,
       progress: nav ? pos?.fraction : null,
+      originalPdfPage: originalPdf ? pos?.page : null,
+      originalPdfPageCount: originalPdf ? pos?.pageCount : null,
       positionLabel: pdf && activeVariant == 'pdf' && pos?.page != null
           ? 'Page ${pos!.page}${pos.pageCount != null ? ' / ${pos.pageCount}' : ''}'
           : (pos?.chapter ??

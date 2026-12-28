@@ -235,6 +235,13 @@ try {
     } catch {
         Write-Warning "Actual window screenshot unavailable: $_. The native startup test itself succeeded."
     }
+    if($conversionGate){
+        $stage='native-epub-navigation-reopen'
+        if($BookPath.Count -lt 2){throw 'Missing required synthetic two-chapter EPUB.'}
+        Close-OwnedProcess $process
+        $process=$null
+        & "$PSScriptRoot/smoke_navigation.ps1" -App $app -WorkingDirectory $root -Fixture $BookPath[1] -AppData $smokeAppData -OutputDir ([IO.Path]::GetDirectoryName($zip))
+    }
 } catch {
     $primary=$_
     Write-Warning ("PRIMARY NATIVE SMOKE FAILURE ["+$stage+"]: "+$primary.Exception.Message)

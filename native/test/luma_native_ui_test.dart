@@ -174,7 +174,8 @@ void main() {
       expect(b.dx, greaterThan(a.dx));
       expect(c.dy, greaterThan(a.dy));
       expect(tester.getSize(cards.at(0)).aspectRatio, closeTo(.75, .001));
-      await tester.tap(find.byTooltip('Hide library'));
+      expect(find.byTooltip('Hide library'), findsNothing);
+      await tester.tap(find.text('Fixture book'));
       await tester.pumpAndSettle();
       expect(find.text('Luma Book Reader'), findsNothing);
       await tester.tap(find.byTooltip('Show library'));
