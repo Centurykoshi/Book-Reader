@@ -16,3 +16,7 @@ jobs:
       - run: |
           git merge-base --is-ancestor dcea8c009faae9b9e81e414ba1ff7d8ab28cfa61 HEAD
           git cat-file -e c01491cf7cffb6d4593ad66c22691be15332fc21^{commit}
+          git ls-files | grep -E 'epub.*build|build.*epub|native/tools/epub/scripts/|android.*yml'
+          git rev-parse HEAD^{tree} origin/native/v7-ocr-source-handoff
+          git ls-tree -r c01491cf7cffb6d4593ad66c22691be15332fc21 native
+          git ls-tree origin/native/v7-ocr-source-handoff native/tools/pdf_conversion_v7
