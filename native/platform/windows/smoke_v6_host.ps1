@@ -1,0 +1,125 @@
+#requires -Version 5.1
+# Exact synthetic v6 host lifecycle. Programmatic normal ReaderSession seek
+# in the flagged app, not physical keyboard or touchscreen testing.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$BundleZip,[Parameter(Mandatory)][string]$Fixture)
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if($env:OS -ne 'Windows_NT' -or $env:GITHUB_ACTIONS -ne 'true'){throw 'Hosted Windows v6 proof only.'}
+$raw='80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff'
+$zip=(Resolve-Path -LiteralPath $BundleZip).Path
+$fixture=(Resolve-Path -LiteralPath $Fixture).Path
+if((Get-Item -LiteralPath $fixture).Length -ne 20704 -or (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $raw){throw 'Unexpected v6 synthetic fixture.'}
+$ownerHash=[Security.Cryptography.SHA256]::Create()
+try{$guest=([BitConverter]::ToString($ownerHash.ComputeHash([Text.Encoding]::UTF8.GetBytes('guest')))).Replace('-','').ToLowerInvariant()}finally{$ownerHash.Dispose()}
+$base=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'com.centurykoshi/Luma Book Reader/luma-native-v1'
+if(Test-Path -LiteralPath $base){throw 'Expected entirely fresh hosted guest data. Never remove prior library.'}
+$cache=Join-Path $base "guest-conversion/derived-pdf-v6/$guest/$raw-english-scan-v6"
+$proofFile=Join-Path $cache 'v6-host-proof.json'
+$trace=Join-Path $cache 'v6-host-stage.jsonl'
+$out=[IO.Path]::GetDirectoryName($zip)
+$root=Join-Path ([IO.Path]::GetTempPath()) ('luma-v6-smoke-'+[guid]::NewGuid().ToString('N'))
+$process=$null
+function Read-BoundedJson([string]$file,[long]$limit){
+    $info=Get-Item -LiteralPath $file -ErrorAction Stop
+    if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -lt 2 -or $info.Length -gt $limit){throw 'Unexpected synthetic receipt type or size.'}
+    return Get-Content -LiteralPath $file -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
+}
+function Safe-Trace {
+    if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
+    $info=Get-Item -LiteralPath $trace
+    if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
+    $allowed=@('host-start','checkpoint-30-painted','page-25-real-cfi-saved','normal-display-final','final-31-same-cfi-painted','page-31-painted-and-saved')
+    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 12)){
+        try{$v=$line|ConvertFrom-Json -ErrorAction Stop;if(@($v.PSObject.Properties.Name).Count -eq 1 -and $allowed -ccontains $v.stage){Write-Output ('v6-stage: '+$v.stage)}}catch{}
+    }
+}
+function Close-Owned([Diagnostics.Process]$p){
+    if($null -eq $p){return}
+    $desc=@()
+    try{
+        $all=@(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name)
+        $ids=@([uint32]$p.Id)
+        for($i=0;$i -lt 12;$i++){
+            $new=@($all|Where-Object {$_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids})
+            if($new.Count -eq 0){break};$desc+=$new;$ids+=@($new|ForEach-Object {[uint32]$_.ProcessId})
+        }
+    }catch{}
+    try{if(!$p.HasExited){[void]$p.CloseMainWindow();if(!$p.WaitForExit(6000)){try{$p.Kill($true)}catch{Stop-Process -Id $p.Id -Force};[void]$p.WaitForExit(4000)}}}catch{}
+    foreach($child in $desc){
+        if($child.Name -notin @('msedgewebview2.exe','crashpad_handler.exe')){continue}
+        try{$still=Get-CimInstance Win32_Process -Filter ("ProcessId="+$child.ProcessId) -Property ProcessId,CreationDate,Name
+            if($null -ne $still -and $still.Name -eq $child.Name -and $still.CreationDate -eq $child.CreationDate){Stop-Process -Id $child.ProcessId -Force -ErrorAction Stop}}catch{}
+    }
+}
+try{
+    Expand-Archive -LiteralPath $zip -DestinationPath $root
+    $app=Join-Path $root 'luma_book_reader_native.exe'
+    $info=(Get-Item -LiteralPath $app).VersionInfo
+    if($info.CompanyName -ne 'com.centurykoshi' -or $info.ProductName -ne 'Luma Book Reader'){throw 'Unexpected v6 preview binary.'}
+    $started=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $old=[Environment]::GetEnvironmentVariable('LUMA_NATIVE_PDF_V6_SMOKE','Process')
+    try{
+        $env:LUMA_NATIVE_PDF_V6_SMOKE=$raw
+        $process=Start-Process -FilePath $app -WorkingDirectory $root -ArgumentList @('"'+$fixture+'"') -PassThru
+    }finally{[Environment]::SetEnvironmentVariable('LUMA_NATIVE_PDF_V6_SMOKE',$old,'Process')}
+    $wait=[Diagnostics.Stopwatch]::StartNew()
+    do{
+        Start-Sleep -Milliseconds 350
+        $process.Refresh()
+        if($process.HasExited){throw 'V6 app exited before synthetic host proof.'}
+        if(Test-Path -LiteralPath $proofFile -PathType Leaf){break}
+    }while($wait.Elapsed.TotalSeconds -lt 180)
+    if(!(Test-Path -LiteralPath $proofFile -PathType Leaf)){throw 'No actual programmatic native v6 30-to-31 lifecycle proof within 180 seconds.'}
+    if(!$process.Responding -or $process.MainWindowTitle -ne 'Luma Book Reader'){throw 'Actual v6 reader window is not responsive.'}
+    $proof=Read-BoundedJson $proofFile 8192
+    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
+    if(@($proof.PSObject.Properties.Name).Count -ne $keys.Count -or @($proof.PSObject.Properties.Name|Where-Object {$keys -cnotcontains $_}).Count -ne 0){throw 'Unexpected lifecycle proof schema.'}
+    if($proof.schema -ne 1 -or $proof.revision -cne 'english-scan-v6' -or $proof.sourceId -cne $raw -or $proof.checkpointReady -ne 30 -or $proof.totalSourcePages -ne 31 -or
+        $proof.checkpointPainted -isnot [bool] -or !$proof.checkpointPainted -or $proof.page25ActualMovedCfiSaved -isnot [bool] -or !$proof.page25ActualMovedCfiSaved -or $proof.finalSameCfiPainted -isnot [bool] -or !$proof.finalSameCfiPainted -or $proof.page31ActualMovedCfiSaved -isnot [bool] -or !$proof.page31ActualMovedCfiSaved -or
+        $proof.mode -cne 'programmatic-native-host-lifecycle' -or $proof.physicalKeyboardVerified -isnot [bool] -or $proof.physicalKeyboardVerified -or
+        $proof.checkpointSha256 -cnotmatch '^[a-f0-9]{64}$' -or $proof.finalSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+        $proof.checkpointSha256 -ceq $proof.finalSha256 -or $proof.createdAtMs -lt $started -or $proof.createdAtMs -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000)){throw 'Incomplete real host lifecycle evidence.'}
+    $generations=@(Get-ChildItem -LiteralPath $cache -Directory|Where-Object {$_.Name -cmatch '^g-[a-f0-9]{32}$' -and ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0})
+    if($generations.Count -ne 2){throw 'Expected the two verified immutable fixture generations.'}
+    $finalGen=$null;$checkpointVerified=$false
+    foreach($g in $generations){
+        $r=Read-BoundedJson (Join-Path $g.FullName 'receipt.json') 16384
+        $epub=Join-Path $g.FullName 'book.epub'
+        $epubInfo=Get-Item -LiteralPath $epub -ErrorAction Stop
+        if(($epubInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            $r.revision -cne 'english-scan-v6' -or $r.rawId -cne $raw -or $r.sourceBytes -ne 20704 -or
+            $r.ownerDigest -cne $guest -or $r.generation -cne $g.Name -or
+            $r.output.total -ne 31 -or $r.output.bytes -ne $epubInfo.Length -or
+            (Get-FileHash -LiteralPath $epub -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.sha256){throw 'Immutable fixture generation digest or identity mismatch.'}
+        if($r.output.kind -ceq 'checkpoint' -and $r.output.ready -eq 30 -and $r.sha256 -ceq $proof.checkpointSha256){$checkpointVerified=$true}
+        if($r.output.kind -ceq 'final' -and $r.output.ready -eq 31 -and $r.sha256 -ceq $proof.finalSha256){$finalGen=$g.Name}
+    }
+    if(!$checkpointVerified -or $null -eq $finalGen){throw 'Both actual checkpoint and final ZIPs must be sealed.'}
+    $position=Read-BoundedJson (Join-Path $cache 'reader-position-v1.json') 16384
+    if($position.schema -ne 1 -or $position.sourceId -cne $raw -or $position.sourceBytes -ne 20704 -or
+        $position.revision -cne 'english-scan-v6' -or $position.generation -cne $finalGen -or $position.ownerDigest -cne $guest -or
+        $position.position.representation -cne 'reflow-english-scan-v6' -or $position.position.page -ne 31 -or $position.position.pageCount -ne 31 -or
+        $position.position.cfi -isnot [string] -or $position.position.cfi.Length -gt 4096 -or !$position.position.cfi.StartsWith('epubcfi(') -or !$position.position.cfi.EndsWith(')')){throw 'Normal local v6 progress did not retain the real final source-anchored CFI.'}
+    $library=Read-BoundedJson (Join-Path $base 'library-v1.json') 1048576
+    if($library.version -ne 2 -or @($library.scopes).Count -ne 1 -or $library.scopes[0].scope -cne 'guest' -or @($library.scopes[0].books).Count -ne 1 -or
+        $library.scopes[0].books[0].id -cne $raw -or $library.scopes[0].books[0].format -cne 'pdf' -or
+        (Get-FileHash -LiteralPath (Join-Path $base "books/$raw.pdf") -Algorithm SHA256).Hash.ToLowerInvariant() -cne $raw){throw 'Original raw PDF identity changed or derived book duplicated the shelf.'}
+    if($library.scopes[0].books[0].PSObject.Properties.Name -ccontains 'position' -and $null -ne $library.scopes[0].books[0].position){throw 'V6 preview unexpectedly changed original library position.'}
+    Safe-Trace
+    Start-Sleep -Milliseconds 800
+    $png=Join-Path $out 'Luma-Windows-V6-Actual-Final-Reader.png'
+    & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $png
+    if(!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1000){throw 'Missing actual v6 final reader screenshot.'}
+    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
+    $summary|ConvertTo-Json -Compress|Write-Output
+    $summary|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-V6-Host-Proof.json') -Encoding UTF8
+}catch{
+    $primary=$_
+    try{Safe-Trace}catch{}
+    try{if($null -ne $process -and !$process.HasExited -and $process.MainWindowTitle -eq 'Luma Book Reader'){& "$PSScriptRoot/capture_window.ps1" -Process $process -Output (Join-Path $out 'Luma-Windows-V6-Host-Failure.png')}}catch{}
+    throw $primary
+}finally{
+    Close-Owned $process
+    try{if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}}catch{Write-Warning 'Own extracted fixture bundle remains locked; hosted runner will discard it.'}
+}

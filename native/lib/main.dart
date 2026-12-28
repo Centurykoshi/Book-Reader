@@ -11,6 +11,7 @@ import 'core/vocabulary.dart';
 import 'renderers/pdf_surface.dart';
 import 'renderers/pdf_conversion_view.dart';
 import 'reader/converted_pdf_surface.dart';
+import 'reader/progressive_pdf_v6_surface.dart';
 import 'reader/epub_surface.dart';
 import 'ui/luma_shell.dart';
 
@@ -195,6 +196,28 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                   book: book,
                   appearance: c.appearance,
                   session: session,
+                ),
+              );
+            }
+            if (variant == nativePdfV6Variant) {
+              final scope = c.account.scope;
+              return KeyedSubtree(
+                key: ObjectKey(session),
+                child: NativeProgressivePdfV6Surface(
+                  book: book,
+                  session: session,
+                  appearance: c.appearance,
+                  cacheRoot: c.conversionCacheRoot,
+                  ownerScope: c.v6OwnerScope,
+                  isCurrentOwner: () => c.v6SessionCurrent(session, scope),
+                  onPosition: (pos, moved) =>
+                      c.reportV6Position(session, scope, pos, moved),
+                  onDisplayed: (ready, total) =>
+                      c.reportV6Displayed(session, scope, ready, total),
+                  onNavigationAvailability: (prev, next) =>
+                      c.reportV6Navigation(session, scope, prev, next),
+                  onOriginal: (reason, anchor) =>
+                      c.v6Fallback(session, scope, reason, anchor),
                 ),
               );
             }

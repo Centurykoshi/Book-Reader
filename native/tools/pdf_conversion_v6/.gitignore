@@ -1,0 +1,11 @@
+node_modules/
+assets/
+public/
+src/ocr-manifest.generated.ts
+src/native-worker-text.ts
+src/native-converter.generated.ts
+src/native-scan-reader.generated.ts
+tests/output/
+tests/host-fixtures/
+tests/fixtures/*.pdf
+!tests/fixtures/formatting.pdf
