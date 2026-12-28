@@ -1,0 +1,46 @@
+# Tiny filesystem diagnostic on exact pinned Dart SDK, no app compile or user data.
+name: Luma Windows Dart path diagnostic
+on:
+  push:
+    branches: [native/windows-path-diagnostic]
+    paths: ['native/tools/windows_path_diagnostic.dart','.github/workflows/luma-windows-path-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: luma-windows-path-diagnostic
+  cancel-in-progress: true
+jobs:
+  diagnose:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-path-diagnostic' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check isolated diagnostic-only source scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ((git rev-parse HEAD^).Trim() -ne '6a656a7804b972edd259b44329eb8015526a4183') { throw 'Wrong source base' }
+          $actual=@(git diff --name-only HEAD^ HEAD | Sort-Object)
+          $expected=@('.github/workflows/luma-windows-path-diagnostic.yml','native/tools/windows_path_diagnostic.dart') | Sort-Object
+          if (($actual -join ';') -cne ($expected -join ';')) { throw 'Unexpected non-diagnostic file change' }
+      - name: Fetch exact official pinned Flutter Dart distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sdk=Join-Path $env:RUNNER_TEMP 'luma-path-probe-flutter'
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter checkout failed' }
+          if ((git -C $sdk rev-parse HEAD).Trim() -ne 'fd84ba6db81a704a5cc59ea539c3ecc244c930b3') { throw 'Unexpected Flutter revision' }
+          "$sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Exact Windows Dart short and long path filesystem probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          dart --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dart native/tools/windows_path_diagnostic.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
