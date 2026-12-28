@@ -211,22 +211,49 @@ def open_saved_book(title):
     t = wait_node(lambda s: norm(title) in norm(s), "persisted book tile")
     tap_node(t)
 
+def dictionary_editable(root):
+    # A Flutter TextField may expose its placeholder in a separate hint
+    # property or merge it with semantics. Trust the actual focused native
+    # accessibility EditText rather than requiring a literal placeholder.
+    fields = [n for n in root.iter("node")
+              if visible(n) and n.get("package") == APP
+              and n.get("class", "").endswith(".EditText")]
+    focused = [n for n in fields if n.get("focused") == "true"]
+    if len(focused) == 1:
+        return focused[0]
+    if not focused and len(fields) == 1:
+        return fields[0]
+    return None
+
+def keyboard_visible(root, diagnostics):
+    return (any("inputmethod" in n.get("package", "").lower() for n in root.iter("node"))
+            or bool(re.search(r"\b(?:mInputShown|mIsInputViewShown)=true\b", diagnostics)))
+
 def dictionary_check():
     click_label("Dictionary")
-    tap_node(wait_node(lambda s: norm(s) == "look up a word", "dictionary input"))
+    field = wait("focused enabled dictionary EditText", lambda: dictionary_editable(tree()), 45)
+    tap_node(field)
     shell("input", "text", "serene")
-    # Search via real dialog action; if keyboard covers results, it may be
-    # dismissed by Android Back, never by a hidden app bridge.
-    click_label("Look up")
-    wait_node(lambda s: norm(s) == "save meaning", "offline dictionary result", 35)
-    screenshot("android-offline-dictionary.png")
-    # Close button is part of the actual dialog. Back can dismiss keyboard
-    # first, then the modal. Bounded and verified to stop at library.
-    for _ in range(3):
-        if pick_node(tree(), lambda s: norm(s) == "import books") is not None:
-            return
+    def typed():
+        n = dictionary_editable(tree())
+        return n if n is not None and any("serene" in norm(s) for s in labels(n)) else None
+    wait("actual dictionary input contains serene", typed, 15)
+    # Prefer the visible dialog's actual search icon. Some Android Flutter
+    # accessibility builds omit tooltips; submit through the keyboard then.
+    action = pick_node(tree(), lambda s: norm(s) == "look up")
+    if action is not None:
+        tap_node(action)
+    else:
+        shell("input", "keyevent", "KEYCODE_ENTER")
+    if keyboard_visible(tree(), shell("dumpsys", "input_method")):
         shell("input", "keyevent", "KEYCODE_BACK")
-        time.sleep(.5)
+    # Positive proof is the genuine bundled WordNet definition displayed on
+    # actual pixels, not an input field containing only the term 'serene'.
+    # Bundled English shard entry: "not agitated; without losing self-possession".
+    visible_words("not agitated", "android-offline-dictionary.png", 55)
+    require(no_default_network(), "Dictionary lookup was not offline")
+    close = wait_node(lambda s: norm(s) == "close", "dictionary Close control", 15)
+    tap_node(close)
     wait_node(lambda s: norm(s) == "import books", "after dictionary")
 
 def main():
@@ -236,7 +263,7 @@ def main():
     result = {"schema": 1, "androidEmulator": True, "apkMode": "debug x86_64 (not delivered ARM64)",
               "offline": False, "pdfEpubReceipt": False, "pdfScreenshotPaint": False,
               "directEpubPaint": False, "offlineReopen": False, "pageTurn": False,
-              "convertedPdfOfflineReopen": False, "offlineDictionary": False}
+              "convertedPdfOfflineReopen": False, "dictionaryAttempted": False, "offlineDictionary": False}
     try:
         adb("install", str(APK), timeout=120)
         require(shell("run-as", APP, "id").startswith("uid="), "Dedicated debug package not accessible")
@@ -259,9 +286,6 @@ def main():
         visible_words("small luminous window faces the garden", "android-converted-pdf.png")
         result["pdfScreenshotPaint"] = True
         return_library()
-        dictionary_check()
-        result["offlineDictionary"] = True
-        print("Offline bundled dictionary result verified", flush=True)
         open_picker("little-window.epub")
         visible_words("windowsill was serene", "android-original-epub.png")
         result["directEpubPaint"] = True
@@ -283,6 +307,12 @@ def main():
         open_saved_book("prose")
         visible_words("small luminous window faces the garden", "android-converted-pdf-reopen.png")
         result["convertedPdfOfflineReopen"] = True
+        print("Converted PDF reopened offline", flush=True)
+        return_library()
+        result["dictionaryAttempted"] = True
+        dictionary_check()
+        result["offlineDictionary"] = True
+        print("Offline bundled dictionary result verified", flush=True)
     finally:
         (OUT/"runtime-state.json").write_text(json.dumps(result, indent=2) + "\n")
         if not all(result[k] for k in ("offline", "pdfEpubReceipt", "pdfScreenshotPaint",
