@@ -199,7 +199,8 @@ class _LumaNativeAppState extends State<LumaNativeApp>
               context: navigator.currentContext!,
               builder: (_) => _DictionaryDialog(
                 controller: c,
-                selected: c.session?.selection ?? '',
+                selected: '',
+                initialSaved: true,
               ),
             ),
           ),
@@ -207,37 +208,12 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             final book = c.book, session = c.session;
             if (book == null || session == null) return const SizedBox.shrink();
             final variant = c.activeVariant;
-            final markScope = c.account.scope;
             Widget withMarks(Widget reader) => SelectionMarkTools(
               marks: session.marks,
               session: session,
               color: c.appearance.highlight,
-              onDictionary: (captured) async {
-                final marks = session.marks;
-                final nav = navigator.currentState;
-                final dialogContext = navigator.currentContext;
-                if (captured.trim().isEmpty ||
-                    marks?.isActive != true ||
-                    !identical(c.session, session) ||
-                    c.account.scope != markScope ||
-                    nav == null ||
-                    dialogContext == null)
-                  return;
-                final route = DialogRoute<void>(
-                  context: dialogContext,
-                  builder: (_) =>
-                      _DictionaryDialog(controller: c, selected: captured),
-                );
-                void close() => scheduleMicrotask(() {
-                  if (route.isActive) nav.removeRoute(route);
-                });
-                marks!.onClose(close);
-                try {
-                  await nav.push(route);
-                } finally {
-                  marks.removeClose(close);
-                }
-              },
+              paper: c.appearance.background,
+              inlineLookup: c.inlineLookup,
               child: reader,
             );
             if (book.format == BookFormat.epub) {
@@ -338,7 +314,8 @@ class _LumaNativeAppState extends State<LumaNativeApp>
 class _DictionaryDialog extends StatefulWidget {
   final NativeReaderController controller;
   final String selected;
-  const _DictionaryDialog({required this.controller, required this.selected});
+  final bool initialSaved;
+  const _DictionaryDialog({required this.controller, required this.selected, this.initialSaved = false});
   @override
   State<_DictionaryDialog> createState() => _DictionaryDialogState();
 }
@@ -350,7 +327,8 @@ class _DictionaryDialogState extends State<_DictionaryDialog> {
   );
   late final String _scope = widget.controller.account.scope;
   List<DictionaryMeaning> _meanings = [];
-  bool _saved = false, _loading = false;
+  late bool _saved = widget.initialSaved;
+  bool _loading = false;
   String _message = 'Enter a word to look up its offline meaning.';
   @override
   void initState() {
@@ -359,7 +337,7 @@ class _DictionaryDialogState extends State<_DictionaryDialog> {
     // Capture the account once the dialog opens; reject stale edits after
     // logout or account switch, including a return to the same account.
     _scope;
-    if (widget.selected.trim().isNotEmpty)
+    if (!widget.initialSaved && widget.selected.trim().isNotEmpty)
       WidgetsBinding.instance.addPostFrameCallback((_) => _search());
   }
 

@@ -23,6 +23,7 @@ import 'library_repository.dart';
 import 'local_json.dart';
 import 'local_covers.dart';
 import 'reader_session.dart';
+import 'inline_lookup.dart';
 import 'vocabulary.dart';
 import 'sync/account.dart';
 import 'sync/engine.dart';
@@ -88,6 +89,7 @@ class NativeReaderController extends ChangeNotifier {
   LumaPdfMode pdfMode = LumaPdfMode.automatic;
   LumaPdfMode? _markViewOverride;
   ReaderSession? session;
+  InlineLookupController? inlineLookup;
   bool loading = true,
       initialized = false,
       dictionaryReady = false,
@@ -184,6 +186,8 @@ class NativeReaderController extends ChangeNotifier {
   }
 
   void _closeReader() {
+    inlineLookup?.dispose();
+    inlineLookup = null;
     session?.removeListener(notifyListeners);
     session?.dispose();
     session = null;
@@ -811,6 +815,8 @@ class NativeReaderController extends ChangeNotifier {
     String? owner,
     bool localOnly,
   ) {
+    inlineLookup?.dispose();
+    inlineLookup = null;
     session?.removeListener(notifyListeners);
     session?.dispose();
     activeVariant = variant;
@@ -896,6 +902,16 @@ class NativeReaderController extends ChangeNotifier {
     );
     session = installed;
     installed.addListener(notifyListeners);
+    inlineLookup = InlineLookupController(
+      session: installed,
+      lookup: dictionary.lookup,
+      lookupPhrase: (term) => dictionary.lookup(term, exact: true),
+      contains: account.contains,
+      saveMeaning: account.save,
+      current: () => dictionaryReady && _scopeCurrent(scope) &&
+          identical(session, installed) && marks.isActive,
+      scopeChanges: account,
+    );
     unawaited(marks.reload());
     if (enabledPdfProgressiveEdition(variant) != null) {
       unawaited(_probePreviousReadingCopy(installed, scope));
@@ -1594,6 +1610,8 @@ class NativeReaderController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    inlineLookup?.dispose();
+    inlineLookup = null;
     account.removeListener(_accountChanged);
     account.dispose();
     session?.removeListener(notifyListeners);

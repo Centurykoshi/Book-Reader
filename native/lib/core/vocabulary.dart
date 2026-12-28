@@ -70,7 +70,7 @@ class NativeDictionary {
     return _cache[key] = value;
   }
 
-  Future<List<DictionaryMeaning>> lookup(String input) async {
+  Future<List<DictionaryMeaning>> lookup(String input, {bool exact = false}) async {
     final word = input
         .trim()
         .toLowerCase()
@@ -86,7 +86,7 @@ class NativeDictionary {
     final ids = <int>{};
     for (final candidate in [
       word,
-      ...(exceptions[word] as List? ?? const []).whereType<String>(),
+      if (!exact) ...(exceptions[word] as List? ?? const []).whereType<String>(),
     ]) {
       ids.addAll((entries[candidate] as List? ?? const []).whereType<int>());
     }

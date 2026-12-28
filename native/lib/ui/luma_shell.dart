@@ -539,6 +539,7 @@ class _LumaShellState extends State<LumaShell> {
           ? 'Highlight color'
           : 'Highlighting is not available for this book',
       child: TextButton(
+        key: const ValueKey<String>('luma-highlight-color'),
         onPressed: available ? () => _highlight(context, s) : null,
         style: TextButton.styleFrom(
           foregroundColor: p.ink,
@@ -2191,6 +2192,9 @@ Future<LumaHighlightChoice?> showLumaHighlight(
                   SizedBox(
                     width: 82,
                     child: OutlinedButton(
+                      key: ValueKey<String>(
+                        'luma-highlight-color-${entry.key.toLowerCase()}',
+                      ),
                       onPressed: () => Navigator.pop(
                         context,
                         LumaHighlightChoice(entry.value),

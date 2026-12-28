@@ -20,6 +20,33 @@ const _hostedControlKeys = {
   'luma-conversion-leaf-frame',
 };
 
+const _hybridRaw =
+    'b6ff3605fac0fcf4888a723f482aacf8e381cb5726c12084d796527835d83df4';
+const _hybridTapKeys = {
+  'luma-highlight-color',
+  'luma-highlight-color-pink',
+  'luma-inline-dictionary-save',
+  'luma-inline-dictionary-more',
+  'luma-inline-dictionary-close',
+  'luma-selection-highlight',
+};
+const _hybridReadKeys = {
+  ..._hybridTapKeys,
+  'luma-inline-dictionary-card',
+  'luma-inline-dictionary-heading',
+  'luma-inline-dictionary-meaning',
+  'luma-selection-actions',
+};
+
+bool _allowedHybrid(String key, NativeBook book, bool Function() current) =>
+    Platform.isWindows &&
+    Platform.environment['GITHUB_ACTIONS'] == 'true' &&
+    Platform.environment['LUMA_NATIVE_PDF_HYBRID1_SMOKE'] == _hybridRaw &&
+    book.id == _hybridRaw &&
+    book.bytes == 161869 &&
+    _hybridReadKeys.contains(key) &&
+    current();
+
 bool _allowed(String key, NativeBook book, bool Function() current) =>
     Platform.isWindows &&
     Platform.environment['GITHUB_ACTIONS'] == 'true' &&
@@ -67,7 +94,9 @@ Future<Widget?> findHostedReaderControl(
   required bool Function() current,
   bool Function(Widget)? accept,
 }) async {
-  if (!_allowed(key, book, current)) return null;
+  if (!_allowed(key, book, current) && !_allowedHybrid(key, book, current)) {
+    return null;
+  }
   for (var attempt = 0; attempt < 50 && current(); attempt++) {
     await WidgetsBinding.instance.endOfFrame;
     if (!current()) return null;
@@ -77,6 +106,14 @@ Future<Widget?> findHostedReaderControl(
   }
   return null;
 }
+
+/// A read-only instantaneous visible-control observation, used only to verify
+/// dismissal of the exact hosted hybrid selection after its normal pointer tap.
+bool hostedHybridControlVisible(
+  String key, {
+  required NativeBook book,
+  required bool Function() current,
+}) => _allowedHybrid(key, book, current) && _visibleControl(key) != null;
 
 /// Synthetic Windows CI only: dispatch a real hit-tested Flutter pointer to
 /// an actual visible production control. This is NOT physical mouse/OS input.
@@ -88,7 +125,10 @@ Future<bool> tapHostedReaderNavigation(
   VoidCallback? onPointerUp,
   double? sliderFraction,
 }) async {
-  if (!_allowed(key, book, current) ||
+  final hybrid = _allowedHybrid(key, book, current) &&
+      _hybridTapKeys.contains(key) && sliderFraction == null &&
+      onPointerUp == null;
+  if (!hybrid && (!_allowed(key, book, current) ||
       (sliderFraction != null &&
           (key != 'luma-page-preview-slider' ||
               !sliderFraction.isFinite ||
@@ -100,7 +140,7 @@ Future<bool> tapHostedReaderNavigation(
         'luma-reader-position',
         'luma-page-preview-slider',
         'luma-page-preview-go',
-      }.contains(key)) {
+      }.contains(key))) {
     return false;
   }
   for (var attempt = 0; attempt < 30 && current(); attempt++) {

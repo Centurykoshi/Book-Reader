@@ -47,6 +47,8 @@ if($beforeLibrary.version -ne 2 -or @($beforeLibrary.scopes).Count -ne 1 -or $be
 $proofFile=Join-Path $cache 'hybrid-host-proof.json'
 $trace=Join-Path $cache 'hybrid-host-stage.jsonl'
 $signal=Join-Path $cache 'hybrid-page2-captured.flag'
+$inlineSignal=Join-Path $cache 'hybrid-page3-captured.flag'
+$inlineProof=Join-Path $cache 'hybrid-inline-actions-proof.json'
 $out=[IO.Path]::GetDirectoryName($zip)
 $root=Join-Path ([IO.Path]::GetTempPath()) ('luma-hybrid-smoke-'+[guid]::NewGuid().ToString('N'))
 $process=$null
@@ -54,7 +56,7 @@ function Safe-Trace {
     if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
     $info=Get-Item -LiteralPath $trace
     if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
-    $allowed=@('hybrid-host-start','hybrid-initial-source-1-accepted','hybrid-source-2-command-rejected','hybrid-page2-text-artwork-verified','hybrid-page2-capture-signal-unavailable','hybrid-page2-capture-signal-accepted','hybrid-page2-origin-changed','hybrid-source-3-command-rejected','hybrid-page3-text-artwork-selection-saved')
+    $allowed=@('hybrid-host-start','hybrid-initial-source-1-accepted','hybrid-source-2-command-rejected','hybrid-page2-text-artwork-verified','hybrid-page2-capture-signal-unavailable','hybrid-page2-capture-signal-accepted','hybrid-page2-origin-changed','hybrid-source-3-command-rejected','hybrid-page3-text-artwork-selection-saved','hybrid-inline-dictionary-captured','hybrid-inline-dictionary-more-verified','hybrid-inline-dictionary-saved','hybrid-inline-highlight-saved','hybrid-inline-actions-verified','hybrid-inline-actions-failed')
     foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 24)){
         try{$v=$line|ConvertFrom-Json -ErrorAction Stop;if(@($v.PSObject.Properties.Name).Count -eq 1 -and $allowed -ccontains $v.stage){Write-Output $v.stage}}catch{}
     }
@@ -99,6 +101,7 @@ try{
         if(Test-Path -LiteralPath $proofFile -PathType Leaf){break}
         $stages=@(Safe-Trace)
         if($stages -ccontains 'hybrid-source-2-command-rejected' -or $stages -ccontains 'hybrid-source-3-command-rejected'){throw 'Actual native source navigation was rejected.'}
+        if($stages -ccontains 'hybrid-inline-actions-failed'){throw 'Actual native inline dictionary/color readiness failed.'}
         if(!$page2Captured -and $stages -ccontains 'hybrid-page2-text-artwork-verified'){
             & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $p2
             if(!(Test-Path -LiteralPath $p2 -PathType Leaf) -or (Get-Item -LiteralPath $p2).Length -lt 1000){throw 'Missing actual hybrid page2 screenshot.'}
@@ -144,7 +147,45 @@ try{
        (HashFile $oldEpub) -cne $oldProof.finalSha256){throw 'Original fixture identity or previous V6 copy/position changed.'}
     & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $p3
     if(!(Test-Path -LiteralPath $p3 -PathType Leaf) -or (Get-Item -LiteralPath $p3).Length -lt 1000){throw 'Missing actual hybrid page3 selected-text screenshot.'}
-    $summary=[ordered]@{mode=$proof.mode;revision=$revision;sourceId=$raw;finalSha256=$proof.finalSha256;page2TextAndOriginalArtworkVisible=$true;page3TextAndOriginalArtworkVisible=$true;artworkRgbaSha256=$artSha;actualSelectionBridgeCfiMatched=$true;sourcePage3ActualCfiPersisted=$true;previousV6BytesAndPositionPreserved=$true;physicalInputVerified=$false;elapsedMs=$wait.ElapsedMilliseconds}
+    # App waits with real selected word and rendered inline definition while we
+    # capture the actual window. Then normal Flutter pointer hit-tests may run.
+    $inlineTemp=$inlineSignal+'.part'
+    $flag=[IO.File]::Open($inlineTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$bytes=[Text.Encoding]::ASCII.GetBytes('preview-captured');$flag.Write($bytes,0,$bytes.Length);$flag.Flush($true)}finally{$flag.Dispose()}
+    [IO.File]::Move($inlineTemp,$inlineSignal)
+    $inlineWait=[Diagnostics.Stopwatch]::StartNew()
+    do{
+        Start-Sleep -Milliseconds 250
+        $process.Refresh()
+        if($process.HasExited){throw 'App exited before inline actions proof.'}
+        if(@(Safe-Trace) -ccontains 'hybrid-inline-actions-failed'){throw 'Actual native inline dictionary/Highlight hit-test or persistence failed.'}
+        if(Test-Path -LiteralPath $inlineProof -PathType Leaf){break}
+    }while($inlineWait.Elapsed.TotalSeconds -lt 45)
+    if(!(Test-Path -LiteralPath $inlineProof -PathType Leaf)){throw 'Missing actual native inline actions proof.'}
+    $inline=Read-BoundedJson $inlineProof 8192
+    $inlineKeys=@('schema','sourceId','revision','generation','autoInlineDefinitionVisible','moreLessHitTested','saveHitTestedAndPersisted','highlightHitTestedAndCfiColorPersisted','selectedColor','dismissalStable','sourcePage3CfiPreserved','mode','createdAtMs')
+    if(@($inline.PSObject.Properties.Name).Count -ne $inlineKeys.Count -or @($inline.PSObject.Properties.Name|Where-Object {$inlineKeys -cnotcontains $_}).Count -ne 0 -or
+      $inline.schema -ne 1 -or $inline.sourceId -cne $raw -or $inline.revision -cne $revision -or $inline.generation -cne $proof.generation -or
+      $inline.selectedColor -cne '#f5b8ce' -or $inline.mode -cne 'synthetic-dom-range-real-flutter-control-hit-tests-not-os-input' -or
+      $inline.createdAtMs -lt $started -or $inline.createdAtMs -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000)){throw 'Inline actions proof identity mismatch.'}
+    foreach($field in @('autoInlineDefinitionVisible','moreLessHitTested','saveHitTestedAndPersisted','highlightHitTestedAndCfiColorPersisted','dismissalStable','sourcePage3CfiPreserved')){
+      if($inline.$field -isnot [bool] -or !$inline.$field){throw "Missing actual inline action $field evidence."}
+    }
+    $appearance=Read-BoundedJson (Join-Path $base 'appearance-v1.json') 1048576
+    if([uint64]$appearance.highlight -ne [uint64]4294293710){throw 'Actual selected H swatch did not persist.'}
+    $vocabulary=Read-BoundedJson (Join-Path $base 'vocabulary-v1.json') 1048576
+    $morning=@($vocabulary.meanings|Where-Object {$_.term -ceq 'morning'})
+    if($vocabulary.version -ne 1 -or $morning.Count -ne 1 -or
+      $morning[0].source -cne 'WordNet 3.0' -or [string]::IsNullOrWhiteSpace($morning[0].definition)){throw 'Saved inline offline dictionary meaning missing or duplicated.'}
+    $marks=Read-BoundedJson (Join-Path $base "marks-v1/guest/$raw.json") 1048576
+    $mark=@($marks.marks|Where-Object {$_.variant -ceq "reflow-$revision" -and $_.excerpt -ceq 'morning' -and $_.highlight -eq $true})
+    if($marks.version -ne 1 -or $marks.bookId -cne $raw -or $mark.Count -ne 1 -or $mark[0].highlightColor -cne '#f5b8ce' -or
+      $mark[0].anchor.kind -cne 'epub' -or $mark[0].anchor.cfi -isnot [string] -or
+      !$mark[0].anchor.cfi.StartsWith('epubcfi(') -or !$mark[0].anchor.cfi.EndsWith(')') -or $mark[0].anchor.cfi.Length -gt 4096){throw 'Actual selected CFI/color mark missing.'}
+    $afterActionPosition=Read-BoundedJson (Join-Path $cache 'reader-position-v1.json') 16384
+    if($afterActionPosition.position.page -ne 3 -or $afterActionPosition.position.cfi -cne $position.position.cfi -or
+      (HashFile $oldPositionFile) -cne $oldPositionHash -or (HashFile $oldReceipt) -cne $oldReceiptHash -or (HashFile $oldEpub) -cne $oldProof.finalSha256){throw 'Inline actions moved reading position or changed previous V6 copy.'}
+    $summary=[ordered]@{mode=$proof.mode;revision=$revision;sourceId=$raw;finalSha256=$proof.finalSha256;page2TextAndOriginalArtworkVisible=$true;page3TextAndOriginalArtworkVisible=$true;artworkRgbaSha256=$artSha;actualSelectionBridgeCfiMatched=$true;sourcePage3ActualCfiPersisted=$true;previousV6BytesAndPositionPreserved=$true;autoInlineDictionaryVisible=$true;actualFlutterMoreLessHitTested=$true;actualFlutterSaveAndGuestVocabularyPersisted=$true;actualFlutterHighlightAndSelectedCfiColorPersisted=$true;selectionDismissalStable=$true;physicalInputVerified=$false;elapsedMs=$wait.ElapsedMilliseconds}
     $summary|ConvertTo-Json -Compress|Write-Output
     $summary|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-Hybrid-Actual-Proof.json') -Encoding UTF8
 }finally{

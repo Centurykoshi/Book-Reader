@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
@@ -52,6 +53,8 @@ class ReaderSession extends ChangeNotifier {
   String? _error;
   String _selection = '';
   Rect? _selectionAnchor;
+  int _selectionRevision = 0;
+  int get selectionRevision => _selectionRevision;
   String get selection => _selection;
   Rect? get selectionAnchor => _selectionAnchor;
   bool isNavigationCurrent(ReaderNavigation source) =>
@@ -65,6 +68,7 @@ class ReaderSession extends ChangeNotifier {
     if (text == _selection && safe == _selectionAnchor) return;
     _selection = text;
     _selectionAnchor = safe;
+    _selectionRevision++;
     notifyListeners();
   }
 
@@ -90,6 +94,7 @@ class ReaderSession extends ChangeNotifier {
     if (!identical(_navigation, navigation)) {
       _selection = '';
       _selectionAnchor = null;
+      _selectionRevision++;
       marks?.select(null);
     }
     _navigation = navigation;
@@ -108,6 +113,7 @@ class ReaderSession extends ChangeNotifier {
     _navigation = null;
     _selection = '';
     _selectionAnchor = null;
+    _selectionRevision++;
     marks?.select(null);
     notifyListeners();
   }
@@ -120,7 +126,20 @@ class ReaderSession extends ChangeNotifier {
 
   Future<void> setPosition(ReaderPosition p, {bool persist = true}) async {
     if (_disposed) return;
+    final before = _position;
+    final moved = persist && (
+      p.page != before.page || p.cfi != before.cfi ||
+      p.chapter != before.chapter ||
+      (p.page == null && p.cfi == null &&
+          (p.fraction - before.fraction).abs() > 0.000001)
+    );
     _position = p;
+    if (moved && (_selection.isNotEmpty || marks?.selected != null)) {
+      // A genuine reading move ends the old selection; passive layout and
+      // preview scrubbing do not. Clear locally synchronously, and let the
+      // scoped renderer dismiss its real selection without blocking turns.
+      unawaited(dismissSelection());
+    }
     notifyListeners();
     if (persist) await onPosition(p);
   }

@@ -1,5 +1,5 @@
 # Isolated native dual-edition correction. No deployment, Android build or user content.
-name: Luma native Windows dual-edition reader and keyboard proof
+name: Luma native Windows inline dictionary and highlight proof
 on:
   push:
     branches: [native/windows-reader-controls-20261228]
@@ -18,18 +18,19 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 9
       - name: Verify exact isolated source ancestry
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 8b49c7987158128370928e0fb1a2d215c2214b14
-          test "$(git rev-parse HEAD^^)" = 95d6277933bfc05365a44d318aded2230c7705f7
-          test "$(git rev-parse HEAD^^^)" = c3039337933876655a25137e1eab91518254e843
-          test "$(git rev-parse HEAD^^^^)" = a41801556f0f116d80f4df81cdce5da011883108
-          test "$(git rev-parse HEAD^^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
+          test "$(git rev-parse HEAD^)" = 0409d350d591490bc5ec06e3cce381c7dc53b7a1
+          test "$(git rev-parse HEAD^^)" = 8b49c7987158128370928e0fb1a2d215c2214b14
+          test "$(git rev-parse HEAD^^^)" = 95d6277933bfc05365a44d318aded2230c7705f7
+          test "$(git rev-parse HEAD^^^^)" = c3039337933876655a25137e1eab91518254e843
+          test "$(git rev-parse HEAD^^^^^)" = a41801556f0f116d80f4df81cdce5da011883108
+          test "$(git rev-parse HEAD^^^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
+          test "$(git rev-parse HEAD^^^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
+          test "$(git rev-parse HEAD^^^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
       - name: Rebuild combined reader from locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -91,7 +92,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 9
       - name: Fetch exact version-pinned Flutter SDK
         shell: pwsh
         run: |
@@ -135,7 +136,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dart test/native_v6_portable_sync_smoke.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart test/native_windows_reader_keyboard_test.dart test/native_epub_selection_geometry_test.dart test/native_reader_wide_selection_test.dart
+          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart test/native_windows_reader_keyboard_test.dart test/native_epub_selection_geometry_test.dart test/native_reader_wide_selection_test.dart test/native_inline_lookup_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true test/native_pdf_hybrid_policy_test.dart test/native_pdf_hybrid_bridge_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -171,7 +172,7 @@ jobs:
             $file=Join-Path 'native/dist/windows' $name
             if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual synthetic host proof: $name" }
           }
-      - name: Actual fresh hybrid text and original artwork in the same native binary
+      - name: Actual fresh hybrid text, original artwork, inline dictionary and Highlight in the same native binary
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -179,6 +180,10 @@ jobs:
           foreach ($name in @('Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png','Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png','Luma-Windows-Hybrid-Actual-Proof.json')) {
             $file=Join-Path 'native/dist/windows' $name
             if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual hybrid synthetic host proof: $name" }
+          }
+          $inlineReceipt=Get-Content -LiteralPath 'native/dist/windows/Luma-Windows-Hybrid-Actual-Proof.json' -Raw | ConvertFrom-Json
+          foreach ($field in @('autoInlineDictionaryVisible','actualFlutterMoreLessHitTested','actualFlutterSaveAndGuestVocabularyPersisted','actualFlutterHighlightAndSelectedCfiColorPersisted','selectionDismissalStable')) {
+            if ($inlineReceipt.$field -isnot [bool] -or !$inlineReceipt.$field) { throw "Missing actual inline dictionary or Highlight proof: $field" }
           }
       - name: Upload scoped synthetic host failure diagnostics
         if: failure()

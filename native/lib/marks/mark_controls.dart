@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/reader_session.dart';
+import '../core/inline_lookup.dart';
+
+import 'inline_selection_card.dart';
 
 import 'mark_session.dart';
 import 'local_marks.dart';
@@ -125,7 +128,11 @@ class SelectionMarkTools extends StatelessWidget {
   final Widget child;
   final MarkSession? marks;
   final ReaderSession? session;
+  // Optional compatibility with old standalone marker callers. The real
+  // reader passes inlineLookup and never shows a second Dictionary button.
   final Future<void> Function(String selection)? onDictionary;
+  final InlineLookupController? inlineLookup;
+  final Color? paper;
   final Color color;
   const SelectionMarkTools({
     super.key,
@@ -134,6 +141,8 @@ class SelectionMarkTools extends StatelessWidget {
     required this.child,
     this.session,
     this.onDictionary,
+    this.inlineLookup,
+    this.paper,
   });
 
   @override
@@ -141,7 +150,8 @@ class SelectionMarkTools extends StatelessWidget {
     final m = marks;
     if (m == null) return child;
     final current = session;
-    final changes = current == null ? m : Listenable.merge([m, current]);
+    final lookup = inlineLookup;
+    final changes = Listenable.merge([m, current, lookup]);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -159,7 +169,88 @@ class SelectionMarkTools extends StatelessWidget {
                     .trim();
             final excerpt = text.length > 420 ? text.substring(0, 420) : text;
             final marking = m.ready && t != null && t.excerpt == excerpt;
-            final dictionary = onDictionary != null && text.isNotEmpty;
+            if (lookup != null && current != null && text.isNotEmpty) {
+              final state = lookup.snapshot;
+              final show = state.started && state.selection == text;
+              final ink = Theme.of(ctx).colorScheme.onSurface;
+              final selected = marking && m.find(t)?.highlight == true;
+              TextButton action(String label, Key key, VoidCallback onPressed) =>
+                  TextButton(
+                    key: key,
+                    style: TextButton.styleFrom(
+                      foregroundColor: ink,
+                      minimumSize: const Size(44, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      textStyle: const TextStyle(fontSize: 13.3, fontWeight: FontWeight.w600),
+                    ),
+                    onPressed: onPressed,
+                    child: Text(label),
+                  );
+              final markTarget = marking ? t : null;
+              final marks = markTarget == null ? null : Semantics(
+                key: const ValueKey('luma-selection-actions'),
+                label: 'Selection actions',
+                container: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (m.paintError != null)
+                        Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Text(m.paintError!),
+                        ),
+                      Wrap(
+                        spacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          action(selected ? 'Remove highlight' : 'Highlight',
+                            const ValueKey('luma-selection-highlight'), () {
+                              if (!m.isActive || m.selected?.matches(markTarget) != true) return;
+                              unawaited(_save(ctx, m, markTarget, highlight: !selected,
+                                color: '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}'));
+                            }),
+                          action(m.find(markTarget)?.note.isNotEmpty == true ? 'Edit note' : 'Note',
+                            const ValueKey('luma-selection-note'), () {
+                              if (m.isActive && m.selected?.matches(markTarget) == true) {
+                                unawaited(current.dismissSelection());
+                                unawaited(_note(ctx, m, markTarget));
+                              }
+                            }),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+              if (!show && marks == null) return const SizedBox.shrink();
+              return InlineSelectionCard(
+                anchor: current.selectionAnchor,
+                selection: text,
+                generation: state.generation,
+                paper: paper ?? Theme.of(ctx).colorScheme.surface,
+                markActions: marks,
+                showDictionary: show,
+                loading: state.loading,
+                title: state.title,
+                subtitle: state.subtitle ?? '',
+                message: state.message ?? '',
+                meanings: state.meanings,
+                isSaved: lookup.contains,
+                onSave: (meaning) async {
+                  final saved = await lookup.save(meaning, expected: state);
+                  if (!saved && lookup.snapshot.generation == state.generation) {
+                    throw StateError('Could not save meaning.');
+                  }
+                },
+                onClose: () => unawaited(current.dismissSelection()),
+              );
+            }
+            final dictionary = lookup == null && onDictionary != null && text.isNotEmpty;
             if (!marking && !dictionary) {
               if (m.error != null)
                 return Align(

@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../lib/core/appearance.dart';
 import '../lib/core/book.dart';
 import '../lib/core/reader_session.dart';
+import '../lib/core/inline_lookup.dart';
+import '../lib/core/dictionary_meaning.dart';
 import '../lib/marks/local_marks.dart';
 import '../lib/marks/mark_controls.dart';
 import '../lib/marks/mark_session.dart';
@@ -45,6 +47,13 @@ class SelectionMarks extends MarkSession {
       'note': note,
       'color': color,
     });
+    final old = find(target);
+    rows = [
+      ...rows.where((row) => !row.target.matches(target)),
+      LocalMark(target, 'mark-fixture', note ?? old?.note ?? '', color ?? old?.color,
+        highlight ?? old?.highlight ?? false, 1, 2),
+    ];
+    notifyListeners();
   }
 }
 
@@ -258,6 +267,170 @@ void main() {
       session.setSelection('stale old surface', source: nav);
       await tester.pumpAndSettle();
       expect(find.byKey(toolbar), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'web-style selection auto dictionary and real mark controls share the anchored reader',
+    (tester) async {
+      tester.view.physicalSize = const Size(1028, 681);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final root = Directory.systemTemp.createTempSync('luma-inline-widget-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final id = '2' * 64;
+      final marks = SelectionMarks(LocalMarks(root, null, id));
+      final session = ReaderSession(
+        NativeBook(id: id, name: 'Fixture.epub', title: 'Fixture',
+          localPath: 'fixture', format: BookFormat.epub, bytes: 1,
+          addedAt: DateTime(2026)),
+        onPosition: (_) async {}, marks: marks,
+      );
+      final nav = SelectionNav();
+      session.attach(nav);
+      final account = ValueNotifier(true);
+      final saved = <String>{};
+      final requests = <String>[];
+      const first = DictionaryMeaning(
+        term: 'morning', pos: 'noun', definition: 'The time from sunrise to noon.',
+        source: 'fixture', synonyms: ['forenoon'], hindi: ['सुबह'],
+      );
+      const second = DictionaryMeaning(
+        term: 'morning', pos: 'noun', definition: 'The earliest period of a day.',
+        source: 'fixture',
+      );
+      const phrase = DictionaryMeaning(
+        term: 'quiet garden', pos: 'noun', definition: 'A tranquil outdoor space.',
+        source: 'WordNet 3.0',
+      );
+      final lookup = InlineLookupController(
+        session: session,
+        lookup: (term) async {
+          requests.add(term);
+          return term == 'morning' ? [first, second] : <DictionaryMeaning>[];
+        },
+        lookupPhrase: (term) async => term == 'quiet garden' ? [phrase] : <DictionaryMeaning>[],
+        contains: (m) => saved.contains(m.key),
+        saveMeaning: (m) async { saved.add(m.key); },
+        current: () => account.value,
+        scopeChanges: account,
+      );
+      addTearDown(() { lookup.dispose(); session.dispose(); account.dispose(); });
+      await tester.pumpWidget(MaterialApp(
+        theme: lumaTheme(const LumaAppearance()),
+        home: Scaffold(body: FractionalTranslation(
+          translation: const Offset(.01, .015),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 40, 20, 30),
+            child: SelectionMarkTools(
+              key: const ValueKey('inline-reader-pane'),
+              marks: marks, session: session, color: const Color(0xfff5b8ce),
+              paper: const Color(0xfffffdf6), inlineLookup: lookup,
+              child: const ColoredBox(color: Colors.white),
+            ),
+          ),
+        )),
+      ));
+      const card = ValueKey('luma-inline-dictionary-card');
+      const mark = ValueKey('luma-selection-actions');
+      const highlight = ValueKey('luma-selection-highlight');
+      const note = ValueKey('luma-selection-note');
+      const more = ValueKey('luma-inline-dictionary-more');
+      const save = ValueKey('luma-inline-dictionary-save');
+      const close = ValueKey('luma-inline-dictionary-close');
+      const paneKey = ValueKey('inline-reader-pane');
+      expect(find.byKey(card), findsNothing);
+      final pane = tester.getRect(find.byKey(paneKey));
+      final anchor = Rect.fromLTWH(pane.left + 380, pane.top + 125, 66, 22);
+      final target = MarkTarget.parse('epub', {
+        'kind': 'epub', 'cfi': 'epubcfi(/6/2!/4/2:0)',
+      }, 'morning');
+      session.setSelection('morning', anchor: anchor, source: nav);
+      marks.select(target);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(highlight).hitTestable(), findsOneWidget);
+      expect(find.byKey(note).hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('luma-selection-dictionary')), findsNothing);
+      expect(tester.getRect(find.byKey(mark)).top, greaterThanOrEqualTo(anchor.bottom));
+      expect(find.byKey(card), findsNothing);
+      await tester.pump(const Duration(milliseconds: 999));
+      expect(find.byKey(card), findsNothing);
+      expect(requests, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pumpAndSettle();
+      expect(requests, ['morning']);
+      expect(find.byKey(card), findsOneWidget);
+      expect(find.byKey(const ValueKey('luma-inline-dictionary-heading')), findsOneWidget);
+      expect(find.text('The time from sunrise to noon.'), findsOneWidget);
+      expect(find.byKey(more).hitTestable(), findsOneWidget);
+      expect(find.byKey(save).hitTestable(), findsOneWidget);
+      expect(tester.getRect(find.byKey(card)).width, 292);
+      expect(tester.getRect(find.byKey(card)).top, greaterThanOrEqualTo(anchor.bottom));
+      expect(tester.getRect(find.byKey(mark)).bottom, lessThanOrEqualTo(anchor.top));
+      expect(tester.getRect(find.byKey(card)).left, closeTo(anchor.left, 1));
+      await tester.tap(find.byKey(more));
+      await tester.pumpAndSettle();
+      expect(find.text('Less'), findsOneWidget);
+      expect(tester.getRect(find.byKey(card)).width, 344);
+      expect(find.text('The earliest period of a day.'), findsOneWidget);
+      expect(find.text('Hindi: सुबह'), findsOneWidget);
+      await tester.tap(find.byKey(more));
+      await tester.pumpAndSettle();
+      expect(find.text('More'), findsOneWidget);
+      expect(tester.getRect(find.byKey(card)).width, 292);
+      await tester.tap(find.byKey(save));
+      await tester.pumpAndSettle();
+      expect(saved, {first.key});
+      expect(find.text('Saved'), findsOneWidget);
+      await tester.tap(find.byKey(highlight));
+      await tester.pumpAndSettle();
+      expect(marks.edits.single['target'], target.anchor);
+      expect(marks.edits.single['color'], '#f5b8ce');
+      expect(find.text('Remove highlight'), findsOneWidget);
+      expect(find.byKey(card), findsOneWidget);
+      await tester.tap(find.byKey(highlight));
+      await tester.pumpAndSettle();
+      expect(marks.edits.last['highlight'], isFalse);
+      expect(find.text('Highlight'), findsOneWidget);
+      expect(session.selection, 'morning');
+
+      // A second actual selection is a new stable query, not a stale card.
+      tester.view.physicalSize = const Size(320, 440);
+      await tester.pumpAndSettle();
+      final narrow = tester.getRect(find.byKey(paneKey));
+      session.setSelection('quiet garden',
+        anchor: Rect.fromLTWH(narrow.left + 4, narrow.top + 4, 100, 20), source: nav);
+      marks.select(MarkTarget.parse('epub', {
+        'kind': 'epub', 'cfi': 'epubcfi(/6/2!/4/4:0)',
+      }, 'quiet garden'));
+      await tester.pump();
+      expect(find.byKey(card), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.byKey(card), findsOneWidget);
+      expect(find.text('A tranquil outdoor space.'), findsOneWidget);
+      final compact = tester.getRect(find.byKey(card));
+      expect(compact.left, greaterThanOrEqualTo(narrow.left));
+      expect(compact.right, lessThanOrEqualTo(narrow.right));
+      expect(compact.top, greaterThanOrEqualTo(narrow.top));
+      expect(compact.bottom, lessThanOrEqualTo(narrow.bottom));
+      await tester.ensureVisible(find.byKey(close));
+      await tester.tap(find.byKey(close));
+      await tester.pumpAndSettle();
+      expect(find.byKey(card), findsNothing);
+      expect(find.byKey(mark), findsNothing);
+      expect(nav.clears, 1);
+      expect(session.selection, isEmpty);
+
+      session.setSelection('morning', anchor: anchor, source: nav);
+      await tester.pump();
+      account.value = false;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.byKey(card), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 
