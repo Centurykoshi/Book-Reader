@@ -60,10 +60,11 @@ try {
  assert.ok(actualFonts.some(f=>!f.custom&&/Georgia|Times New Roman|Noto Serif|Liberation Serif|DejaVu Serif|serif/i.test(f.family)),'actual glyph rendering uses an installed serif family');
  await a.theme({...base,fontFamily:'Monospace'});
  assert.match(await a.family(),/monospace/i);
+ await a.theme({...base,fontFamily:'Noto देवनागरी'});assert.match(await a.family(),/Noto देवनागरी/u,'accepted Unicode combining-mark family survives trusted renderer');
  await a.theme(base);assert.match(await a.family(),/Noto Serif/i);
  assert.deepEqual(a.errors,[]);assert.deepEqual(a.external,[]);await a.context.close();
  const b=await open(authored,{...base,derivedPdfDefault:false});
  assert.match(await b.family(),/monospace/i,'ordinary EPUB retains authored body family');
  assert.deepEqual(b.errors,[]);assert.deepEqual(b.external,[]);await b.context.close();
- console.log(JSON.stringify({test:'actual derived PDF default serif and ordinary EPUB authored font',actualFonts,derivedFallback:true,explicitChoicePreserved:true,ordinaryAuthorFontPreserved:true,networkRequests:0,pageErrors:0}));
+ console.log(JSON.stringify({test:'actual derived PDF default serif and ordinary EPUB authored font',actualFonts,derivedFallback:true,explicitChoicePreserved:true,unicodeFamilyAccepted:true,ordinaryAuthorFontPreserved:true,networkRequests:0,pageErrors:0}));
 }finally{await browser.close();}

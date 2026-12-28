@@ -12,6 +12,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../core/appearance.dart';
 import '../core/book.dart';
 import '../core/reader_session.dart';
+import '../marks/local_marks.dart';
 
 /// Windows InAppWebView 0.6.0 creates separate public controller wrappers
 /// for onWebViewCreated and onLoadStop. Only their underlying platform
@@ -240,6 +241,7 @@ class _EpubContentState extends State<_EpubContent>
   @override
   void initState() {
     super.initState();
+    widget.session.marks?.addListener(_paintMarks);
     final source = widget.derivedSource;
     _hostedFixtureGate = _isHostedFixture(source);
     if (source != null && _fixtureCandidate(source)) {
@@ -378,6 +380,126 @@ class _EpubContentState extends State<_EpubContent>
     }
   }
 
+  int _sentMarks = -1, _markRevealId = 0;
+  bool _sendingMarks = false, _marksPaintSupported = false;
+  Completer<bool>? _markRevealPending;
+
+  void _paintMarks() {
+    unawaited(_flushMarks());
+  }
+
+  Future<void> _flushMarks() async {
+    final marks = widget.session.marks, c = _controller;
+    if (_sendingMarks ||
+        !_ready ||
+        _failed ||
+        !_marksPaintSupported ||
+        marks == null ||
+        !marks.isActive ||
+        !marks.ready ||
+        c == null)
+      return;
+    bool active() =>
+        mounted &&
+        _ready &&
+        !_failed &&
+        marks.isActive &&
+        identical(widget.session.marks, marks) &&
+        identical(c, _controller);
+    _sendingMarks = true;
+    try {
+      while (active() && _sentMarks != marks.paintRevision) {
+        final rev = marks.paintRevision;
+        final rows = marks.rows
+            .where((m) => m.target.anchor['kind'] == 'epub')
+            .map((m) => m.toPaint())
+            .toList();
+        // Only exact CFI/color/booleans go to the trusted renderer. Chunk
+        // large inventories into bounded IPC calls; don't display partial rows.
+        if (!_trueResult(
+              await c.evaluateJavascript(
+                source: 'window.lumaEpub.marksBegin($rev,${rows.length})',
+              ),
+            ) ||
+            !active()) {
+          if (!active()) return;
+          throw StateError('Mark paint transport failed.');
+        }
+        const batch = 32;
+        for (var i = 0; i < rows.length && active(); i += batch) {
+          final data = jsonEncode(rows.sublist(i, min(rows.length, i + batch)));
+          if (!_trueResult(
+            await c.evaluateJavascript(
+              source: 'window.lumaEpub.marksAppend($rev,$i,$data)',
+            ),
+          )) {
+            if (!active()) return;
+            throw StateError('Mark paint transport failed.');
+          }
+        }
+        if (!active()) return;
+        final ok = await c.evaluateJavascript(
+          source: 'window.lumaEpub.marksCommit($rev)',
+        );
+        if (!active()) return;
+        if (!_trueResult(ok)) throw StateError('Mark paint transport failed.');
+        _sentMarks = rev;
+        marks.paintFailure(null);
+      }
+    } catch (_) {
+      if (active())
+        marks.paintFailure(
+          'Annotations could not be displayed. Your saved notes and highlights are unchanged.',
+        );
+    } finally {
+      _sendingMarks = false;
+    }
+  }
+
+  void _cancelMarkReveal() {
+    final pending = _markRevealPending;
+    _markRevealPending = null;
+    if (pending != null && !pending.isCompleted) pending.complete(false);
+  }
+
+  Future<bool> _revealMark(MarkTarget target) async {
+    final marks = widget.session.marks, c = _controller;
+    if (!_ready ||
+        _failed ||
+        !mounted ||
+        marks == null ||
+        !marks.isActive ||
+        c == null ||
+        target.variant != marks.variant ||
+        !goodCfi(target.anchor['cfi']) ||
+        _markRevealPending != null)
+      return false;
+    final id = ++_markRevealId, pending = Completer<bool>();
+    _markRevealPending = pending;
+    try {
+      // Existing cross-platform evaluate+trusted token event, not a separate
+      // WebView callAsync implementation or an injected reading position.
+      final accepted = await c.evaluateJavascript(
+        source:
+            'window.lumaEpub.revealMark(${jsonEncode(target.anchor['cfi'])},$id)',
+      );
+      if (!mounted ||
+          _failed ||
+          !marks.isActive ||
+          !identical(c, _controller) ||
+          !_trueResult(accepted))
+        return false;
+      return await pending.future.timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => false,
+      );
+    } catch (_) {
+      return false;
+    } finally {
+      if (identical(_markRevealPending, pending)) _cancelMarkReveal();
+    }
+  }
+
   bool _assetUrl(WebUri? url) {
     if (url == null) return false;
     final uri = Uri.tryParse(url.toString());
@@ -408,6 +530,10 @@ class _EpubContentState extends State<_EpubContent>
     _deadline?.cancel();
     widget.session.detach(this);
     widget.session.setSelection('');
+    widget.session.marks?.select(null);
+    _cancelMarkReveal();
+    if (widget.session.marks?.reveal == _revealMark)
+      widget.session.marks?.reveal = null;
     widget.session.setError(message);
     setState(() => _message = message);
   }
@@ -438,6 +564,19 @@ class _EpubContentState extends State<_EpubContent>
         _ready = true;
         widget.session.setError(null);
         widget.session.attach(this);
+        final marks = widget.session.marks;
+        _marksPaintSupported = e['markPaint'] == true;
+        if (marks != null && marks.isActive) {
+          marks.reveal = _revealMark;
+          if (!_marksPaintSupported)
+            marks.paintFailure(
+              'This WebView cannot display passage annotations. Saved notes are unchanged; update the system WebView.',
+            );
+          else {
+            marks.paintFailure(null);
+            _paintMarks();
+          }
+        }
         setState(() {});
         break;
       case 'position':
@@ -510,13 +649,42 @@ class _EpubContentState extends State<_EpubContent>
           });
         }
         break;
+      case 'markReveal':
+        final id = _boundedInt(e['requestId'], 0x7fffffff);
+        final pending = _markRevealPending;
+        if (id == _markRevealId &&
+            pending != null &&
+            !pending.isCompleted &&
+            e['ok'] is bool &&
+            widget.session.marks?.isActive == true) {
+          pending.complete(e['ok'] == true);
+        }
+        break;
       case 'selection':
-        if (!_ready ||
-            e['text'] is! String ||
-            (e['text'] as String).length > 4096)
+        if (!_ready) return;
+        if (e['text'] is! String || (e['text'] as String).length > 4096) {
+          widget.session.marks?.select(null);
+          widget.session.setSelection('');
+          widget.onSelection?.call('', null);
           return;
+        }
         final text = e['text'] as String;
         final cfi = _safeCfi(e['cfi']);
+        final marks = widget.session.marks;
+        if (marks != null && marks.isActive) {
+          try {
+            marks.select(
+              cfi.isNotEmpty && text.trim().isNotEmpty
+                  ? MarkTarget.parse(marks.variant, {
+                      'kind': 'epub',
+                      'cfi': cfi,
+                    }, text)
+                  : null,
+            );
+          } catch (_) {
+            marks.select(null);
+          }
+        }
         widget.session.setSelection(text);
         widget.onSelection?.call(text, cfi.isEmpty ? null : cfi);
         break;
@@ -700,6 +868,11 @@ class _EpubContentState extends State<_EpubContent>
   @override
   void dispose() {
     _deadline?.cancel();
+    _cancelMarkReveal();
+    widget.session.marks?.removeListener(_paintMarks);
+    if (widget.session.marks?.reveal == _revealMark)
+      widget.session.marks?.reveal = null;
+    widget.session.marks?.select(null);
     widget.session.detach(this);
     final c = _controller;
     if (c != null && _started)

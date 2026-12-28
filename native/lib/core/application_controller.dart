@@ -15,6 +15,8 @@ import 'appearance.dart';
 import 'book.dart';
 import 'pdf_conversion_job.dart';
 import '../reader/converted_pdf_surface.dart';
+import '../marks/local_marks.dart';
+import '../marks/mark_session.dart';
 import 'library_repository.dart';
 import 'local_json.dart';
 import 'local_covers.dart';
@@ -75,6 +77,7 @@ class NativeReaderController extends ChangeNotifier {
   bool _activeLocalOnly = false;
   String? _conversionFallback;
   LumaPdfMode pdfMode = LumaPdfMode.automatic;
+  LumaPdfMode? _markViewOverride;
   ReaderSession? session;
   bool loading = true,
       initialized = false,
@@ -177,6 +180,7 @@ class NativeReaderController extends ChangeNotifier {
     session = null;
     _selectedRow = null;
     activeVariant = null;
+    _markViewOverride = null;
     convertedPdf = null;
     _lastUserPosition = null;
     _conversionFallback = null;
@@ -399,11 +403,15 @@ class NativeReaderController extends ChangeNotifier {
 
   void setPdfMode(LumaPdfMode mode) {
     if (account.transitioning || account.blocked) return;
+    final hadMarkOverride = _markViewOverride != null;
+    _markViewOverride = null;
     if (mode == pdfMode) {
-      if (book?.format == BookFormat.pdf &&
-          mode == LumaPdfMode.automatic &&
-          activeVariant == 'pdf') {
-        _switchVariant(nativePdfEpubVariant);
+      final current = book;
+      if (current?.format == BookFormat.pdf &&
+          activeVariant != _variantFor(current!.format)) {
+        _switchVariant(_variantFor(current.format));
+        notifyListeners();
+      } else if (hadMarkOverride) {
         notifyListeners();
       }
       return;
@@ -599,8 +607,14 @@ class NativeReaderController extends ChangeNotifier {
     );
     ReaderPosition? observed;
     late ReaderSession installed;
+    final marks = MarkSession(
+      LocalMarks(root, owner, raw.id),
+      variant,
+      isCurrentOwner: () => _scopeCurrent(scope),
+    );
     installed = ReaderSession(
       next,
+      marks: marks,
       onPosition: (p) async {
         if (!_scopeCurrent(scope) || !identical(session, installed)) return;
         final pos = positionForRepresentation(
@@ -648,6 +662,7 @@ class NativeReaderController extends ChangeNotifier {
     );
     session = installed;
     installed.addListener(notifyListeners);
+    unawaited(marks.reload());
   }
 
   void _switchVariant(String variant) {
@@ -655,6 +670,7 @@ class NativeReaderController extends ChangeNotifier {
     if (raw == null) return;
     final scope = account.scope, owner = _owner;
     if (!_scopeCurrent(scope)) return;
+    _markViewOverride = null;
     final last = _lastUserPosition;
     final initial = positionForRepresentation(
       last ?? session?.position,
@@ -788,6 +804,19 @@ class NativeReaderController extends ChangeNotifier {
       pageTurnSound: v.pageTurnSound,
       pdfZoom: appearance.pdfZoom,
     );
+    _persistAppearance();
+  }
+
+  void setHighlight(Color chosen, {Color? custom}) {
+    if (!appearanceReady || account.transitioning || account.blocked) return;
+    appearance = appearance.copyWith(
+      highlight: chosen.withAlpha(255),
+      customHighlight: custom?.withAlpha(255),
+    );
+    _persistAppearance();
+  }
+
+  void _persistAppearance() {
     notifyListeners();
     final next = appearance, owner = account.appearance, scope = account.scope;
     if (owner != null && account.signedIn) {
@@ -824,6 +853,92 @@ class NativeReaderController extends ChangeNotifier {
     );
   }
 
+  /// Explicit passage action may switch a PDF representation. Never move a
+  /// saved CFI onto Original or a PDF rectangle into a reflowed edition.
+  bool canOpenMarkEdition(ReaderSession source, String scope, String variant) {
+    return _scopeCurrent(scope) &&
+        identical(session, source) &&
+        source.marks?.isActive == true &&
+        source.book.format == BookFormat.pdf &&
+        variant != activeVariant &&
+        (variant == 'pdf' || variant == nativePdfEpubVariant);
+  }
+
+  Future<bool> openMarkEdition(
+    ReaderSession source,
+    String scope,
+    MarkTarget target,
+  ) async {
+    if (!canOpenMarkEdition(source, scope, target.variant) ||
+        source.marks?.bookRows.any((m) => m.target.matches(target)) != true)
+      return false;
+    final raw = source.book;
+    ConvertedPdfArtifact? cached;
+    try {
+      if (target.variant == nativePdfEpubVariant) {
+        // Validate the existing exact edition, but never silently regenerate it
+        // when the historical mark's EPUB bytes are missing or corrupt.
+        final job = await PdfConversionJob.prepare(
+          raw,
+          conversionCacheRoot,
+          existingOnly: true,
+        );
+        cached = job.cached;
+        await job.cancel();
+        if (cached == null) return false;
+      } else {
+        await nativePdfConversionId(File(raw.localPath), raw.id, raw.bytes);
+      }
+    } catch (_) {
+      return false;
+    }
+    if (!canOpenMarkEdition(source, scope, target.variant)) return false;
+    _switchVariant(target.variant);
+    final opened = session;
+    if (opened == null ||
+        identical(opened, source) ||
+        opened.book.id != raw.id ||
+        activeVariant != target.variant)
+      return false;
+    // Passage navigation changes only this view, not the owner's/guest's
+    // preference for later books. Only the explicit appearance control writes
+    // the default to its existing preference store.
+    _markViewOverride = target.variant == 'pdf'
+        ? LumaPdfMode.original
+        : LumaPdfMode.automatic;
+    if (cached != null)
+      acceptConverted(opened, cached);
+    else
+      notifyListeners();
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    bool current() =>
+        _scopeCurrent(scope) &&
+        identical(session, opened) &&
+        activeVariant == target.variant &&
+        opened.marks?.isActive == true;
+    while (DateTime.now().isBefore(deadline) && current()) {
+      final marks = opened.marks!;
+      if (opened.error != null || marks.error != null) break;
+      final reveal = marks.reveal;
+      if (marks.ready && opened.canNavigate && reveal != null) {
+        bool ok = false;
+        try {
+          if (marks.rows.any((m) => m.target.matches(target)))
+            ok = await reveal(target);
+        } catch (_) {}
+        if (!current()) return false;
+        if (ok) return true;
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+    if (current()) {
+      error = 'This saved passage could not be opened. The annotation remains saved.';
+      notifyListeners();
+    }
+    return false;
+  }
+
   Future<void> previous() async => await session?.previous();
   Future<void> next() async => await session?.next();
   Future<void> seek(double f) async => await session?.seek(f);
@@ -843,6 +958,7 @@ class NativeReaderController extends ChangeNotifier {
               return LumaBookTile(
                 id: row.rowId,
                 title: local?.title ?? p.basenameWithoutExtension(row.name),
+                fileName: row.name,
                 format: row.format.name,
                 cover: local == null ? null : _covers[local.id],
                 progress: pos?.fraction,
@@ -850,7 +966,7 @@ class NativeReaderController extends ChangeNotifier {
                     ? null
                     : DateTime.fromMillisecondsSinceEpoch(row.lastPositionAt),
                 sizeLabel: row.hasLocalFile
-                    ? '${(row.bytes / (1024 * 1024)).toStringAsFixed(1)} MB${row.localOnly ? ' · Local only' : ''}'
+                    ? '${lumaShortBookBytes(row.bytes)}${row.localOnly ? ' · Local only' : ''}'
                     : 'Add file on this device',
               );
             }).toList()
@@ -859,12 +975,12 @@ class NativeReaderController extends ChangeNotifier {
                   (item) => LumaBookTile(
                     id: item.id,
                     title: item.title,
+                    fileName: item.name,
                     format: item.format.name,
                     cover: _covers[item.id],
                     progress: item.position?.fraction,
                     lastRead: item.openedAt,
-                    sizeLabel:
-                        '${(item.bytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+                    sizeLabel: lumaShortBookBytes(item.bytes),
                   ),
                 )
                 .toList(),
@@ -920,11 +1036,19 @@ class NativeReaderController extends ChangeNotifier {
         seek: nav,
         pdfOriginal: false,
         pdfZoom: false,
-        highlights: false,
+        highlights:
+            appearanceReady &&
+            !account.transitioning &&
+            !account.blocked &&
+            s?.marks != null,
         ink: false,
-        notes: false,
+        notes:
+            nav &&
+            s?.marks != null &&
+            !account.transitioning &&
+            !account.blocked,
       ),
-      pdfMode: pdfMode,
+      pdfMode: _markViewOverride ?? pdfMode,
       accountView: _accountView,
       signedIn: account.auth.session != null,
       syncStatus: _accountView.statusMessage,

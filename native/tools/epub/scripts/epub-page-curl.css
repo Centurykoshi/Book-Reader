@@ -39,3 +39,15 @@
   box-shadow:inset 7px 0 23px -10px color-mix(in srgb,var(--ink) 43%,transparent);
 }
 
+
+/* Paper curves into the binding. Leave pointer and selection events on the book. */
+#content > foliate-view[data-spread]::after{
+  content:"";position:absolute;inset-block:0;left:50%;transform:translateX(-50%);
+  width:min(5%,76px);pointer-events:none;z-index:1;
+  background:linear-gradient(to right,
+    transparent,rgba(44,29,12,.035) 22%,rgba(35,22,8,.105) 42%,
+    rgba(23,15,8,.21) calc(50% - 1px),rgba(20,13,6,.35) 50%,
+    rgba(255,255,255,.18) calc(50% + 1px),rgba(43,28,10,.105) 57%,
+    rgba(43,28,10,.025) 80%,transparent);
+  mask-image:linear-gradient(to bottom,transparent,#000 5%,#000 95%,transparent);
+}

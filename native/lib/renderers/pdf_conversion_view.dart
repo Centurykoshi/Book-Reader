@@ -10,6 +10,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../core/book.dart';
 import '../core/appearance.dart';
 import '../core/pdf_conversion_job.dart';
+import '../ui/luma_conversion_loading.dart';
 
 /// A conversion-only local WebView, never the public site. Flutter owns the
 /// shell, library, consent, progress and file cache; PDF.js and the original
@@ -363,31 +364,14 @@ class _NativePdfConversionViewState extends State<NativePdfConversionView> {
             },
           ),
         ),
-      ColoredBox(
-        color: widget.appearance.background,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(value: _progress),
-                  const SizedBox(height: 16),
-                  Text(_status, textAlign: TextAlign.center),
-                  const SizedBox(height: 10),
-                  TextButton(
-                    onPressed: () => _fallback(
-                      'Conversion cancelled. Reading original PDF.',
-                    ),
-                    child: const Text('Read original PDF'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      LumaConversionLoading(
+        paper: widget.appearance.background,
+        ink: widget.appearance.foreground,
+        status: _status,
+        progress: _progress,
+        onCancel: _finished
+            ? null
+            : () => _fallback('Conversion cancelled. Reading original PDF.'),
       ),
     ],
   );

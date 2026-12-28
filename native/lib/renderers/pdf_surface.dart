@@ -6,6 +6,8 @@ import 'package:pdfrx/pdfrx.dart';
 import '../core/book.dart';
 import '../core/appearance.dart';
 import '../core/reader_session.dart';
+import '../marks/local_marks.dart';
+import '../marks/pdf_marks.dart';
 import 'pdf_source_location.dart';
 
 /// Native PDFium viewer. Uses the actual original PDF bytes and page count,
@@ -30,6 +32,61 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
   bool _ready = false;
   Timer? _selectionTimer;
   int _selectionGeneration = 0;
+
+  int _markPaintRevision = -1;
+  @override
+  void initState() {
+    super.initState();
+    widget.session.marks?.addListener(_marksChanged);
+  }
+
+  void _marksChanged() {
+    final marks = widget.session.marks;
+    if (mounted &&
+        marks != null &&
+        marks.isActive &&
+        marks.paintRevision != _markPaintRevision &&
+        _controller.isReady) {
+      _markPaintRevision = marks.paintRevision;
+      _controller.invalidate();
+    }
+  }
+
+  Future<bool> _revealMark(MarkTarget target) async {
+    final marks = widget.session.marks, n = target.anchor['page'];
+    if (!mounted ||
+        !_ready ||
+        !_controller.isReady ||
+        marks == null ||
+        !marks.isActive ||
+        marks.variant != 'pdf' ||
+        target.variant != 'pdf' ||
+        n is! int ||
+        n < 1 ||
+        n > _controller.pageCount)
+      return false;
+    try {
+      final r = (target.anchor['rects'] as List).first;
+      final layout = _controller.layout.pageLayouts[n - 1];
+      final rect = Rect.fromLTWH(
+        layout.left + (r['x'] as double) * layout.width,
+        layout.top + (r['y'] as double) * layout.height,
+        (r['w'] as double) * layout.width,
+        (r['h'] as double) * layout.height,
+      );
+      if (rect.isEmpty || !rect.isFinite) return false;
+      await _controller.goToPosition(
+        documentOffset: rect.topLeft,
+        zoom: _controller.currentZoom,
+      );
+      return mounted &&
+          marks.isActive &&
+          _controller.isReady &&
+          _controller.visibleRect.overlaps(rect);
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> _reportPage(
     int? page, {
@@ -89,6 +146,8 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
 
   void _selection(PdfTextSelection sel) {
     final generation = ++_selectionGeneration;
+    final marks = widget.session.marks;
+    marks?.select(null);
     _selectionTimer?.cancel();
     if (!sel.hasSelectedText || !sel.isCopyAllowed || sel.isSelectingAllText) {
       widget.session.setSelection('');
@@ -97,6 +156,15 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
     _selectionTimer = Timer(const Duration(milliseconds: 650), () async {
       // Use only already-loaded selected text; large/all-page extraction is not needed for word lookup.
       final text = sel.selectedTextIfLoaded;
+      try {
+        final target = await capturePdfMark(sel, _controller);
+        if (mounted &&
+            generation == _selectionGeneration &&
+            marks?.isActive == true)
+          marks?.select(target);
+      } catch (_) {
+        if (mounted && generation == _selectionGeneration) marks?.select(null);
+      }
       if (mounted && generation == _selectionGeneration)
         widget.session.setSelection(
           text != null && text.length <= 128 ? text : '',
@@ -107,6 +175,11 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
   @override
   void dispose() {
     _selectionTimer?.cancel();
+    _selectionGeneration++;
+    widget.session.marks?.removeListener(_marksChanged);
+    if (widget.session.marks?.reveal == _revealMark)
+      widget.session.marks?.reveal = null;
+    widget.session.marks?.select(null);
     widget.session.detach(this);
     super.dispose();
   }
@@ -118,7 +191,14 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
     initialPageNumber: widget.session.position.page ?? 1,
     params: PdfViewerParams(
       backgroundColor: widget.appearance.background,
-      // Preserve actual PDF artwork; custom page recoloring is not yet enabled.
+      // Preserve actual PDF artwork; non-destructive local mark overlay.
+      pagePaintCallbacks: [
+        (canvas, rect, page) {
+          final marks = widget.session.marks;
+          if (marks?.isActive == true)
+            paintPdfMarks(canvas, rect, page, marks!.rows);
+        },
+      ],
       textSelectionParams: PdfTextSelectionParams(
         onTextSelectionChange: _selection,
       ),
@@ -144,6 +224,11 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
         if (!mounted) return;
         _ready = true;
         widget.session.attach(this);
+        final marks = widget.session.marks;
+        if (marks?.isActive == true) {
+          marks!.reveal = _revealMark;
+          _marksChanged();
+        }
         await _reportPage(
           controller.pageNumber,
           restoring: true,

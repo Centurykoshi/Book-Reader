@@ -1,3 +1,4 @@
+import {createMarkRenderer} from './mark-renderer.mjs';
 import DOMPurify from 'dompurify';
 import { makeBook } from 'foliate-js/view.js';
 import { captureEpubOutgoing } from './epub-outgoing-slide.ts';
@@ -48,7 +49,7 @@ function bindCspTrace(doc){
 }
 let rawRelocationReason=null, navPaintTimer=0, lastNavPaint='', lastNavSection=null;
 const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
-let nav=[],draining=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
+let nav=[],draining=null,revealing=false,markTxn=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
 const reduced=()=>motion.matches||config.reduceMotion===true;
 const zoomed=()=> (window.visualViewport?.scale??1)>1.025;
 const usable=()=>ready&&!reduced()&&!document.hidden&&!zoomed();
@@ -112,7 +113,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){stopTurn()
 window.addEventListener('pagehide',()=>{stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();});
 bindTurnGestures(content,document);
 function requestTurn(action,arg,trustedNative=true){
- if(!ready||!['prev','next','seek','cfi'].includes(action))return false;
+ if(!ready||revealing||!['prev','next','seek','cfi'].includes(action))return false;
  if(action==='seek'&&(typeof arg!=='number'||!Number.isFinite(arg)))return false;
  if(action==='cfi'&&(typeof arg!=='string'||!arg.startsWith('epubcfi(')||arg.length>4096))return false;
  const directional=action==='prev'||action==='next';
@@ -148,6 +149,7 @@ function emit(type,payload={}){
 }
 const bound=(v,lo,hi,f)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):f;
 const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${(v&0xFFFFFF).toString(16).padStart(6,'0')}`:null;
+const markRenderer=createMarkRenderer(()=>view,()=>({paper:rgba(config.background),ink:rgba(config.foreground)}));
 function theme(raw){
   const beforeReduced=reduced(),beforeSound=config.pageTurnSound;
   config=raw&&typeof raw==='object'?raw:{};
@@ -162,7 +164,7 @@ function theme(raw){
   const fonts={'Georgia':'Georgia,serif','Serif':'serif','Literata':'Georgia,serif','Merriweather':'Georgia,serif','sans-serif':'sans-serif','Sans Serif':'sans-serif','Arial':'Arial,sans-serif','System':'system-ui,sans-serif','Monospace':'monospace','OpenDyslexic':'sans-serif'};
   const selectedFont=typeof config.fontFamily==='string'?config.fontFamily.trim():'';
   // Safely quote a native/custom font name, never allow CSS declaration syntax.
-  const named=selectedFont.length<=80&&/^[\p{L}\p{N} ._'-]+$/u.test(selectedFont)?JSON.stringify(selectedFont):null;
+  const named=selectedFont.length<=80&&/^[\p{L}\p{M}\p{N} ._-]+$/u.test(selectedFont)?JSON.stringify(selectedFont):null;
   const font=fonts[selectedFont]||(named?named+',serif':selectedFont===''&&config.derivedPdfDefault===true?'Georgia,"Times New Roman","Noto Serif",serif':null), align=['left','right','center','justify','start','end'].includes(config.alignment)?config.alignment:null;
   const size=bound(config.fontSize,10,48,18), line=bound(config.lineHeight,1,3,1.65);
   const spacing=typeof config.measure==='number'?'em':'px';
@@ -183,9 +185,10 @@ function theme(raw){
       body{font-size:${size}px!important;line-height:${line}!important;${extras}}
       ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:${selection}!important} img,svg{max-width:100%;height:auto}`);
   }
-  scheduleWarm();return true;
+  markRenderer.refresh();scheduleWarm();return true;
 }
 function close(){
+  markTxn=null;revealing=false;markRenderer.close();
   ready=false;nav=[];swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
   if(selectionTimer)clearTimeout(selectionTimer);
   try{view?.close();}catch{}
@@ -239,6 +242,7 @@ function bindMovement(target){
   target.addEventListener('click',e=>{if(e.target?.closest?.('a[href]'))mark(e);},true);
 }
 function bindSelection(doc,index){
+  markRenderer.bind(doc,index);
   bindMovement(doc);bindTurnGestures(doc,doc);if(doc.documentElement)doc.documentElement.style.touchAction=ready&&!zoomed()?'pan-y pinch-zoom':'';touchPolicy();
   // No authored JS in the book runs. This listener belongs only to the trusted renderer.
   const selection=()=>{
@@ -246,11 +250,12 @@ function bindSelection(doc,index){
     selectionTimer=setTimeout(()=>{
       if(!ready)return;
       try{
-        const s=doc.getSelection(), text=(s?.toString()||'').trim().slice(0,4096);
-        if(!text||!s.rangeCount){emit('selection',{text:'',cfi:null});return;}
+        const s=doc.getSelection(), text=(s?.toString()||'').trim();
+        if(!text||text.length>4096||!s.rangeCount||s.isCollapsed){emit('selection',{text:'',cfi:null});return;}
         const cfi=view.getCFI(index,s.getRangeAt(0));
-        if(typeof cfi==='string'&&cfi.startsWith('epubcfi(')&&cfi.length<=4096)emit('selection',{text,cfi});
-      }catch{}
+        if(typeof cfi==='string'&&cfi.startsWith('epubcfi(')&&cfi.endsWith(')')&&cfi.length<=4096)emit('selection',{text,cfi});
+        else emit('selection',{text:'',cfi:null});
+      }catch{emit('selection',{text:'',cfi:null});}
     },140);
   };
   doc.addEventListener('selectionchange',selection);
@@ -266,7 +271,7 @@ function progress(e){
   if(hostedNavigationProbe)lastNavSection=Number.isInteger(d.section?.current)?d.section.current:null;
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
   lastPosition={fraction,cfi,chapter,page:current};
-  if(ready){emit('position',{...lastPosition,userMoved:positionIntent.relocate(lastPosition,rawRelocationReason)});scheduleWarm();scheduleNavigationPaint(view);}
+  if(ready){const moved=positionIntent.relocate(lastPosition,rawRelocationReason);emit('position',{...lastPosition,userMoved:!revealing&&moved});scheduleWarm();scheduleNavigationPaint(view);}
 }
 // Hosted synthetic test only. Verify a real painted text Range in a real
 // sanitized Foliate chapter, never serialize any book text or raw CFI.
@@ -376,7 +381,7 @@ async function finish(){
     syncSpread();touchPolicy();
     if(!reduced()){preloadStPageFlip();rustle.preload();scheduleWarm();}
     positionIntent.start(lastPosition);
-    trace('ready-emitting');emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1});
+    trace('ready-emitting');emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1,markPaint:markRenderer.supported()});
     if(lastPosition){trace('initial-position-emitting');emit('position',{...lastPosition,userMoved:false});}
     scheduleHostedFixturePaint(v);
     scheduleNavigationPaint(v);
@@ -384,6 +389,36 @@ async function finish(){
     traceError(e);close();document.querySelector('#content').replaceChildren();
     emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
   }finally{opening=false;}
+}
+function revealReadingMark(cfi,id){
+ if(!ready||revealing||draining||nav.length||!Number.isInteger(id)||id<1||id>2147483647||
+     typeof cfi!=='string'||!cfi.startsWith('epubcfi(')||!cfi.endsWith(')')||cfi.length>4096)return false;
+ const active=view,before=lastPosition;
+ revealing=true;stopTurn();clearWarm();
+ void (async()=>{
+   let ok=false;
+   try{
+     const resolved=active.resolveCFI(cfi);
+     if(!resolved||!Number.isInteger(resolved.index)||resolved.index<0||resolved.index>=book.sections.length)return;
+     positionIntent.beginCommand();
+     try{if(!await active.goTo(cfi)||view!==active)return;}
+     finally{positionIntent.endCommand();}
+     const until=performance.now()+1600;
+     while(ready&&view===active&&performance.now()<until){
+       if(markRenderer.visible(resolved)){ok=true;break;}
+       await new Promise(r=>setTimeout(r,80));
+     }
+     if(ok&&before?.cfi&&lastPosition?.cfi&&before.cfi!==lastPosition.cfi){
+       // Explicit native Go to passage action; genuine new Foliate location.
+       emit('position',{...lastPosition,userMoved:true});
+     }
+   }catch{}
+   finally{
+     revealing=false;
+     if(ready&&view===active){emit('markReveal',{requestId:id,ok});scheduleWarm();}
+   }
+ })();
+ return true;
 }
 window.lumaEpub=Object.freeze({
   begin(t,count,p,appearance,smoke=false,navigationSmoke=false){
@@ -401,6 +436,20 @@ window.lumaEpub=Object.freeze({
     }catch{return false;}
   },
   finish(){void finish();return true;},
+  marksBegin(rev,count){
+    if(!ready||!markRenderer.supported()||!Number.isInteger(rev)||rev<1||!Number.isInteger(count)||count<0||count>3000)return false;
+    markTxn={rev,count,rows:[]};return true;
+  },
+  marksAppend(rev,offset,rows){
+    if(!ready||!markTxn||rev!==markTxn.rev||offset!==markTxn.rows.length||!markRenderer.validRows(rows,32)||!rows.length||offset+rows.length>markTxn.count)return false;
+    markTxn.rows.push(...rows);return true;
+  },
+  marksCommit(rev){
+    if(!ready||!markTxn||rev!==markTxn.rev||markTxn.rows.length!==markTxn.count)return false;
+    const rows=markTxn.rows;markTxn=null;
+    return markRenderer.setRows(rows);
+  },
+  revealMark:revealReadingMark,
   theme,
   command(action,arg){return requestTurn(action,arg,true);},
   close(){close();return true;}

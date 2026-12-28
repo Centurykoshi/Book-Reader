@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'core/application_controller.dart';
+import 'marks/mark_controls.dart';
 import 'core/book.dart';
 import 'core/vocabulary.dart';
 import 'renderers/pdf_surface.dart';
@@ -145,6 +146,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             next: () => unawaited(c.next()),
             seek: (f) => unawaited(c.seek(f)),
             setAppearance: c.setAppearance,
+            setHighlight: c.setHighlight,
             setPdfMode: c.setPdfMode,
             retry: c.initialize,
             signIn: () => unawaited(c.account.signIn()),
@@ -164,6 +166,29 @@ class _LumaNativeAppState extends State<LumaNativeApp>
               ),
             ),
             linkExistingLocal: () => _linkExisting(c),
+            notes: () {
+              final session = c.session,
+                  marks = c.session?.marks,
+                  ctx = navigator.currentContext,
+                  scope = c.account.scope;
+              if (marks != null && ctx != null && marks.isActive) {
+                unawaited(
+                  showReadingMarks(
+                    ctx,
+                    marks,
+                    isActive: () =>
+                        identical(c.session, session) &&
+                        marks.isActive &&
+                        c.account.scope == scope,
+                    scopeChanges: c,
+                    canOpenEdition: (edition) =>
+                        c.canOpenMarkEdition(session!, scope, edition),
+                    openEdition: (target) =>
+                        c.openMarkEdition(session!, scope, target),
+                  ),
+                );
+              }
+            },
             dictionary: () => showDialog<void>(
               context: navigator.currentContext!,
               builder: (_) => _DictionaryDialog(
@@ -176,26 +201,35 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             final book = c.book, session = c.session;
             if (book == null || session == null) return const SizedBox.shrink();
             final variant = c.activeVariant;
+            Widget withMarks(Widget reader) => SelectionMarkTools(
+              marks: session.marks,
+              color: c.appearance.highlight,
+              child: reader,
+            );
             if (book.format == BookFormat.epub) {
               return KeyedSubtree(
                 key: ObjectKey(session),
-                child: NativeEpubSurface(
-                  book: book,
-                  appearance: c.appearance,
-                  session: session,
-                  initialPosition: session.position,
-                  onPosition: (pos, moved) =>
-                      c.reportRendererPosition(session, 'epub', pos, moved),
+                child: withMarks(
+                  NativeEpubSurface(
+                    book: book,
+                    appearance: c.appearance,
+                    session: session,
+                    initialPosition: session.position,
+                    onPosition: (pos, moved) =>
+                        c.reportRendererPosition(session, 'epub', pos, moved),
+                  ),
                 ),
               );
             }
             if (variant == 'pdf') {
               return KeyedSubtree(
                 key: ObjectKey(session),
-                child: NativePdfSurface(
-                  book: book,
-                  appearance: c.appearance,
-                  session: session,
+                child: withMarks(
+                  NativePdfSurface(
+                    book: book,
+                    appearance: c.appearance,
+                    session: session,
+                  ),
                 ),
               );
             }
@@ -203,20 +237,22 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             if (converted != null) {
               return KeyedSubtree(
                 key: ObjectKey(session),
-                child: NativeConvertedPdfSurface(
-                  book: book,
-                  epubFile: converted.file,
-                  epubBytes: converted.bytes,
-                  sourceId: converted.sourceId,
-                  revision: converted.revision,
-                  appearance: c.appearance,
-                  session: session,
-                  initialPosition: session.position,
-                  onPosition: (pos, moved) => c.reportRendererPosition(
-                    session,
-                    nativePdfEpubVariant,
-                    pos,
-                    moved,
+                child: withMarks(
+                  NativeConvertedPdfSurface(
+                    book: book,
+                    epubFile: converted.file,
+                    epubBytes: converted.bytes,
+                    sourceId: converted.sourceId,
+                    revision: converted.revision,
+                    appearance: c.appearance,
+                    session: session,
+                    initialPosition: session.position,
+                    onPosition: (pos, moved) => c.reportRendererPosition(
+                      session,
+                      nativePdfEpubVariant,
+                      pos,
+                      moved,
+                    ),
                   ),
                 ),
               );

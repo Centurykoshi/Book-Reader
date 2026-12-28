@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'book.dart';
+import '../marks/mark_session.dart';
 
 abstract interface class ReaderNavigation {
   Future<void> previous();
@@ -11,7 +12,8 @@ abstract interface class ReaderNavigation {
 class ReaderSession extends ChangeNotifier {
   final NativeBook book;
   final Future<void> Function(ReaderPosition) onPosition;
-  ReaderSession(this.book, {required this.onPosition})
+  final MarkSession? marks;
+  ReaderSession(this.book, {required this.onPosition, this.marks})
     : _position = book.position ?? const ReaderPosition();
   ReaderPosition _position;
   ReaderPosition get position => _position;
@@ -61,6 +63,7 @@ class ReaderSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _navigation = null;
+    marks?.dispose();
     super.dispose();
   }
 }

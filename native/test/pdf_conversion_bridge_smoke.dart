@@ -37,6 +37,13 @@ Future<void> main() async {
       bytes: await pdf.length(),
       addedAt: DateTime.utc(2026),
     );
+    await reject(() async {
+      await PdfConversionJob.prepare(book, root, existingOnly: true);
+    });
+    require(
+      (await root.list().toList()).isEmpty,
+      'missing annotation edition created cache',
+    );
     final job = await PdfConversionJob.prepare(book, root);
     require(job.cached == null, 'unexpected cache');
     final chunk = base64Decode(await job.readRange(0, 20));
@@ -70,12 +77,34 @@ Future<void> main() async {
           sha256.convert(bytes).toString(),
       'derived ZIP mismatch',
     );
-    final reopened = await PdfConversionJob.prepare(book, root);
+    final reopened = await PdfConversionJob.prepare(
+      book,
+      root,
+      existingOnly: true,
+    );
     require(
       reopened.cached?.file.path == artifact.file.path,
       'atomic cache lost on reopen',
     );
+    await reopened.cancel();
     await artifact.file.writeAsBytes([1, 2, 3]);
+    final before = await Directory(artifact.file.parent.path)
+        .list()
+        .map((entity) => entity.path)
+        .toList();
+    await reject(() async {
+      await PdfConversionJob.prepare(book, root, existingOnly: true);
+    });
+    final after = await Directory(artifact.file.parent.path)
+        .list()
+        .map((entity) => entity.path)
+        .toList();
+    require(
+      before.length == after.length &&
+          before.every(after.contains) &&
+          (await artifact.file.readAsBytes()).length == 3,
+      'missing/corrupt annotation edition must not regenerate or replace bytes',
+    );
     final regenerated = await PdfConversionJob.prepare(book, root);
     require(regenerated.cached == null, 'corrupt cache reused');
     require(

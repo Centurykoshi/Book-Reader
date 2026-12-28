@@ -191,14 +191,15 @@ class PdfConversionJob {
   String get _stem => '${book.id}-$pdfConversionRevision';
   static Future<PdfConversionJob> prepare(
     NativeBook book,
-    Directory root,
-  ) async {
+    Directory root, {
+    bool existingOnly = false,
+  }) async {
     if (book.format != BookFormat.pdf)
       throw const PdfConversionFallback('Choose a PDF file.');
     final source = File(book.localPath);
     final webId = await nativePdfConversionId(source, book.id, book.bytes);
     final cache = Directory(p.join(root.path, 'derived-pdf-v1'));
-    await cache.create(recursive: true);
+    if (!existingOnly) await cache.create(recursive: true);
     final stem = '${book.id}-$pdfConversionRevision';
     final epub = File(p.join(cache.path, '$stem.epub')),
         meta = File(p.join(cache.path, '$stem.json'));
@@ -240,6 +241,11 @@ class PdfConversionJob {
       } catch (_) {
         /* Private stale cache can be replaced after valid conversion. */
       }
+    }
+    if (existingOnly) {
+      throw const PdfConversionFallback(
+        'This saved EPUB edition is not available. Your annotations remain saved.',
+      );
     }
     final stage = await cache.createTemp('convert-');
     final part = File(p.join(stage.path, 'book.epub.part'));

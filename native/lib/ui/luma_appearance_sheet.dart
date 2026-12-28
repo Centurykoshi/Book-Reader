@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'luma_ui_contract.dart';
 import 'luma_theme.dart';
@@ -79,9 +80,28 @@ Color? lumaParseHex(String raw) {
 
 String lumaHex(Color c) =>
     '#' + (c.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0');
-bool lumaValidFontName(String s) =>
-    s.trim().isEmpty ||
-    (s.trim().length <= 80 && !RegExp(r'[;"{}<>\\/()\n\r\t]').hasMatch(s));
+
+/// Match the web appearance profile's safe Unicode font-name grammar.
+/// An empty value remains book-default and is not a named font.
+bool lumaValidFontName(String s) {
+  final value = s.trim();
+  return value.isEmpty ||
+      (value.length <= 80 &&
+          RegExp(r'^[\p{L}\p{M}\p{N} ._-]+$', unicode: true).hasMatch(value));
+}
+
+/// Same prefix-first ordering as the original web combobox. This is a
+/// suggestion list, not a claim that every font is installed locally.
+List<String> lumaMatchingFontFamilies(String query) {
+  final q = query.trim().toLowerCase();
+  return [
+    ...lumaFontFamilies.where((name) => name.toLowerCase().startsWith(q)),
+    ...lumaFontFamilies.where(
+      (name) =>
+          !name.toLowerCase().startsWith(q) && name.toLowerCase().contains(q),
+    ),
+  ];
+}
 
 /// Draft remains local until Apply. Renderer/owner persistence is delegated
 /// to the supplied action; the miniature is expressly a theme preview.
@@ -90,30 +110,96 @@ Future<LumaAppearance?> showLumaAppearance(
   LumaAppearance initial,
   LumaUiCapabilities capabilities,
 ) {
-  final narrow = MediaQuery.sizeOf(context).width < 640;
+  final reduced = MediaQuery.disableAnimationsOf(context);
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final inherited = InheritedTheme.capture(
+    from: context,
+    to: navigator.context,
+  );
   final editor = LumaAppearanceEditor(
     initial: initial,
     capabilities: capabilities,
   );
-  if (narrow)
-    return showModalBottomSheet<LumaAppearance>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: false,
-      builder: (_) => FractionallySizedBox(heightFactor: 0.93, child: editor),
-    );
-  return showDialog<LumaAppearance>(
-    context: context,
-    builder: (_) => Dialog(
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 860, maxHeight: 740),
-        child: editor,
+  return navigator.push<LumaAppearance>(
+    _LumaAppearanceMotionRoute(
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      transitionDuration: reduced
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      pageBuilder: (context, _, _) => inherited.wrap(
+        SafeArea(
+          child: LayoutBuilder(
+            builder: (context, viewport) {
+              final narrow = viewport.maxWidth < 640;
+              return Dialog(
+                alignment: narrow ? Alignment.bottomCenter : Alignment.center,
+                insetPadding: narrow
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: narrow
+                      ? const BorderRadius.vertical(top: Radius.circular(16))
+                      : BorderRadius.circular(16),
+                ),
+                // Keep the existing full mobile editor and its own internal scroll;
+                // Dialog automatically avoids the keyboard before sizing its content.
+                child: narrow
+                    ? FractionallySizedBox(
+                        widthFactor: 1,
+                        heightFactor: .93,
+                        child: editor,
+                      )
+                    : ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: 860,
+                          maxHeight: 740,
+                        ),
+                        child: editor,
+                      ),
+              );
+            },
+          ),
+        ),
+      ),
+      transitionBuilder: (context, animation, _, child) => AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (_, child) {
+          // Web appearance-enter: opacity 0→1, translateY(3px)→0,
+          // 160ms ease-out. With reduced motion it is immediately complete.
+          final progress = reduced
+              ? 1.0
+              : Curves.easeOut.transform(animation.value);
+          return Opacity(
+            key: const ValueKey('appearance-enter-opacity'),
+            opacity: progress,
+            child: Transform.translate(
+              key: const ValueKey('appearance-enter-offset'),
+              offset: Offset(0, 3 * (1 - progress)),
+              child: child,
+            ),
+          );
+        },
       ),
     ),
   );
+}
+
+/// The web entrance runs only while the dialog opens; close is immediate.
+class _LumaAppearanceMotionRoute extends RawDialogRoute<LumaAppearance> {
+  _LumaAppearanceMotionRoute({
+    required super.pageBuilder,
+    required super.barrierLabel,
+    required super.transitionDuration,
+    required super.transitionBuilder,
+  }) : super(
+         barrierDismissible: true,
+         barrierColor: const Color(0x6e111f28),
+         traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+       );
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
 }
 
 /// Native counterpart of the website's compact Appearance popover. Presets
@@ -382,6 +468,16 @@ class LumaAppearanceEditor extends StatefulWidget {
 class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
   late LumaAppearance draft = widget.initial;
   bool paperValid = true, inkValid = true, fontValid = true;
+  final _controlsScroll = ScrollController();
+  final _previewScroll = ScrollController();
+  int _fontReset = 0;
+  @override
+  void dispose() {
+    _controlsScroll.dispose();
+    _previewScroll.dispose();
+    super.dispose();
+  }
+
   bool get valid => paperValid && inkValid && fontValid;
   void edit(LumaAppearance v) => setState(() => draft = v);
   void preset(LumaThemeId id) {
@@ -527,6 +623,7 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     LumaFontField(
+                      key: ValueKey(_fontReset),
                       value: draft.fontFamily,
                       onChanged: (s) {
                         setState(() {
@@ -678,6 +775,23 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
     );
   }
 
+  Widget _paneScroll(
+    ScrollController controller,
+    EdgeInsets padding,
+    Widget child,
+  ) => ScrollConfiguration(
+    behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+    child: Scrollbar(
+      controller: controller,
+      child: SingleChildScrollView(
+        controller: controller,
+        primary: false,
+        padding: padding,
+        child: child,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final p = LumaPalette.fromAppearance(draft);
@@ -731,32 +845,31 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
                         children: [
                           Flexible(
                             flex: 9,
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.all(18),
-                              child: preview,
+                            child: _paneScroll(
+                              _previewScroll,
+                              const EdgeInsets.all(18),
+                              preview,
                             ),
                           ),
                           Flexible(
                             flex: 11,
-                            child: Scrollbar(
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.all(18),
-                                child: controls(),
-                              ),
+                            child: _paneScroll(
+                              _controlsScroll,
+                              const EdgeInsets.all(18),
+                              controls(),
                             ),
                           ),
                         ],
                       );
-                    return Scrollbar(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(15),
-                        child: Column(
-                          children: [
-                            preview,
-                            const SizedBox(height: 18),
-                            controls(),
-                          ],
-                        ),
+                    return _paneScroll(
+                      _controlsScroll,
+                      const EdgeInsets.all(15),
+                      Column(
+                        children: [
+                          preview,
+                          const SizedBox(height: 18),
+                          controls(),
+                        ],
                       ),
                     );
                   },
@@ -775,6 +888,7 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
                         FocusManager.instance.primaryFocus?.unfocus();
                         setState(() {
                           draft = widget.initial;
+                          _fontReset++;
                           paperValid = inkValid = fontValid = true;
                         });
                       },
@@ -816,7 +930,17 @@ class LumaThemePreview extends StatelessWidget {
     };
     final style = TextStyle(
       color: draft.ink,
-      fontFamily: draft.fontFamily.isEmpty ? null : draft.fontFamily,
+      fontFamily: switch (draft.fontFamily) {
+        '' => 'Georgia',
+        'System' || 'Sans Serif' || 'sans-serif' => null,
+        'Monospace' => 'Consolas',
+        _ => draft.fontFamily,
+      },
+      fontFamilyFallback: draft.fontFamily == 'Monospace'
+          ? const ['Courier New', 'monospace']
+          : (draft.fontFamily.isEmpty || draft.fontFamily == 'Georgia'
+                ? const ['Times New Roman', 'serif']
+                : null),
       fontSize: draft.fontSize.clamp(14, 26).toDouble(),
       height: draft.lineHeight,
       letterSpacing: (draft.letterSpacing ?? 0) * draft.fontSize,
@@ -1058,115 +1182,324 @@ class LumaFontField extends StatefulWidget {
 }
 
 class _LumaFontFieldState extends State<LumaFontField> {
+  static const _rowHeight = 44.0;
+  static const _quick = {
+    'Default': '',
+    'Georgia': 'Georgia',
+    'Sans': 'System',
+    'Mono': 'Monospace',
+  };
   late final control = TextEditingController(text: widget.value);
   final focus = FocusNode();
+  final _scroll = ScrollController(keepScrollOffset: false);
+  final _tapGroup = Object();
   bool opened = false;
+  String query = '';
+  int active = -1;
+
+  // Preserve the input value while clearing the filter on a fresh open, just
+  // as the web combobox does. Choosing with arrows never changes the draft
+  // until Enter. Ordinary typing remains an immediate draft-only preview.
+  List<String> get rows {
+    final matches = lumaMatchingFontFamilies(query);
+    final q = query.trim();
+    return [
+      if (q.isEmpty) '',
+      ...matches,
+      if (q.isNotEmpty &&
+          lumaValidFontName(q) &&
+          !matches.any((s) => s.toLowerCase() == q.toLowerCase()))
+        q,
+    ];
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    focus.addListener(_focusChanged);
+  }
+
+  void _focusChanged() {
+    if (!mounted) return;
+    if (focus.hasFocus) {
+      if (!opened) _open();
+    } else {
+      _close();
+    }
+  }
+
   @override
   void didUpdateWidget(covariant LumaFontField old) {
     super.didUpdateWidget(old);
-    if (old.value != widget.value && !focus.hasFocus)
+    if (old.value != widget.value && !focus.hasFocus) {
       control.text = widget.value;
+    }
   }
 
   @override
   void dispose() {
+    focus.removeListener(_focusChanged);
+    _scroll.dispose();
     control.dispose();
     focus.dispose();
     super.dispose();
   }
 
-  void choose(String s) {
-    control.text = s;
-    widget.onChanged(s);
-    setState(() => opened = false);
-    focus.unfocus();
+  void _open() {
+    if (opened) return;
+    setState(() {
+      opened = true;
+      query = '';
+      active = -1;
+    });
+  }
+
+  void _close() {
+    if (!opened) return;
+    setState(() {
+      opened = false;
+      active = -1;
+    });
+  }
+
+  void _input(String value) {
+    setState(() {
+      query = value;
+      opened = true;
+      active = -1;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    widget.onChanged(value);
+  }
+
+  void choose(String value, {bool unfocus = false}) {
+    control.text = value;
+    _close();
+    widget.onChanged(value);
+    if (unfocus) focus.unfocus();
+  }
+
+  void _move(int delta, {bool endpoint = false}) {
+    _open();
+    final count = rows.length;
+    if (count == 0) return;
+    setState(() {
+      active = endpoint
+          ? (delta < 0 ? 0 : count - 1)
+          : (active < 0
+                ? (delta > 0 ? 0 : count - 1)
+                : (active + delta + count) % count);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !opened || !_scroll.hasClients || active < 0) return;
+      final p = _scroll.position;
+      final top = active * _rowHeight, bottom = top + _rowHeight;
+      final target = top < p.pixels
+          ? top
+          : bottom > p.pixels + p.viewportDimension
+          ? bottom - p.viewportDimension
+          : p.pixels;
+      _scroll.jumpTo(
+        target.clamp(p.minScrollExtent, p.maxScrollExtent).toDouble(),
+      );
+    });
+  }
+
+  void _enter() {
+    final list = rows;
+    if (opened && active >= 0 && active < list.length) {
+      choose(list[active]);
+    } else if (lumaValidFontName(control.text)) {
+      choose(control.text.trim());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final q = control.text.trim().toLowerCase();
-    final matches = lumaFontFamilies
-        .where((s) => q.isEmpty || s.toLowerCase().contains(q))
-        .toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('Font', style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 5),
-        TextField(
-          controller: control,
-          focusNode: focus,
-          autocorrect: false,
-          maxLength: 80,
-          decoration: InputDecoration(
-            hintText: 'Book default or search font',
-            counterText: '',
-            errorText: lumaValidFontName(control.text)
-                ? null
-                : 'Enter a valid font name',
-            suffixIcon: IconButton(
-              icon: Icon(opened ? Icons.expand_less : Icons.expand_more),
-              tooltip: 'Font families',
-              onPressed: () => setState(() => opened = !opened),
-            ),
-          ),
-          onTap: () => setState(() => opened = true),
-          onChanged: (s) {
-            setState(() => opened = true);
-            widget.onChanged(s);
-          },
-          onSubmitted: (s) {
-            if (lumaValidFontName(s)) choose(s.trim());
-          },
-        ),
-        if (opened)
-          Container(
-            margin: const EdgeInsets.only(top: 4),
-            constraints: const BoxConstraints(maxHeight: 210),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Theme.of(context).dividerColor),
-            ),
-            child: ListView(
-              shrinkWrap: true,
-              padding: EdgeInsets.zero,
-              children: [
-                ListTile(
-                  dense: true,
-                  title: const Text('Book default'),
-                  onTap: () => choose(''),
-                  trailing: widget.value.isEmpty
-                      ? const Icon(Icons.check, size: 17)
-                      : null,
+    final matches = rows;
+    final theme = Theme.of(context);
+    return TextFieldTapRegion(
+      groupId: _tapGroup,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Font', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 5,
+            runSpacing: 4,
+            children: [
+              for (final entry in _quick.entries)
+                ChoiceChip(
+                  label: Text(entry.key),
+                  selected: widget.value == entry.value,
+                  onSelected: (_) => choose(entry.value, unfocus: true),
                 ),
-                for (final name in matches)
-                  ListTile(
-                    dense: true,
-                    title: Text(name, style: TextStyle(fontFamily: name)),
-                    onTap: () => choose(name),
-                    trailing: widget.value.toLowerCase() == name.toLowerCase()
-                        ? const Icon(Icons.check, size: 17)
-                        : null,
+            ],
+          ),
+          const SizedBox(height: 5),
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                  _move(1),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                  _move(-1),
+              if (opened && active >= 0) ...{
+                const SingleActivator(LogicalKeyboardKey.home): () =>
+                    _move(-1, endpoint: true),
+                const SingleActivator(LogicalKeyboardKey.end): () =>
+                    _move(1, endpoint: true),
+              },
+              if (opened) ...{
+                const SingleActivator(LogicalKeyboardKey.enter): _enter,
+                const SingleActivator(LogicalKeyboardKey.escape): _close,
+              },
+            },
+            child: TextField(
+              groupId: _tapGroup,
+              controller: control,
+              focusNode: focus,
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: 80,
+              decoration: InputDecoration(
+                hintText: 'Book default or search font',
+                counterText: '',
+                errorText: lumaValidFontName(control.text)
+                    ? null
+                    : 'Enter a valid font name',
+                suffixIcon: ExcludeFocus(
+                  child: IconButton(
+                    icon: AnimatedRotation(
+                      key: const ValueKey('appearance-font-chevron'),
+                      turns: opened ? .5 : 0,
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 150),
+                      curve: Curves.ease,
+                      child: const Icon(Icons.expand_more),
+                    ),
+                    tooltip: opened
+                        ? 'Hide font families'
+                        : 'Show font families',
+                    onPressed: () {
+                      if (opened) {
+                        _close();
+                      } else {
+                        focus.requestFocus();
+                        _open();
+                      }
+                    },
                   ),
-                if (q.isNotEmpty &&
-                    !matches.any((s) => s.toLowerCase() == q) &&
-                    lumaValidFontName(control.text))
-                  ListTile(
-                    dense: true,
-                    title: Text('Use “${control.text.trim()}”'),
-                    onTap: () => choose(control.text.trim()),
-                  ),
-              ],
+                ),
+              ),
+              onTap: _open,
+              onTapOutside: (_) {
+                _close();
+                focus.unfocus();
+              },
+              onChanged: _input,
+              onSubmitted: (_) => _enter(),
             ),
           ),
-        Text(
-          'Installed fonts depend on your device.',
-          style: TextStyle(
-            fontSize: 11,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          if (opened)
+            Container(
+              margin: const EdgeInsets.only(top: 4),
+              constraints: const BoxConstraints(maxHeight: 210),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: theme.dividerColor),
+              ),
+              child: matches.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: Text(
+                        'No matching fonts. Enter a valid font name.',
+                      ),
+                    )
+                  : ExcludeFocus(
+                      child: ScrollConfiguration(
+                        behavior: ScrollConfiguration.of(context)
+                            .copyWith(scrollbars: false),
+                        child: Scrollbar(
+                          controller: _scroll,
+                          thumbVisibility: true,
+                          child: ListView.builder(
+                            key: const ValueKey('appearance-font-list'),
+                            controller: _scroll,
+                            primary: false,
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.only(right: 9),
+                            itemExtent: _rowHeight,
+                            itemCount: matches.length,
+                            itemBuilder: (context, i) {
+                              final name = matches[i];
+                              final custom =
+                                  name.isNotEmpty &&
+                                  !lumaFontFamilies.contains(name);
+                              final selected =
+                                  widget.value.toLowerCase() ==
+                                  name.toLowerCase();
+                              return Semantics(
+                                selected: selected,
+                                button: true,
+                                child: InkWell(
+                                  key: ValueKey('font-option-$name'),
+                                  onTap: () => choose(name),
+                                  child: Ink(
+                                    color: active == i
+                                        ? theme
+                                              .colorScheme
+                                              .surfaceContainerHighest
+                                        : null,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            name.isEmpty
+                                                ? 'Book default'
+                                                : (custom
+                                                      ? 'Use “$name”'
+                                                      : name),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily: custom || name.isEmpty
+                                                  ? null
+                                                  : name,
+                                            ),
+                                          ),
+                                        ),
+                                        if (custom)
+                                          const Text(
+                                            'Custom',
+                                            style: TextStyle(fontSize: 11),
+                                          )
+                                        else if (selected)
+                                          const Icon(Icons.check, size: 17),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+          Text(
+            'Installed fonts depend on your device.',
+            style: TextStyle(
+              fontSize: 11,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

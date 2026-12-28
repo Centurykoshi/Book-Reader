@@ -669,49 +669,69 @@ class _LumaShellState extends State<LumaShell> {
 
   Widget _book(LumaBookTile b, LumaUiSnapshot s, LumaPalette p, bool compact) {
     final chosen = b.id == s.selectedBookId;
+    final open = widget.actions.openBook == null || _opening
+        ? null
+        : () => _open(b.id);
+    final metadata = [
+      b.format.toUpperCase(),
+      if (b.sizeLabel.isNotEmpty) b.sizeLabel,
+      if (b.progress != null) '${(b.progress!.clamp(0, 1) * 100).round()}%',
+    ];
     return Stack(
       children: [
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: widget.actions.openBook == null || _opening
-                ? null
-                : () => _open(b.id),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _cover(b, p, chosen),
-                const SizedBox(height: 7),
-                Text(
-                  b.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.shellInk,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.6,
-                    height: 1.24,
-                  ),
+        Semantics(
+          key: ValueKey(('book-card', b.id)),
+          container: true,
+          button: true,
+          enabled: open != null,
+          selected: chosen,
+          label: b.title,
+          value: [if (b.author.isNotEmpty) b.author, ...metadata].join(' · '),
+          onTap: open,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              // Retain InkWell's pointer/focus/keyboard behavior, but expose
+              // one explicit accessibility action rather than its own tap.
+              excludeFromSemantics: true,
+              onTap: open,
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _cover(b, p, chosen),
+                    const SizedBox(height: 7),
+                    Text(
+                      b.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.shellInk,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.6,
+                        height: 1.24,
+                      ),
+                    ),
+                    if (b.author.isNotEmpty)
+                      Text(
+                        b.author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    const SizedBox(height: 3),
+                    Text(
+                      metadata.join(' · '),
+                      style: TextStyle(
+                        color: p.muted,
+                        fontSize: 12,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
                 ),
-                if (b.author.isNotEmpty)
-                  Text(
-                    b.author,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.muted, fontSize: 12),
-                  ),
-                const SizedBox(height: 3),
-                Text(
-                  [
-                    b.format.toUpperCase(),
-                    if (b.sizeLabel.isNotEmpty) b.sizeLabel,
-                    if (b.progress != null)
-                      '${(b.progress!.clamp(0, 1) * 100).round()}%',
-                  ].join(' · '),
-                  style: TextStyle(color: p.muted, fontSize: 12, height: 1.2),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -719,37 +739,50 @@ class _LumaShellState extends State<LumaShell> {
           Positioned(
             right: 1,
             top: 1,
-            child: PopupMenuButton<String>(
-              // Flutter calls the current widget.onSelected after the menu
-              // Future returns. Dispose this state on account lifetime change
-              // so an old open menu cannot call a newly scoped callback.
-              key: ValueKey((s.accountScope, s.signedIn, b.id)),
-              tooltip: 'Book actions',
-              padding: EdgeInsets.zero,
-              color: p.shell,
-              constraints: const BoxConstraints(minWidth: 100),
-              onSelected: (_) => _delete(b, s),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'remove',
-                  child: Text('Remove', style: TextStyle(color: p.shellInk)),
-                ),
-              ],
-              child: Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                child: Container(
-                  width: 27,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    color: const Color(0xdd15181e),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Icon(
-                    Icons.more_horiz,
-                    color: Colors.white,
-                    size: 19,
+            child: Semantics(
+              container: true,
+              button: true,
+              label: 'Book actions for ${b.title}',
+              child: Tooltip(
+                message: 'Book actions for ${b.title}',
+                excludeFromSemantics: true,
+                child: PopupMenuButton<String>(
+                  // Flutter calls the current widget.onSelected after the menu
+                  // Future returns. Dispose this state on account lifetime change
+                  // so an old open menu cannot call a newly scoped callback.
+                  key: ValueKey((s.accountScope, s.signedIn, b.id)),
+                  // The explicit parent label is the only spoken menu name.
+                  tooltip: '',
+                  padding: EdgeInsets.zero,
+                  color: p.shell,
+                  constraints: const BoxConstraints(minWidth: 100),
+                  onSelected: (_) => _delete(b, s),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'remove',
+                      child: Text(
+                        'Remove',
+                        style: TextStyle(color: p.shellInk),
+                      ),
+                    ),
+                  ],
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    child: Container(
+                      width: 27,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: const Color(0xdd15181e),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Icon(
+                        Icons.more_horiz,
+                        color: Colors.white,
+                        size: 19,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -875,9 +908,13 @@ class _LumaShellState extends State<LumaShell> {
     final q = _search.text.trim().toLowerCase();
     final list = s.books
         .where(
-          (b) =>
-              q.isEmpty ||
-              '${b.title} ${b.author} ${b.format}'.toLowerCase().contains(q),
+          (b) => lumaShelfMatches(
+            query: q,
+            fileName: b.fileName,
+            title: b.title,
+            author: b.author,
+            format: b.format,
+          ),
         )
         .toList();
     final recent = list.where((b) => b.lastRead != null).toList()
@@ -1652,9 +1689,13 @@ class _LumaShellState extends State<LumaShell> {
                           duration: MediaQuery.disableAnimationsOf(context)
                               ? Duration.zero
                               : const Duration(milliseconds: 120),
+                          curve: Curves.easeOut,
                           tween: Tween<double>(begin: 0, end: 1),
-                          builder: (context, opacity, child) =>
-                              Opacity(opacity: opacity, child: child),
+                          builder: (context, opacity, child) => Opacity(
+                            key: const ValueKey('library-reopen-opacity'),
+                            opacity: opacity,
+                            child: child,
+                          ),
                           child: _library(context, s, p, false),
                         ),
                       ),

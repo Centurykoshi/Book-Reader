@@ -1,5 +1,7 @@
 # Luma Book Reader — native preview
 
+**Development handoff, not a release.** Read [DEVELOPMENT_HANDOFF.md](DEVELOPMENT_HANDOFF.md) first for the exact completed source, separately published v6/v7 work, verified and unverified behavior, and build/testing instructions. [Native releases](RELEASES.md) explains installation and upgrade safety. The capability table below describes the earlier native preview baseline; the handoff records subsequent work.
+
 A separate Flutter/Dart app for Windows and Android. This native account integration milestone uses the existing Luma website only for explicit account authentication and metadata sync, never for its application interface or book rendering. It does not wrap the website. Native Flutter widgets provide the library, Appearance controls and reading chrome; the original PDF is rendered by native PDFium (pdfrx). The isolated EPUB-content view alone uses a packaged Foliate renderer, with untrusted book scripts and external resource requests blocked.
 
 ## Current milestone and honest limits

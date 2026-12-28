@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+export 'luma_shelf_metadata.dart';
+
 /// Native shell view models only. The actual library, renderer, storage and
 /// account services supply these values; the shell never fabricates a book.
 enum LumaThemeId { light, dark, sepia, rose, slate, custom }
@@ -142,12 +144,16 @@ class LumaBookTile {
     required this.title,
     required this.format,
     this.author = '',
+    this.fileName = '',
     this.progress,
     this.cover,
     this.lastRead,
     this.sizeLabel = '',
   });
   final String id, title, format, author, sizeLabel;
+
+  /// Actual original display filename from the scoped native shelf row.
+  final String fileName;
   final double? progress;
   final ImageProvider<Object>? cover;
   final DateTime? lastRead;
