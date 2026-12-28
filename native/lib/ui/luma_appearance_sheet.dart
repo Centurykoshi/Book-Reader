@@ -881,7 +881,9 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
                   horizontal: 14,
                   vertical: 9,
                 ),
-                child: Row(
+                child: Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     TextButton(
                       onPressed: () {
@@ -894,7 +896,7 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
                       },
                       child: const Text('Reset draft'),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     TextButton(
                       onPressed: () => Navigator.pop(context),
                       child: const Text('Cancel'),
