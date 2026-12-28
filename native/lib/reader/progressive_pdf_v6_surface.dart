@@ -149,7 +149,24 @@ class _NativeProgressivePdfV6SurfaceState
   bool _hostSmoke = false, _hostBusy = false;
   int _hostStage = 0;
   String? _hostPage25Cfi, _hostCheckpointDigest, _lastMovedCfi;
-  File? _hostTrace;
+  File? _hostTrace, _prepareTrace;
+  int _prepareTraceCount = 0;
+  static const _prepareStages = {
+    'prepare-validate',
+    'prepare-source-type',
+    'prepare-source-hash',
+    'prepare-root',
+    'prepare-base',
+    'prepare-cache',
+    'prepare-lock-open',
+    'prepare-lock-acquire',
+    'prepare-source-open',
+    'prepare-cleanup',
+    'prepare-recover',
+    'prepare-ready',
+    'prepare-position',
+    'prepare-host-ready',
+  };
   bool _converting = false,
       _readerReady = false,
       _paused = false,
@@ -171,6 +188,9 @@ class _NativeProgressivePdfV6SurfaceState
   }
 
   Future<void> _prepare() async {
+    // This is created before any derived cache operations. It is available only
+    // for the exact synthetic fixture in a disposable Windows CI guest.
+    await _startPrepareTrace();
     try {
       final store = await PdfV6ReceiptStore.prepare(
         root: widget.cacheRoot,
@@ -180,15 +200,18 @@ class _NativeProgressivePdfV6SurfaceState
         sourceBytes: widget.book.bytes,
         token: _token,
         isCurrentOwner: () => _active,
+        onPrepareStage: _prepareTrace == null ? null : _prepareStage,
       );
       if (!_active) {
         await store.close();
         return;
       }
       _store = store;
+      _prepareStage('prepare-position');
       _positions = PdfV6PositionStore(store, () => _active);
       _saved = await _positions!.load();
       await _prepareHostSmoke(store);
+      _prepareStage('prepare-host-ready');
       if (!_active) {
         await store.close();
         return;
@@ -202,7 +225,8 @@ class _NativeProgressivePdfV6SurfaceState
       });
       final existing = store.latest;
       if (existing != null) _accept(existing);
-    } catch (_) {
+    } catch (e) {
+      _prepareError(e);
       if (_active)
         widget.onOriginal(
           'The local reading copy could not be prepared. The original PDF is available.',
@@ -220,6 +244,64 @@ class _NativeProgressivePdfV6SurfaceState
             position.page! <= total
         ? position
         : null;
+  }
+
+  Future<void> _startPrepareTrace() async {
+    if (!nativePdfV6PreviewEnabled ||
+        !Platform.isWindows ||
+        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
+        Platform.environment['LUMA_NATIVE_PDF_V6_SMOKE'] != _hostRaw ||
+        widget.ownerScope != 'guest' ||
+        widget.book.id != _hostRaw ||
+        widget.book.bytes != 20704 ||
+        !_active)
+      return;
+    try {
+      final raw = File(widget.book.localPath);
+      if (await raw.length() != 20704 ||
+          (await sha256.bind(raw.openRead()).first).toString() != _hostRaw ||
+          !_active)
+        return;
+      final trace = File(
+        p.join(widget.cacheRoot.path, 'v6-host-prepare.jsonl'),
+      );
+      await trace.create(exclusive: true);
+      if (_active) _prepareTrace = trace;
+    } catch (_) {}
+  }
+
+  void _writePrepareTrace(Map<String, Object> row) {
+    final trace = _prepareTrace;
+    if (trace == null || _prepareTraceCount >= 24 || !_active) return;
+    _prepareTraceCount++;
+    try {
+      trace.writeAsStringSync(
+        '${jsonEncode(row)}\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
+  void _prepareStage(String stage) {
+    if (_prepareStages.contains(stage)) _writePrepareTrace({'stage': stage});
+  }
+
+  void _prepareError(Object error) {
+    if (_prepareTrace == null) return;
+    final code = error is FileSystemException ? error.osError?.errorCode : null;
+    final category = error is FileSystemException
+        ? 'filesystem'
+        : error is FormatException
+        ? 'format'
+        : error is StateError
+        ? 'state'
+        : 'other';
+    _writePrepareTrace({
+      'stage': 'prepare-error',
+      'category': category,
+      'code': code != null && code >= 0 && code <= 65535 ? code : 0,
+    });
   }
 
   Future<void> _prepareHostSmoke(PdfV6ReceiptStore store) async {

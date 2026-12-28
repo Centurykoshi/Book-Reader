@@ -23,9 +23,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 6a656a7804b972edd259b44329eb8015526a4183
-          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 65
-          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^(native/|\.github/workflows/luma-windows-v6-preview\.yml$)' || true)"
+          test "$(git rev-parse HEAD^)" = e056ae543571bdfde57c26b437ac4f491fcdcd68
+          expected=$'.github/workflows/luma-windows-v6-preview.yml\nnative/lib/core/application_controller.dart\nnative/lib/core/pdf_conversion_v6_receipts.dart\nnative/lib/main.dart\nnative/lib/reader/progressive_pdf_v6_surface.dart\nnative/platform/windows/smoke_v6_host.ps1\nnative/test/native_pdf_v6_cache_path_test.dart\nnative/tool/pdf_conversion_v6_receipts_proof.dart'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
       - name: Generate exact packaged offline conversion assets
         working-directory: native/tools/pdf_conversion_v6
         run: |

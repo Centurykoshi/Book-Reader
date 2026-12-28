@@ -207,7 +207,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                   book: book,
                   session: session,
                   appearance: c.appearance,
-                  cacheRoot: c.conversionCacheRoot,
+                  cacheRoot: c.root,
                   ownerScope: c.v6OwnerScope,
                   isCurrentOwner: () => c.v6SessionCurrent(session, scope),
                   onPosition: (pos, moved) =>

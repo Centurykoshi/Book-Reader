@@ -14,7 +14,13 @@ $ownerHash=[Security.Cryptography.SHA256]::Create()
 try{$guest=([BitConverter]::ToString($ownerHash.ComputeHash([Text.Encoding]::UTF8.GetBytes('guest')))).Replace('-','').ToLowerInvariant()}finally{$ownerHash.Dispose()}
 $base=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'com.centurykoshi/Luma Book Reader/luma-native-v1'
 if(Test-Path -LiteralPath $base){throw 'Expected entirely fresh hosted guest data. Never remove prior library.'}
-$cache=Join-Path $base "guest-conversion/derived-pdf-v6/$guest/$raw-english-scan-v6"
+$keyHash=[Security.Cryptography.SHA256]::Create()
+try{$keyJson=ConvertTo-Json -InputObject @($guest,$raw,'english-scan-v6') -Compress
+    $key=([BitConverter]::ToString($keyHash.ComputeHash([Text.Encoding]::UTF8.GetBytes($keyJson)))).Replace('-','').ToLowerInvariant()
+}finally{$keyHash.Dispose()}
+if($key -cne '0bb753ccda04f84ba036031777a8320905d8632eeebc550bc2bb8859e9a03eec'){throw 'Unexpected compact synthetic cache key.'}
+$cache=Join-Path $base "derived-pdf-v6/$key"
+$prepareTrace=Join-Path $base 'v6-host-prepare.jsonl'
 $proofFile=Join-Path $cache 'v6-host-proof.json'
 $trace=Join-Path $cache 'v6-host-stage.jsonl'
 $out=[IO.Path]::GetDirectoryName($zip)
@@ -25,7 +31,25 @@ function Read-BoundedJson([string]$file,[long]$limit){
     if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -lt 2 -or $info.Length -gt $limit){throw 'Unexpected synthetic receipt type or size.'}
     return Get-Content -LiteralPath $file -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
 }
+function Read-PrepareTrace {
+    if(!(Test-Path -LiteralPath $prepareTrace -PathType Leaf)){return}
+    $info=Get-Item -LiteralPath $prepareTrace
+    if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
+    $allowed=@('prepare-validate','prepare-source-type','prepare-source-hash','prepare-root','prepare-base','prepare-cache','prepare-lock-open','prepare-lock-acquire','prepare-source-open','prepare-cleanup','prepare-recover','prepare-ready','prepare-position','prepare-host-ready')
+    foreach($line in @(Get-Content -LiteralPath $prepareTrace -Encoding UTF8 -TotalCount 24)){
+        try{
+            $v=$line|ConvertFrom-Json -ErrorAction Stop
+            $keys=@($v.PSObject.Properties.Name)
+            if($keys.Count -eq 1 -and $keys[0] -ceq 'stage' -and $allowed -ccontains $v.stage){[pscustomobject]@{stage=$v.stage}}
+            elseif($keys.Count -eq 3 -and $keys -ccontains 'stage' -and $keys -ccontains 'category' -and $keys -ccontains 'code' -and $v.stage -ceq 'prepare-error' -and @('filesystem','format','state','other') -ccontains $v.category -and ($v.code -is [int] -or $v.code -is [long]) -and $v.code -ge 0 -and $v.code -le 65535){[pscustomobject]@{stage='prepare-error';category=$v.category;code=$v.code}}
+        }catch{}
+    }
+}
 function Safe-Trace {
+    foreach($v in @(Read-PrepareTrace)){
+      if($v.stage -ceq 'prepare-error'){Write-Output ('v6-prepare: '+$v.stage+' '+$v.category+' '+$v.code)}
+      else{Write-Output ('v6-prepare: '+$v.stage)}
+    }
     if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
     $info=Get-Item -LiteralPath $trace
     if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
@@ -69,9 +93,13 @@ try{
         $process.Refresh()
         if($process.HasExited){throw 'V6 app exited before synthetic host proof.'}
         if(Test-Path -LiteralPath $proofFile -PathType Leaf){break}
+        if(@(Read-PrepareTrace | Where-Object {$_.stage -ceq 'prepare-error'}).Count -gt 0){throw 'Exact synthetic v6 prepare failed; bounded stage trace follows.'}
     }while($wait.Elapsed.TotalSeconds -lt 180)
     if(!(Test-Path -LiteralPath $proofFile -PathType Leaf)){throw 'No actual programmatic native v6 30-to-31 lifecycle proof within 180 seconds.'}
     if(!$process.Responding -or $process.MainWindowTitle -ne 'Luma Book Reader'){throw 'Actual v6 reader window is not responsive.'}
+    $expectedPrepare=@('prepare-validate','prepare-source-type','prepare-source-hash','prepare-root','prepare-base','prepare-cache','prepare-lock-open','prepare-lock-acquire','prepare-source-open','prepare-cleanup','prepare-recover','prepare-ready','prepare-position','prepare-host-ready')
+    $actualPrepare=@(Read-PrepareTrace | ForEach-Object {$_.stage})
+    if(($actualPrepare -join ',') -cne ($expectedPrepare -join ',')){throw 'Missing exact compact-cache prepare lifecycle trace.'}
     $proof=Read-BoundedJson $proofFile 8192
     $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
     if(@($proof.PSObject.Properties.Name).Count -ne $keys.Count -or @($proof.PSObject.Properties.Name|Where-Object {$keys -cnotcontains $_}).Count -ne 0){throw 'Unexpected lifecycle proof schema.'}

@@ -14,6 +14,7 @@ import '../ui/luma_ui_contract.dart';
 import 'appearance.dart';
 import 'book.dart';
 import 'pdf_conversion_job.dart';
+import 'pdf_conversion_v6_receipts.dart';
 import '../reader/converted_pdf_surface.dart';
 import '../reader/progressive_pdf_v6_surface.dart';
 import 'library_repository.dart';
@@ -232,14 +233,10 @@ class NativeReaderController extends ChangeNotifier {
         File('$oldStem.epub').existsSync() ||
         raw.position?.representation == nativePdfEpubVariant)
       return legacy;
-    final ownerDigest = sha256.convert(utf8.encode(v6OwnerScope)).toString();
-    final existingV6 = Directory(
-      p.join(
-        cache.path,
-        'derived-pdf-v6',
-        ownerDigest,
-        '${raw.id}-english-scan-v6',
-      ),
+    final existingV6 = pdfV6CacheDirectory(
+      root: root,
+      ownerScope: v6OwnerScope,
+      rawId: raw.id,
     ).existsSync();
     return existingV6 || (raw.position == null && !hasOwnerHistory)
         ? nativePdfV6Variant

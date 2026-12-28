@@ -491,6 +491,26 @@ Future<void> _directory(Directory dir) async {
   if (kind != FileSystemEntityType.directory) _bad();
 }
 
+/// Store v6 editions under one compact, case-insensitive-safe key derived
+/// from the complete owner/source/revision tuple. The app-private root is
+/// distinct from the older already owner-nested v3 conversion cache. No
+/// path component comes directly from a user/account string. All full
+/// identity fields remain independently verified inside each receipt.
+Directory pdfV6CacheDirectory({
+  required Directory root,
+  required String ownerScope,
+  required String rawId,
+}) {
+  if (ownerScope.isEmpty || ownerScope.length > 512 || !_hex.hasMatch(rawId)) {
+    _bad();
+  }
+  final owner = sha256.convert(utf8.encode(ownerScope)).toString();
+  final key = sha256
+      .convert(utf8.encode(jsonEncode([owner, rawId, pdfV6Revision])))
+      .toString();
+  return Directory(p.join(root.path, 'derived-pdf-v6', key));
+}
+
 /// Same-volume unique directory rename atomically exposes both immutable EPUB
 /// and receipt. The generation directories themselves form the commit index;
 /// no Windows replace-existing-pointer behavior or old-file deletion required.
@@ -535,7 +555,17 @@ class PdfV6ReceiptStore {
     required int sourceBytes,
     required String token,
     required bool Function() isCurrentOwner,
+    void Function(String stage)? onPrepareStage,
   }) async {
+    // Fixed labels only. A caller may trace an exact synthetic proof;
+    // no source paths, owner, identifiers, exceptions, or book data.
+    void stage(String label) {
+      try {
+        onPrepareStage?.call(label);
+      } catch (_) {}
+    }
+
+    stage('prepare-validate');
     if (!isCurrentOwner() ||
         ownerScope.isEmpty ||
         ownerScope.length > 512 ||
@@ -544,9 +574,11 @@ class PdfV6ReceiptStore {
         sourceBytes <= 0 ||
         sourceBytes > 200 * 1024 * 1024)
       _bad();
+    stage('prepare-source-type');
     if (await FileSystemEntity.type(source.path, followLinks: false) !=
         FileSystemEntityType.file)
       _bad();
+    stage('prepare-source-hash');
     final before = await source.stat();
     final webId = await nativePdfConversionId(source, rawId, sourceBytes),
         owner = sha256.convert(utf8.encode(ownerScope)).toString();
@@ -555,23 +587,30 @@ class PdfV6ReceiptStore {
         stat.modified != before.modified ||
         !isCurrentOwner())
       _bad();
+    stage('prepare-root');
     await _directory(root);
     final base = Directory(p.join(root.path, 'derived-pdf-v6'));
+    stage('prepare-base');
     await _directory(base);
-    final own = Directory(p.join(base.path, owner));
-    await _directory(own);
-    final cache = Directory(p.join(own.path, '$rawId-$pdfV6Revision'));
+    final cache = pdfV6CacheDirectory(
+      root: root,
+      ownerScope: ownerScope,
+      rawId: rawId,
+    );
+    stage('prepare-cache');
     await _directory(cache);
     if (!_active.add(cache.absolute.path)) _bad();
     RandomAccessFile? lock;
     PdfV6ReceiptStore? store;
     try {
+      stage('prepare-lock-open');
       final file = File(p.join(cache.path, 'conversion.lock')),
           kind = await FileSystemEntity.type(file.path, followLinks: false);
       if (kind != FileSystemEntityType.notFound &&
           kind != FileSystemEntityType.file)
         _bad();
       lock = await file.open(mode: FileMode.append);
+      stage('prepare-lock-acquire');
       await lock.lock(FileLock.exclusive);
       store = PdfV6ReceiptStore._(
         cache,
@@ -586,11 +625,15 @@ class PdfV6ReceiptStore {
         isCurrentOwner,
       );
       if (!store._accept(token)) _bad();
+      stage('prepare-source-open');
       store._sourceReader = await source.open();
+      stage('prepare-cleanup');
       await store._cleanupAbandonedStages();
+      stage('prepare-recover');
       store._latest = await store._recover();
       if (store._latest?.isFinal == false) store._resume = store._latest;
       if (!store._accept(token)) _bad();
+      stage('prepare-ready');
       return store;
     } catch (_) {
       if (store != null) {
