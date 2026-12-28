@@ -2,20 +2,20 @@
   "folioSource": "78914aef4466eb960965702401634c2cb348e9b1",
   "securityChanges": [
     {
-      "file": "paginator.js",
-      "sourceSHA256": "51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea",
-      "modifiedSHA256": "a538007ac943a4e16faf177227278113af5f9415125e9621c7b9dd1d0b779c4d"
-    },
-    {
       "file": "fixed-layout.js",
       "sourceSHA256": "7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c",
-      "modifiedSHA256": "3e35c04042b87bf512d3ff1062d846e0465a7b847584e7dec776783827177466"
+      "modifiedSHA256": "a5ff56779f17b1f4c6f70f36ef0e794576fdd80699f518c8610bab00b8394634"
+    },
+    {
+      "file": "paginator.js",
+      "sourceSHA256": "51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea",
+      "modifiedSHA256": "19fc158bf8366b8ef3986708eab876b9167668185e78505159820b71ccdfa542"
     }
   ],
   "dompurify": "3.5.1",
   "esbuild": "0.28.2",
   "pageFlip": "2.0.7",
   "rustleSHA256": "3282e0eac4157e04279ab8a65d1da43724203ebe8e9256e0620cadcdd90fd61a",
-  "assetBytes": 239598,
-  "htmlSHA256": "4b46a7c8752702725ee29e24a9f7f5fee6fbc404d76ba1f4ddfff12785c3b97d"
+  "assetBytes": 243304,
+  "htmlSHA256": "cf8c961c738dd54ad01ce8defd83c3f3030a482c6a355db20bdfdbf89943370a"
 }
