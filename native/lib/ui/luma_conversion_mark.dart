@@ -68,14 +68,16 @@ class _LumaConversionMarkState extends State<LumaConversionMark>
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: AnimatedBuilder(
-      animation: _controller,
-      builder: (_, _) => CustomPaint(
-        key: const ValueKey('luma-conversion-leaf-frame'),
-        size: const Size(36, 26),
-        painter: LumaConversionMarkPainter(
-          color: widget.color,
-          frame: lumaConversionMarkFrame(_controller.value),
+    child: RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, _) => CustomPaint(
+          key: const ValueKey('luma-conversion-leaf-frame'),
+          size: const Size(36, 26),
+          painter: LumaConversionMarkPainter(
+            color: widget.color,
+            frame: lumaConversionMarkFrame(_controller.value),
+          ),
         ),
       ),
     ),

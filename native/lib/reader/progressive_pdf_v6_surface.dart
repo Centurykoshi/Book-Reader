@@ -15,6 +15,8 @@ import '../core/local_json.dart';
 import '../core/pdf_conversion_v6_receipts.dart';
 import '../core/reader_session.dart';
 import '../renderers/pdf_conversion_v6_view.dart';
+import '../ui/luma_conversion_loading.dart';
+import '../platform/hosted_reader_pointer_probe.dart';
 import 'epub_surface.dart';
 
 const nativePdfV6Variant = 'reflow-$pdfV6Revision';
@@ -26,6 +28,58 @@ bool _validCfi(String? cfi) =>
     cfi.startsWith('epubcfi(') &&
     cfi.endsWith(')') &&
     !cfi.contains(RegExp(r'[\x00-\x1f]'));
+
+/// An original PDF page is portable within the verified original bytes.
+/// Old converted editions may provide a fraction, but never a reusable CFI,
+/// EPUB page, chapter, or within-page offset. This seed is read-only intent;
+/// it is not a reading-position receipt and must not reach the sidecar.
+ReaderPosition? pdfV6PortableSeed(
+  ReaderPosition? value, {
+  required String sourceVariant,
+}) {
+  if (value == null) return null;
+  final source = sourceVariant == 'pdf' || sourceVariant == nativePdfV6Variant;
+  final page = source && value.page != null && value.page! > 0
+      ? value.page
+      : null;
+  final total =
+      page != null && value.pageCount != null && value.pageCount! >= page
+      ? value.pageCount
+      : null;
+  final fraction = value.fraction.isFinite
+      ? value.fraction.clamp(0, 1).toDouble()
+      : 0.0;
+  if (page == null && fraction == 0) return null;
+  return ReaderPosition(
+    representation: nativePdfV6Variant,
+    page: page,
+    pageCount: total,
+    fraction: fraction,
+  );
+}
+
+/// Only a validated receipt determines actual source page count. A missing
+/// wire count is normal; a mismatched count must not project an exact page.
+ReaderPosition? pdfV6AnchorForTotal(ReaderPosition? seed, int total) {
+  if (seed == null ||
+      seed.representation != nativePdfV6Variant ||
+      total < 1 ||
+      total > 8000)
+    return null;
+  final page =
+      seed.page != null &&
+          seed.page! >= 1 &&
+          seed.page! <= total &&
+          (seed.pageCount == null || seed.pageCount == total)
+      ? seed.page!
+      : (1 + seed.fraction.clamp(0, 1) * (total - 1)).round();
+  return ReaderPosition(
+    representation: nativePdfV6Variant,
+    page: page,
+    pageCount: total,
+    fraction: total == 1 ? 1 : (page - 1) / (total - 1),
+  );
+}
 
 /// Local-only, owner/source/revision-specific v6 progress. The original
 /// library-v1 PDF position and any existing v3 EPUB CFI stay untouched.
@@ -73,7 +127,7 @@ class PdfV6PositionStore {
     }
   }
 
-  Future<void> save(ReaderPosition value, PdfV6Receipt receipt) {
+  Future<bool> save(ReaderPosition value, PdfV6Receipt receipt) {
     final task = _saveTail.then((_) async {
       if (!isCurrentOwner() ||
           receipt.rawId != store.rawId ||
@@ -82,7 +136,7 @@ class PdfV6PositionStore {
           _validate(value.toJson()) == null ||
           value.page! > receipt.output.ready ||
           value.pageCount != receipt.output.total)
-        return;
+        return false;
       // Recheck epoch inside this serial queue, just before the actual write.
       await _disk.write({
         'schema': 1,
@@ -93,6 +147,7 @@ class PdfV6PositionStore {
         'generation': receipt.generation,
         'position': value.toJson(),
       });
+      return isCurrentOwner();
     });
     _saveTail = task.then<void>((_) {}, onError: (Object _, StackTrace __) {});
     return task;
@@ -110,6 +165,8 @@ class NativeProgressivePdfV6Surface extends StatefulWidget {
   final String ownerScope;
   final bool Function() isCurrentOwner;
   final EpubPositionSink onPosition;
+  final Future<void> Function(ReaderPosition)? onSavedPosition;
+  final int? remoteSupersedesLocalPage;
   final void Function(int ready, int total) onDisplayed;
   final void Function(bool canPrev, bool canNext) onNavigationAvailability;
   final void Function(String reason, ReaderPosition? anchor) onOriginal;
@@ -122,6 +179,8 @@ class NativeProgressivePdfV6Surface extends StatefulWidget {
     required this.ownerScope,
     required this.isCurrentOwner,
     required this.onPosition,
+    this.onSavedPosition,
+    this.remoteSupersedesLocalPage,
     required this.onDisplayed,
     required this.onNavigationAvailability,
     required this.onOriginal,
@@ -144,12 +203,21 @@ class _NativeProgressivePdfV6SurfaceState
   final _pins = <String>{};
   bool _readerFailed = false;
   ReaderPosition? _saved, _visible, _initial, _unaccepted;
+  static const _hostResumePage = 17;
   static const _hostRaw =
       '80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff';
   bool _hostSmoke = false, _hostBusy = false;
   int _hostStage = 0;
   int _reopenEpoch = 0;
   String? _hostPage25Cfi, _hostCheckpointDigest, _lastMovedCfi;
+  String? _hostInitialCfi, _hostLastPaintCfi;
+  int? _hostLastPaintPage;
+  bool _hostNextPointerPainted = false, _hostPreviousPointerRestored = false;
+  bool _hostPreviewNoMove = false, _hostPreviewGoPainted = false;
+  int? _hostPreviewTarget;
+  bool _hostPreviewScreenshot = false;
+  final _hostTurnTimer = Stopwatch();
+  int? _hostNextPaintMs, _hostPreviousPaintMs;
   File? _hostTrace, _prepareTrace;
   int _prepareTraceCount = 0;
   static const _prepareStages = {
@@ -226,25 +294,43 @@ class _NativeProgressivePdfV6SurfaceState
       });
       final existing = store.latest;
       if (existing != null) _accept(existing);
+      if (_hostSmoke && _display == null) {
+        unawaited(() async {
+          final mark = await findHostedReaderControl(
+            'luma-conversion-leaf-frame',
+            book: widget.book,
+            current: () => _active && _hostSmoke && _display == null,
+          );
+          if (mark != null && _active && _display == null) {
+            _hostLog('loading-widget-visible');
+          }
+        }());
+      }
     } catch (e) {
       _prepareError(e);
       if (_active)
         widget.onOriginal(
           'The local reading copy could not be prepared. The original PDF is available.',
-          null,
+          _originalAnchor(),
         );
     }
   }
 
   ReaderPosition? _originalAnchor() {
-    final position = _unaccepted != null ? _initial : (_visible ?? _saved);
+    final position = _unaccepted != null
+        ? _initial
+        : (_visible ??
+              (_latest == null ? _saved : _resumeCandidate(_latest!)) ??
+              widget.book.position);
     final total = _latest?.output.total ?? position?.pageCount;
-    return position != null &&
-            position.page != null &&
-            total != null &&
-            position.page! <= total
-        ? position
-        : null;
+    if (position == null) return null;
+    if (total != null &&
+        position.page != null &&
+        position.page! >= 1 &&
+        position.page! <= total &&
+        position.pageCount == total)
+      return position;
+    return total == null ? position : pdfV6AnchorForTotal(position, total);
   }
 
   Future<void> _startPrepareTrace() async {
@@ -255,6 +341,8 @@ class _NativeProgressivePdfV6SurfaceState
         widget.ownerScope != 'guest' ||
         widget.book.id != _hostRaw ||
         widget.book.bytes != 20704 ||
+        widget.book.position?.page != _hostResumePage ||
+        widget.book.position?.cfi != null ||
         !_active)
       return;
     try {
@@ -310,6 +398,7 @@ class _NativeProgressivePdfV6SurfaceState
         !Platform.isWindows ||
         Platform.environment['GITHUB_ACTIONS'] != 'true' ||
         Platform.environment['LUMA_NATIVE_PDF_V6_SMOKE'] != _hostRaw ||
+        widget.ownerScope != 'guest' ||
         widget.book.id != _hostRaw ||
         widget.book.bytes != 20704 ||
         store.rawId != _hostRaw ||
@@ -341,6 +430,101 @@ class _NativeProgressivePdfV6SurfaceState
         flush: true,
       );
     } catch (_) {}
+  }
+
+  void _hostTapNavigation(String key, int expectedStage) {
+    unawaited(() async {
+      final ok = await tapHostedReaderNavigation(
+        key,
+        book: widget.book,
+        current: () => _active && _hostSmoke && _hostStage == expectedStage,
+        onPointerUp: () => _hostTurnTimer
+          ..reset()
+          ..start(),
+      );
+      if (!ok && _active && _hostSmoke && _hostStage == expectedStage)
+        _hostLog(
+          key == 'luma-reader-next'
+              ? 'next-widget-hit-test-unavailable'
+              : 'previous-widget-hit-test-unavailable',
+        );
+    }());
+  }
+
+  Future<void> _hostPreviewFlow() async {
+    bool current() => _active && _hostSmoke && _hostStage == 12;
+    final initial = _hostInitialCfi;
+    if (!current() || initial == null) return;
+    if (!await tapHostedReaderNavigation(
+      'luma-reader-position',
+      book: widget.book,
+      current: current,
+    ))
+      return;
+    final before = await findHostedReaderControl(
+      'luma-page-preview-slider',
+      book: widget.book,
+      current: current,
+      accept: (w) => w is Slider && w.onChanged != null,
+    );
+    if (before is! Slider || before.value.round() != _hostResumePage) return;
+    if (!await tapHostedReaderNavigation(
+      'luma-page-preview-slider',
+      book: widget.book,
+      current: current,
+    ))
+      return;
+    final changed = await findHostedReaderControl(
+      'luma-page-preview-slider',
+      book: widget.book,
+      current: current,
+      accept: (w) => w is Slider && w.value.round() != _hostResumePage,
+    );
+    if (changed is! Slider) return;
+    final target = changed.value.round();
+    if (target < 1 || target > 30 || !current()) return;
+    final ready = await findHostedReaderControl(
+      'luma-page-preview-ready',
+      book: widget.book,
+      current: current,
+    );
+    if (ready == null ||
+        !current() ||
+        _visible?.cfi != initial ||
+        _visible?.page != _hostResumePage ||
+        widget.session.position.cfi != initial ||
+        !await _hostSaved(_hostResumePage, initial))
+      return;
+    _hostPreviewNoMove = true;
+    _hostPreviewTarget = target;
+    _hostLog('preview-card-ready-no-move');
+
+    // The Windows harness captures the actual owned app window now, then
+    // creates this exact bounded sentinel. No clipboard or arbitrary paths.
+    final signal = File(
+      p.join(_store!.cache.path, 'v6-host-preview-captured.flag'),
+    );
+    for (var i = 0; i < 300 && current(); i++) {
+      if (await FileSystemEntity.type(signal.path, followLinks: false) ==
+              FileSystemEntityType.file &&
+          await signal.length() == 16 &&
+          await signal.readAsString() == 'preview-captured') {
+        _hostPreviewScreenshot = true;
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!_hostPreviewScreenshot ||
+        !current() ||
+        _visible?.cfi != initial ||
+        _visible?.page != _hostResumePage)
+      return;
+    _hostStage = 13;
+    await tapHostedReaderNavigation(
+      'luma-page-preview-go',
+      book: widget.book,
+      current: () => _active && _hostSmoke && _hostStage == 13,
+    );
   }
 
   void _hostSeek(int page) {
@@ -378,6 +562,31 @@ class _NativeProgressivePdfV6SurfaceState
     _showGeneration(finalReceipt);
   }
 
+  Future<void> _hostWaitInitialVisible() async {
+    // Opening the accepted first copy changes the shelf's width. Wait for an
+    // actual settled paint in the resized reader before capturing the CFI
+    // used by the Next/Previous test (never treat a layout change as a turn).
+    String? stable;
+    for (var i = 0; i < 24 && _active && _hostSmoke && _hostStage == 9; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (_visible?.page != _hostResumePage ||
+          _hostLastPaintPage != _hostResumePage ||
+          _visible?.cfi != _hostLastPaintCfi ||
+          _hostLastPaintCfi == null) {
+        stable = null;
+        continue;
+      }
+      if (stable == _hostLastPaintCfi) {
+        _hostInitialCfi = stable;
+        _hostStage = 10;
+        _hostLog('checkpoint-30-painted');
+        _hostTapNavigation('luma-reader-next', 10);
+        return;
+      }
+      stable = _hostLastPaintCfi;
+    }
+  }
+
   void _hostPaint(PdfV6Receipt receipt, int page, String cfi) {
     if (!_hostSmoke ||
         !_active ||
@@ -386,17 +595,78 @@ class _NativeProgressivePdfV6SurfaceState
         _visible?.page != page ||
         _visible?.cfi != cfi)
       return;
+    _hostLastPaintPage = page;
+    _hostLastPaintCfi = cfi;
     if (_hostStage == 3 && page == 25 && cfi != _hostPage25Cfi) {
       _hostLog('final-page-25-visible-cfi-mismatch');
     }
     if (_hostStage == 0 &&
         !receipt.isFinal &&
         receipt.output.ready == 30 &&
-        page == 1) {
-      _hostStage = 1;
+        page == _hostResumePage) {
+      _hostStage = 9;
       _hostCheckpointDigest = receipt.sha256Hex;
-      _hostLog('checkpoint-30-painted');
-      _hostSeek(25);
+      unawaited(_hostWaitInitialVisible());
+    } else if (_hostStage == 10 &&
+        !receipt.isFinal &&
+        receipt.output.ready == 30 &&
+        cfi != _hostInitialCfi &&
+        _lastMovedCfi == cfi) {
+      _hostTurnTimer.stop();
+      _hostNextPaintMs = _hostTurnTimer.elapsedMilliseconds;
+      _hostBusy = true;
+      unawaited(() async {
+        try {
+          if (!await _hostSaved(page, cfi) || !_active) return;
+          _hostNextPointerPainted = true;
+          _hostStage = 11;
+          _hostLog('next-widget-pointer-real-cfi-saved');
+        } finally {
+          _hostBusy = false;
+        }
+        if (_hostStage == 11 && _active)
+          _hostTapNavigation('luma-reader-previous', 11);
+      }());
+    } else if (_hostStage == 11 &&
+        !receipt.isFinal &&
+        receipt.output.ready == 30 &&
+        page == _hostResumePage &&
+        cfi == _hostInitialCfi &&
+        _lastMovedCfi == cfi) {
+      _hostTurnTimer.stop();
+      _hostPreviousPaintMs = _hostTurnTimer.elapsedMilliseconds;
+      _hostBusy = true;
+      unawaited(() async {
+        try {
+          if (!await _hostSaved(page, cfi) || !_active) return;
+          _hostPreviousPointerRestored = true;
+          _hostStage = 12;
+          _hostLog('previous-widget-pointer-initial-cfi-saved');
+        } finally {
+          _hostBusy = false;
+        }
+        if (_hostStage == 12 && _active) {
+          unawaited(_hostPreviewFlow());
+        }
+      }());
+    } else if (_hostStage == 13 &&
+        !receipt.isFinal &&
+        receipt.output.ready == 30 &&
+        page == _hostPreviewTarget &&
+        cfi != _hostInitialCfi &&
+        _lastMovedCfi == cfi) {
+      _hostBusy = true;
+      unawaited(() async {
+        try {
+          if (!await _hostSaved(page, cfi) || !_active) return;
+          _hostPreviewGoPainted = true;
+          _hostStage = 1;
+          _hostLog('preview-go-pointer-real-cfi-saved');
+        } finally {
+          _hostBusy = false;
+        }
+        if (_hostStage == 1 && _active) _hostSeek(25);
+      }());
     } else if (_hostStage == 1 &&
         !receipt.isFinal &&
         receipt.output.ready == 30 &&
@@ -430,11 +700,20 @@ class _NativeProgressivePdfV6SurfaceState
         try {
           if (!await _hostSaved(31, cfi) ||
               !_active ||
-              _hostCheckpointDigest == null)
+              _hostCheckpointDigest == null ||
+              !_hostNextPointerPainted ||
+              !_hostPreviousPointerRestored ||
+              !_hostPreviewNoMove ||
+              !_hostPreviewGoPainted ||
+              !_hostPreviewScreenshot)
             return;
           if (_hostStage == 4) {
             final saved = await _positions!.load();
-            if (!_active || saved == null || saved.cfi != cfi || saved.page != 31) return;
+            if (!_active ||
+                saved == null ||
+                saved.cfi != cfi ||
+                saved.page != 31)
+              return;
             _hostLog('page-31-saved-reopening');
             setState(() {
               _hostStage = 5;
@@ -458,6 +737,17 @@ class _NativeProgressivePdfV6SurfaceState
               'checkpointReady': 30,
               'totalSourcePages': 31,
               'checkpointPainted': true,
+              'historicalOriginalPagePainted': _hostResumePage,
+              'previewTarget': _hostPreviewTarget,
+              'previewCardDidNotMove': _hostPreviewNoMove,
+              'previewGoPointerPaintedSaved': _hostPreviewGoPainted,
+              'previewScreenshotCaptured': _hostPreviewScreenshot,
+              'nextWidgetPointerToPaintMs': _hostNextPaintMs,
+              'previousWidgetPointerToPaintMs': _hostPreviousPaintMs,
+              'nextWidgetPointerActualRendered': _hostNextPointerPainted,
+              'previousWidgetPointerRestoredCfi': _hostPreviousPointerRestored,
+              'widgetPointerInput':
+                  'programmatic-flutter-hit-test-not-os-input',
               'page25ActualMovedCfiSaved': true,
               'finalSameCfiPainted': true,
               'page31ActualMovedCfiSaved': true,
@@ -536,8 +826,22 @@ class _NativeProgressivePdfV6SurfaceState
       widget.onDisplayed(older.output.ready, older.output.total);
   }
 
-  ReaderPosition? _positionFor(PdfV6Receipt r) {
+  ReaderPosition? _resumeCandidate(PdfV6Receipt r) {
     final saved = _visible ?? _saved;
+    if (_visible == null &&
+        saved != null &&
+        saved.page == widget.remoteSupersedesLocalPage) {
+      final incoming = pdfV6AnchorForTotal(
+        widget.book.position,
+        r.output.total,
+      );
+      if (incoming != null && incoming.page != saved.page) return incoming;
+    }
+    return saved ?? pdfV6AnchorForTotal(widget.book.position, r.output.total);
+  }
+
+  ReaderPosition? _positionFor(PdfV6Receipt r) {
+    final saved = _resumeCandidate(r);
     if (saved != null &&
         saved.representation == nativePdfV6Variant &&
         saved.page != null &&
@@ -545,7 +849,17 @@ class _NativeProgressivePdfV6SurfaceState
         saved.pageCount == r.output.total &&
         _validCfi(saved.cfi))
       return saved;
-    return null;
+    return pdfV6AnchorForTotal(saved, r.output.total);
+  }
+
+  bool _canShowGeneration(PdfV6Receipt receipt) {
+    final saved = _resumeCandidate(receipt);
+    if (saved?.page != null &&
+        (saved!.page! > receipt.output.ready ||
+            saved.pageCount != receipt.output.total))
+      return false;
+    final desired = _positionFor(receipt);
+    return desired?.page == null || desired!.page! <= receipt.output.ready;
   }
 
   void _accept(PdfV6Receipt receipt) {
@@ -566,13 +880,12 @@ class _NativeProgressivePdfV6SurfaceState
     if (_display == null) {
       // A recovered older checkpoint must not silently overwrite a later
       // saved source location; let conversion make that page available.
-      if (_saved?.page != null &&
-          (_saved!.page! > receipt.output.ready ||
-              _saved!.pageCount != receipt.output.total)) {
+      if (!_canShowGeneration(receipt)) {
+        final desired = _resumeCandidate(receipt);
         setState(
           () => _status = receipt.isFinal
-              ? 'Saved source location cannot match this generation. Open ready pages or read original PDF.'
-              : 'Preparing saved source page (${_saved!.page}). ${receipt.output.ready} of ${receipt.output.total} pages ready.',
+              ? 'Saved source location cannot match this generation. Read the original PDF.'
+              : 'Preparing saved source page (${desired?.page}). ${receipt.output.ready} of ${receipt.output.total} pages ready.',
         );
 
         return;
@@ -584,10 +897,12 @@ class _NativeProgressivePdfV6SurfaceState
 
   void _showGeneration(PdfV6Receipt receipt) {
     if (!_matches(receipt) ||
+        !_canShowGeneration(receipt) ||
         _display?.generation == receipt.generation ||
         (_display != null && !_readerReady && !_readerFailed))
       return;
     final old = _display;
+    if (old == null) _hostLog('checkpoint-reader-opened');
     if (old != null && !_readerFailed) _previous = old;
     setState(() {
       _initial = _positionFor(receipt);
@@ -657,8 +972,11 @@ class _NativeProgressivePdfV6SurfaceState
     await widget.onPosition(value, moved);
     if (moved && _active) {
       try {
-        await _positions!.save(value, receipt);
+        final saved = await _positions!.save(value, receipt);
+        if (!saved || !_active || _display?.generation != receipt.generation)
+          return;
         _saved = value;
+        await widget.onSavedPosition?.call(value);
       } catch (_) {
         if (_active)
           setState(
@@ -762,7 +1080,9 @@ class _NativeProgressivePdfV6SurfaceState
             ),
             if (more)
               TextButton(
-                onPressed: display == null || _readerReady || _readerFailed
+                onPressed:
+                    _canShowGeneration(latest) &&
+                        (display == null || _readerReady || _readerFailed)
                     ? () => _showGeneration(latest)
                     : null,
                 child: Text('Open ${latest.output.ready} ready pages'),
@@ -791,7 +1111,7 @@ class _NativeProgressivePdfV6SurfaceState
     final store = _store, display = _display;
     return Column(
       children: [
-        _statusBar(),
+        if (display != null || (!(_converting || store == null))) _statusBar(),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
@@ -818,7 +1138,13 @@ class _NativeProgressivePdfV6SurfaceState
                   color: widget.appearance.background,
                   child: Center(
                     child: _converting || store == null
-                        ? const CircularProgressIndicator()
+                        ? LumaConversionLoading(
+                            paper: widget.appearance.background,
+                            ink: widget.appearance.foreground,
+                            status: _status,
+                            progress: null,
+                            onCancel: _original,
+                          )
                         : Text(
                             _status,
                             textAlign: TextAlign.center,
@@ -835,7 +1161,11 @@ class _NativeProgressivePdfV6SurfaceState
                   session: widget.session,
                   appearance: widget.appearance,
                   derivedSource: DerivedEpubSource(
-                    acceptedForMarks: display.isFinal && _readerReady && !_readerFailed && _unaccepted == null,
+                    acceptedForMarks:
+                        display.isFinal &&
+                        _readerReady &&
+                        !_readerFailed &&
+                        _unaccepted == null,
                     file: display.file,
                     bytes: display.output.bytes,
                     sourceId: display.rawId,
@@ -845,6 +1175,12 @@ class _NativeProgressivePdfV6SurfaceState
                     hostedV6Fixture: _hostSmoke,
                   ),
                   initialPosition: _initial ?? const ReaderPosition(),
+                  navigationAllowed: () =>
+                      _active &&
+                      _display?.generation == display.generation &&
+                      _readerReady &&
+                      !_readerFailed &&
+                      _unaccepted == null,
                   onPosition: (position, moved) =>
                       _position(display, position, moved),
                   onFailure: (reason) => _readerFailure(display, reason),

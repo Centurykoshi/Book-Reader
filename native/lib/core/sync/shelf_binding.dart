@@ -182,6 +182,9 @@ class _OwnerPosition {
   }
 }
 
+/// Portable source-page position for generated PDF reading copies.
+const nativePdfSourcePageVariant = 'pdf-source-page-v1';
+
 class OwnerShelfRow {
   final NativeBook? localBook;
   final ShelfWire? remote;
@@ -209,6 +212,38 @@ class OwnerShelfRow {
     }
     return at;
   }
+
+  /// Exact generated source page and original PDF page share source bytes;
+  /// unrelated EPUB representations contribute only a portable fraction.
+  ReaderPosition? get pdfSourcePosition {
+    final local = _localPositions[nativePdfSourcePageVariant];
+    if (local != null && local.canUse(remote)) return local.position;
+    final progress = remote?.json['progress'];
+    if (progress is Map && progress['variant'] == nativePdfSourcePageVariant) {
+      return remote!.positionForVariant(nativePdfSourcePageVariant);
+    }
+    return positionFor('pdf');
+  }
+
+  /// A local exact sidecar can be superseded only when we know its previously
+  /// synced source page and a newer compatible remote receipt exists. An
+  /// unmatched or pre-upgrade local sidecar remains authoritative.
+  int? get pdfRemoteSupersedesLocalPage {
+    final local = _localPositions[nativePdfSourcePageVariant];
+    if (local == null || remote == null || remote!.at <= local.at) return null;
+    final progress = remote!.json['progress'];
+    if (progress is! Map ||
+        !{nativePdfSourcePageVariant, 'pdf'}.contains(progress['variant']) ||
+        progress['page'] is! int ||
+        progress['page'] < 1)
+      return null;
+    return local.position.page;
+  }
+
+  /// An explicit visit to a saved previous reading edition can restore its
+  /// own exact local CFI even when newer portable source progress exists.
+  ReaderPosition? localEditionPosition(String variant) =>
+      _localPositions[variant]?.position;
 
   /// Owner projection only. Never write this into the shared guest book.
   ReaderPosition? positionFor(String variant) {

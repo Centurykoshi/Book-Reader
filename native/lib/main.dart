@@ -147,6 +147,10 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             previous: () => unawaited(c.previous()),
             next: () => unawaited(c.next()),
             seek: (f) => unawaited(c.seek(f)),
+            previewEpub: c.previewEpub,
+            gotoEpub: c.gotoEpub,
+            useImprovedReadingCopy: c.useImprovedReadingCopy,
+            openPreviousReadingCopy: c.openPreviousReadingCopy,
             setAppearance: c.setAppearance,
             setHighlight: c.setHighlight,
             setPdfMode: c.setPdfMode,
@@ -248,6 +252,9 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                   isCurrentOwner: () => c.v6SessionCurrent(session, scope),
                   onPosition: (pos, moved) =>
                       c.reportV6Position(session, scope, pos, moved),
+                  onSavedPosition: (pos) =>
+                      c.reportV6SavedPosition(session, scope, pos),
+                  remoteSupersedesLocalPage: c.v6RemoteSupersedesLocalPage,
                   onDisplayed: (ready, total) =>
                       c.reportV6Displayed(session, scope, ready, total),
                   onNavigationAvailability: (prev, next) =>

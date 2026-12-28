@@ -515,6 +515,124 @@ Directory pdfV6CacheDirectory({
   return Directory(p.join(root.path, _derivedDirectory, key));
 }
 
+Future<PdfV6Receipt> _verifiedPdfV6Receipt(
+  Directory dir, {
+  required String ownerDigest,
+  required String rawId,
+  required String webId,
+  required int sourceBytes,
+  bool verify = true,
+}) async {
+  final generation = p.basename(dir.path);
+  if (!_generation.hasMatch(generation) ||
+      await FileSystemEntity.type(dir.path, followLinks: false) !=
+          FileSystemEntityType.directory)
+    _bad();
+  final meta = File(p.join(dir.path, 'receipt.json')),
+      file = File(p.join(dir.path, 'book.epub'));
+  if (await FileSystemEntity.type(meta.path, followLinks: false) !=
+          FileSystemEntityType.file ||
+      await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file ||
+      await meta.length() > 16 * 1024)
+    _bad();
+  final m = jsonDecode(await meta.readAsString());
+  if (m is! Map ||
+      m['schema'] != 1 ||
+      m['revision'] != pdfV6Revision ||
+      m['generation'] != generation ||
+      m['ownerDigest'] != ownerDigest ||
+      m['rawId'] != rawId ||
+      m['webId'] != webId ||
+      m['sourceBytes'] != sourceBytes ||
+      m['sha256'] is! String ||
+      !_hex.hasMatch(m['sha256']))
+    _bad();
+  _keys(m, const {
+    'schema',
+    'revision',
+    'generation',
+    'ownerDigest',
+    'rawId',
+    'webId',
+    'sourceBytes',
+    'sha256',
+    'createdAtMs',
+    'output',
+  });
+  final output = PdfV6Output.fromJson(m['output']);
+  final r = PdfV6Receipt(
+    generation: generation,
+    ownerDigest: ownerDigest,
+    rawId: rawId,
+    webId: webId,
+    sourceBytes: sourceBytes,
+    sha256Hex: m['sha256'],
+    createdAtMs: _int(m['createdAtMs'], 1, 9007199254740991),
+    output: output,
+    file: file,
+  );
+  if (verify) {
+    if (await file.length() != output.bytes ||
+        (await sha256.bind(file.openRead()).first).toString() != r.sha256Hex)
+      _bad();
+    await validatePdfV6Archive(file, output, webId);
+  }
+  return r;
+}
+
+/// Read-only preference probe: only a committed, owner/source/revision
+/// matching generation with verified archive and digest can take precedence
+/// over an existing valid legacy edition. No lock, directory creation,
+/// deletion or recovery cleanup; the active surface revalidates before use.
+Future<bool> hasValidatedPdfV6Edition({
+  required Directory root,
+  required File source,
+  required String ownerScope,
+  required String rawId,
+  required int sourceBytes,
+}) async {
+  try {
+    final cache = pdfV6CacheDirectory(
+      root: root,
+      ownerScope: ownerScope,
+      rawId: rawId,
+    );
+    if (await FileSystemEntity.type(cache.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        await FileSystemEntity.type(source.path, followLinks: false) !=
+            FileSystemEntityType.file)
+      return false;
+    final owner = sha256.convert(utf8.encode(ownerScope)).toString();
+    // No full raw digest unless at least one actual committed generation is present.
+    final candidates = <Directory>[];
+    await for (final entry in cache.list(followLinks: false)) {
+      if (entry is Directory && _generation.hasMatch(p.basename(entry.path))) {
+        candidates.add(entry);
+      }
+    }
+    if (candidates.isEmpty) return false;
+    final before = await source.stat();
+    final webId = await nativePdfConversionId(source, rawId, sourceBytes);
+    final after = await source.stat();
+    if (after.size != sourceBytes || before.modified != after.modified)
+      return false;
+    for (final candidate in candidates) {
+      try {
+        await _verifiedPdfV6Receipt(
+          candidate,
+          ownerDigest: owner,
+          rawId: rawId,
+          webId: webId,
+          sourceBytes: sourceBytes,
+        );
+        return true;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return false;
+}
+
 /// Same-volume unique directory rename atomically exposes both immutable EPUB
 /// and receipt. The generation directories themselves form the commit index;
 /// no Windows replace-existing-pointer behavior or old-file deletion required.
@@ -667,64 +785,15 @@ class PdfV6ReceiptStore {
         stat.modified == _sourceModified;
   }
 
-  Future<PdfV6Receipt> _readReceipt(Directory dir, {bool verify = true}) async {
-    final generation = p.basename(dir.path);
-    if (!_generation.hasMatch(generation) ||
-        await FileSystemEntity.type(dir.path, followLinks: false) !=
-            FileSystemEntityType.directory)
-      _bad();
-    final meta = File(p.join(dir.path, 'receipt.json')),
-        file = File(p.join(dir.path, 'book.epub'));
-    if (await FileSystemEntity.type(meta.path, followLinks: false) !=
-            FileSystemEntityType.file ||
-        await FileSystemEntity.type(file.path, followLinks: false) !=
-            FileSystemEntityType.file ||
-        await meta.length() > 16 * 1024)
-      _bad();
-    final m = jsonDecode(await meta.readAsString());
-    if (m is! Map ||
-        m['schema'] != 1 ||
-        m['revision'] != pdfV6Revision ||
-        m['generation'] != generation ||
-        m['ownerDigest'] != ownerDigest ||
-        m['rawId'] != rawId ||
-        m['webId'] != webId ||
-        m['sourceBytes'] != sourceBytes ||
-        m['sha256'] is! String ||
-        !_hex.hasMatch(m['sha256']))
-      _bad();
-    _keys(m, const {
-      'schema',
-      'revision',
-      'generation',
-      'ownerDigest',
-      'rawId',
-      'webId',
-      'sourceBytes',
-      'sha256',
-      'createdAtMs',
-      'output',
-    });
-    final output = PdfV6Output.fromJson(m['output']);
-    final r = PdfV6Receipt(
-      generation: generation,
-      ownerDigest: ownerDigest,
-      rawId: rawId,
-      webId: webId,
-      sourceBytes: sourceBytes,
-      sha256Hex: m['sha256'],
-      createdAtMs: _int(m['createdAtMs'], 1, 9007199254740991),
-      output: output,
-      file: file,
-    );
-    if (verify) {
-      if (await file.length() != output.bytes ||
-          (await sha256.bind(file.openRead()).first).toString() != r.sha256Hex)
-        _bad();
-      await validatePdfV6Archive(file, output, webId);
-    }
-    return r;
-  }
+  Future<PdfV6Receipt> _readReceipt(Directory dir, {bool verify = true}) =>
+      _verifiedPdfV6Receipt(
+        dir,
+        ownerDigest: ownerDigest,
+        rawId: rawId,
+        webId: webId,
+        sourceBytes: sourceBytes,
+        verify: verify,
+      );
 
   Future<void> _cleanupAbandonedStages() async {
     await for (final entity in cache.list(followLinks: false)) {

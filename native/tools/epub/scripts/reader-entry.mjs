@@ -6,6 +6,7 @@ import { preloadStPageFlip,startStPageFlip } from './st-page-flip.ts';
 import { createEpubSwipe } from './epub-reading.ts';
 import { nativeRustle } from './native-rustle.mjs';
 import { shouldTurn } from './turn-intent.mjs';
+import { pagePreviewReader } from './page-preview.mjs';
 
 const MiB = 1024 * 1024, MAX_FILE = 150 * MiB;
 const sectionPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
@@ -112,20 +113,41 @@ window.visualViewport?.addEventListener('resize',()=>{stopTurn();clearWarm();tou
 document.addEventListener('visibilitychange',()=>{if(document.hidden){stopTurn();clearWarm();}else scheduleWarm();});
 window.addEventListener('pagehide',()=>{stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();});
 bindTurnGestures(content,document);
-function requestTurn(action,arg,trustedNative=true){
- if(!ready||revealing||!['prev','next','seek','cfi','sourcePage'].includes(action))return false;
+function navigationState(active=view){
+ const renderer=active?.renderer;if(!renderer)return {canPrev:false,canNext:false};
+ if(!active.isFixedLayout)return {canPrev:renderer.atStart!==true,canNext:renderer.atEnd!==true};
+ const index=renderer.index,sections=book?.sections;
+ if(!Number.isInteger(index)||!sections?.[index])return {canPrev:false,canNext:false};
+ // The fixed-layout renderer has no atStart/atEnd getters. Its real
+ // spread index and visible two-page mode determine the available turns.
+ const current=renderer.getSpreadOf?.(sections[index])?.index,
+  first=renderer.getSpreadOf?.(sections[0])?.index,last=renderer.getSpreadOf?.(sections.at(-1))?.index;
+ const shown=(renderer.getContents?.()??[]).filter(({doc})=>{const f=doc?.defaultView?.frameElement;const r=f?.getBoundingClientRect();return r?.width>0&&r.height>0&&getComputedStyle(f).display!=='none';}).length;
+ if([current,first,last].every(Number.isInteger)&&shown>=2)return {canPrev:current>first,canNext:current<last};
+ return {canPrev:index>0,canNext:index<sections.length-1};
+}
+const requestNumber=id=>Number.isInteger(id)&&id>0&&id<=2147483647;
+const commandResult=(job,ok)=>{if(requestNumber(job?.requestId))emit('commandResult',{requestId:job.requestId,ok:ok===true});};
+function clearNavigation(){for(const job of nav)commandResult(job,false);nav=[];}
+function locationChanged(a,b){return !!(a&&b&&(a.cfi&&b.cfi?a.cfi!==b.cfi:a.page!==b.page||Math.abs(a.fraction-b.fraction)>1e-7));}
+function requestTurn(action,arg,trustedNative=true,requestId=null){
+ if(!ready||revealing||!['prev','next','seek','cfi','sourcePage','fixedPage'].includes(action)||requestId!==null&&!requestNumber(requestId))return false;
  if(action==='seek'&&(typeof arg!=='number'||!Number.isFinite(arg)))return false;
  if(action==='cfi'&&(typeof arg!=='string'||!arg.startsWith('epubcfi(')||arg.length>4096))return false;
  if(action==='sourcePage'&&(!generatedSourcePages||!Number.isInteger(arg)||arg<1||arg>generatedSourcePages.ready))return false;
+ if(action==='fixedPage'&&(!view?.isFixedLayout||generatedSourcePages||!Number.isInteger(arg)||arg<1||arg>book.sections.length))return false;
  const directional=action==='prev'||action==='next';
- if(directional){if(nav.length>=6)return false;rustle.prime(trustedNative);nav.push({action,arg});}
- else nav=[{action,arg}];
+ if(directional){
+   if(nav.length>=6)return false;
+   if(!draining&&!nav.length){const state=navigationState();if(action==='prev'?!state.canPrev:!state.canNext){emit('navigationState',state);return false;}}
+   rustle.prime(trustedNative);nav.push({action,arg,requestId});
+ }else{clearNavigation();nav=[{action,arg,requestId}];}
  const active=view;if(draining===active)return true;draining=active;
  void (async()=>{
   try{while(ready&&view===active&&nav.length){
    const job=nav.shift();stopTurn();
    const turn=job.action==='prev'||job.action==='next',before=lastPosition;
-   let outgoing=turn?takeWarm():undefined;
+   let outgoing=turn?takeWarm():undefined,ok=true;
    if(!turn)clearWarm();
    committed=outgoing;
    if(outgoing?.ready()){outgoing.root.classList.remove('epub-corner-staging');outgoing.sheet.classList.add('epub-outgoing-visible');}
@@ -134,34 +156,62 @@ function requestTurn(action,arg,trustedNative=true){
     explicitMarker=null;
     if(job.action==='prev')await active.prev();else if(job.action==='next')await active.next();
     else if(job.action==='seek'){const f=bound(job.arg,0,.999999,0);if(active.isFixedLayout)await active.goTo(Math.round(f*(book.sections.length-1)));else await active.goToFraction(f);}
-    else if(job.action==='cfi')await active.goTo(job.arg);
+    else if(job.action==='cfi')ok=!!(await active.goTo(job.arg));
+    else if(job.action==='fixedPage'){
+      ok=!!(await active.goTo(job.arg-1))&&active.renderer.index===job.arg-1;
+      if(ok&&lastPosition?.page!==job.arg){
+        // Same-spread fixed-layout Go changes the real renderer's side
+        // without a relocate event. Certify only its actual selected index.
+        const index=active.renderer.index,cfi=active.getCFI(index);
+        if(typeof cfi!=='string'||!cfi.startsWith('epubcfi('))ok=false;
+        else{const actual={page:index+1,fraction:book.sections.length>1?index/(book.sections.length-1):1,cfi,chapter:null,publisherPage:null,...navigationState(active)};lastPosition=actual;positionIntent.relocate(actual,'page');emit('position',{...actual,userMoved:locationChanged(before,actual)});}
+      }
+    }
     else if(job.action==='sourcePage'){
       const href=sourcePageHref(job.arg);if(!href)throw Error('Source page unavailable');
-      // The Foliate route uses an anchor relocation. Existing positionIntent
-      // deliberately excludes incidental anchors; certify only this explicit
-      // native command, after the actual target is in the rendered range.
       sourcePageCommand=true;
       try{
         await active.goTo(href);
         if(view!==active)throw Error('Source edition changed');
         const actual=explicitSourcePosition(job.arg);
         if(!actual)throw Error('Source page did not become visible');
-        if(before?.cfi&&before.cfi!==actual.cfi){
-          explicitMarker=actual;
-          lastPosition=actual;
-          positionIntent.relocate(actual,'anchor');
-          emit('position',{...actual,userMoved:true});scheduleV6FixturePaint(active);
-        }
+        if(before?.cfi&&before.cfi!==actual.cfi){explicitMarker=actual;lastPosition=actual;positionIntent.relocate(actual,'anchor');emit('position',{...actual,userMoved:true});scheduleV6FixturePaint(active);}
       }finally{sourcePageCommand=false;}
     }
-   }catch(error){outgoing?.dispose();throw error;}
+    if(view!==active||!ready)ok=false;
+    if(turn)ok=ok&&locationChanged(before,lastPosition);
+   }catch(error){outgoing?.dispose();commandResult(job,false);throw error;}
    finally{positionIntent.endCommand();if(committed===outgoing)committed=null;}
+   commandResult(job,ok);
+   if(view===active&&ready)emit('navigationState',navigationState(active));
    if(view===active&&shouldTurn({ready,action:job.action,before,after:lastPosition,remaining:nav.length,disabled:!usable()}))showTurn(job.action,outgoing);
    else outgoing?.dispose();
-  }}catch(_){if(ready&&view===active){nav=[];emit('error',{message:'This reading position could not be opened.'});}}
+  }}catch(_){if(ready&&view===active){clearNavigation();emit('navigationError');emit('navigationState',navigationState(active));}}
   finally{if(draining===active)draining=null;if(view===active)scheduleWarm();}
  })();
  return true;
+}
+let previewJob=null;
+function cancelPreview(id=null){
+ if(previewJob&&(id===null||previewJob.id===id)){previewJob.controller.abort();previewJob=null;}
+ return true;
+}
+function beginPreview(value,id){
+ if(!ready||!requestNumber(id)||!Number.isInteger(value)||!book)return false;
+ if(generatedSourcePages?(value<1||value>generatedSourcePages.ready):view.isFixedLayout?(value<1||value>book.sections.length):(value<0||value>100))return false;
+ cancelPreview();const controller=new AbortController(),active=view,publication=book,job={id,active,controller,image:null};previewJob=job;
+ const render=pagePreviewReader(publication,active.isFixedLayout,generatedSourcePages?{...generatedSourcePages,href:sourcePageHref}:undefined);
+ void (async()=>{try{const result=await render(value,controller.signal);if(previewJob!==job||view!==active||book!==publication||!ready||controller.signal.aborted)return;
+  if(!result){emit('previewReady',{requestId:id,ok:false});return;}
+  job.image=result.image??null;
+  emit('previewReady',{requestId:id,ok:true,title:result.title,lead:result.lead??'',lines:result.lines??[],imageBytes:job.image?.length??0});
+ }catch{if(previewJob===job&&view===active&&!controller.signal.aborted)emit('previewReady',{requestId:id,ok:false});}})();
+ return true;
+}
+function readPreview(id,start,end){
+ const job=previewJob,image=job?.image;
+ if(!ready||!job||job.id!==id||job.active!==view||job.controller.signal.aborted||!image||!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>image.length||end-start>131072)return null;
+ let data='';for(let i=start;i<end;i+=8192)data+=String.fromCharCode(...image.subarray(i,Math.min(end,i+8192)));return btoa(data);
 }
 function emit(type,payload={}){
   if(!token)return;
@@ -210,7 +260,7 @@ function theme(raw){
 }
 function close(){
   markTxn=null;revealing=false;markRenderer.close();
-  ready=false;nav=[];swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
+  ready=false;clearNavigation();cancelPreview();swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
   if(selectionTimer)clearTimeout(selectionTimer);
   try{view?.close();}catch{}
   try{book?.destroy?.();}catch{}
@@ -354,6 +404,7 @@ function progress(e){
   syncSpread();const d=e.detail||{};
   const cfi=typeof d.cfi==='string'&&d.cfi.startsWith('epubcfi(')&&d.cfi.length<=4096?d.cfi:null;
   const chapter=typeof d.tocItem?.label==='string'?d.tocItem.label.slice(0,512):null;
+  const publisherPage=typeof d.pageItem?.label==='string'?d.pageItem.label.slice(0,160):null;
   const sourcePage=sourceAnchor(d);
   if(generatedSourcePages&&!sourcePage)return;
   // Progress denominator is the original PDF page count, not partial EPUB.
@@ -363,7 +414,7 @@ function progress(e){
     : bound(d.fraction,0,1,0);
   if(hostedNavigationProbe)lastNavSection=Number.isInteger(d.section?.current)?d.section.current:null;
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
-  lastPosition={fraction,cfi,chapter,page:current,...(generatedSourcePages?{sourcePage,canPrev:view.renderer.atStart!==true,canNext:view.renderer.atEnd!==true}: {})};
+  lastPosition={fraction,cfi,chapter,publisherPage,page:current,...navigationState(),...(generatedSourcePages?{sourcePage}: {})};
   // Late layout relocations report a spread range. Retain the explicit
   // point only while its marker still intersects the real visible range.
   if(explicitMarker){
@@ -377,7 +428,7 @@ function progress(e){
 }
 // Hosted synthetic test only. Verify a real painted text Range in a real
 // sanitized Foliate chapter, never serialize any book text or raw CFI.
-function fixtureTextVisible(phrase='The small luminous window faces the garden',section=null){
+function fixtureTextVisible(phrase='The small luminous window faces the garden',section=null,sourcePage=null){
  const outer=content.getBoundingClientRect();
  if(outer.width<=0||outer.height<=0||document.hidden)return false;
  for(const {doc,index} of view?.renderer?.getContents?.()??[]){
@@ -386,7 +437,9 @@ function fixtureTextVisible(phrase='The small luminous window faces the garden',
   if(!doc?.body||!frame)continue;
   const fr=frame.getBoundingClientRect();
   if(fr.width<=0||fr.height<=0)continue;
-  const tree=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);
+  const scoped=sourcePage===null?doc.body:doc.getElementById('page-'+sourcePage)?.nextElementSibling;
+  if(!scoped||sourcePage!==null&&!scoped.textContent?.startsWith('Page '+sourcePage+': The small luminous window faces the garden'))continue;
+  const tree=doc.createTreeWalker(scoped,NodeFilter.SHOW_TEXT);
   while(tree.nextNode()){
    const node=tree.currentNode,start=node.data.indexOf(phrase);
    if(start<0)continue;
@@ -435,9 +488,9 @@ function scheduleV6FixturePaint(active){
    if(!ready||view!==active||performance.now()>until)return;
    if(sourcePageCommand){v6PaintTimer=setTimeout(()=>requestAnimationFrame(probe),100);return;}
    const sourcePage=lastPosition?.sourcePage,cfi=lastPosition?.cfi;
-   if(![1,25,31].includes(sourcePage)||!cfi)return;
+   if(!Number.isInteger(sourcePage)||sourcePage<1||sourcePage>generatedSourcePages.ready||!cfi)return;
    const key=sourcePage+'|'+cfi;
-   if(fixtureTextVisible('Page '+sourcePage+': The small luminous window faces the garden')){
+   if(['The small luminous window faces the garden','The quiet road curves','She opened her notebook','The reader paused','Their conversation continued','Each page held','At last the familiar path'].some(phrase=>fixtureTextVisible(phrase,null,sourcePage))){
      if(key!==lastV6Paint){lastV6Paint=key;emit('fixtureV6Paint',{sourcePage,cfi});}
    }else v6PaintTimer=setTimeout(()=>requestAnimationFrame(probe),100);
  };
@@ -476,10 +529,8 @@ async function finish(){
       trace(loadedSection?'actual-chapter-document-loaded':'chapter-document-unavailable');
       if(doc)bindCspTrace(doc);
       bindSelection(doc,index);
-      if(v.isFixedLayout) {
-        lastPosition={page:index+1,fraction:book.sections.length>1?index/(book.sections.length-1):1,cfi:v.getCFI(index),chapter:null};
-        if(ready)emit('position',{...lastPosition,userMoved:false});
-      }
+      // A preloaded neighbouring fixed page is not a real reading
+      // relocation. Only the renderer's actual spread location is reported.
     });
     v.addEventListener('relocate',progress);
     trace('view-open-start');await v.open(book);trace('view-open-pass');
@@ -520,12 +571,13 @@ async function finish(){
       trace('initial-fallback-start');await v.init({showTextStart:true});trace('initial-fallback-pass');
     }
     if(!loadedSection)throw Error('No readable chapter loaded.');
+    if(v.isFixedLayout){const index=v.renderer.index;if(!Number.isInteger(index)||index<0||index>=book.sections.length)throw Error('No actual fixed page');lastPosition={...lastPosition,page:index+1,fraction:book.sections.length>1?index/(book.sections.length-1):1,cfi:v.getCFI(index),...navigationState(v)};}
     ready=true;
     syncSpread();touchPolicy();
     if(!reduced()){preloadStPageFlip();rustle.preload();scheduleWarm();}
     positionIntent.start(lastPosition);
-    trace('ready-emitting');emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1,markPaint:markRenderer.supported(),...(generatedSourcePages?{sourceAnchors:1}:{})});
-    if(lastPosition){trace('initial-position-emitting');emit('position',{...lastPosition,userMoved:false});}
+    trace('ready-emitting');emit('ready',{sections:book.sections.length,fixed:v.isFixedLayout,positionIntent:1,previewProtocol:1,commandResults:1,markPaint:markRenderer.supported(),...(generatedSourcePages?{sourceAnchors:1}:{})});
+    if(lastPosition){trace('initial-position-emitting');emit('position',{...lastPosition,...navigationState(v),userMoved:false});}emit('navigationState',navigationState(v));
     scheduleHostedFixturePaint(v);
     scheduleNavigationPaint(v);
     scheduleV6FixturePaint(v);
@@ -600,6 +652,9 @@ window.lumaEpub=Object.freeze({
   },
   revealMark:revealReadingMark,
   theme,
-  command(action,arg){return requestTurn(action,arg,true);},
+  command(action,arg,id=null){return requestTurn(action,arg,true,id);},
+  previewStart:beginPreview,
+  previewRead:readPreview,
+  previewCancel:cancelPreview,
   close(){close();return true;}
 });

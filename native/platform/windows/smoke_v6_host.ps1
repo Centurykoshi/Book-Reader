@@ -1,6 +1,6 @@
 #requires -Version 5.1
-# Exact synthetic v6 host lifecycle. Programmatic normal ReaderSession seek
-# in the flagged app, not physical keyboard or touchscreen testing.
+# Exact synthetic v6 host lifecycle with existing Original PDF history.
+# Real hit-tested Flutter pointer and normal ReaderSession seek; not OS input.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$BundleZip,[Parameter(Mandatory)][string]$Fixture)
 $ErrorActionPreference='Stop'
@@ -53,8 +53,8 @@ function Safe-Trace {
     if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
     $info=Get-Item -LiteralPath $trace
     if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
-    $allowed=@('host-start','checkpoint-30-painted','page-25-real-cfi-saved','normal-display-final','final-31-same-cfi-painted','page-31-painted-and-saved')
-    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 12)){
+    $allowed=@('host-start','loading-widget-visible','checkpoint-reader-opened','checkpoint-30-painted','next-widget-pointer-real-cfi-saved','previous-widget-pointer-initial-cfi-saved','preview-card-ready-no-move','preview-go-pointer-real-cfi-saved','page-25-real-cfi-saved','normal-display-final','final-31-same-cfi-painted','page-31-painted-and-saved')
+    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 20)){
         try{$v=$line|ConvertFrom-Json -ErrorAction Stop;if(@($v.PSObject.Properties.Name).Count -eq 1 -and $allowed -ccontains $v.stage){Write-Output ('v6-stage: '+$v.stage)}}catch{}
     }
 }
@@ -81,6 +81,14 @@ try{
     $app=Join-Path $root 'luma_book_reader_native.exe'
     $info=(Get-Item -LiteralPath $app).VersionInfo
     if($info.CompanyName -ne 'com.centurykoshi' -or $info.ProductName -ne 'Luma Book Reader'){throw 'Unexpected v6 preview binary.'}
+    # The previous release incorrectly routed any position to legacy V3. Seed
+    # an exact synthetic Original page17 history in this fresh CI guest only.
+    $books=Join-Path $base 'books'
+    New-Item -ItemType Directory -Path $books -Force | Out-Null
+    Copy-Item -LiteralPath $fixture -Destination (Join-Path $books "$raw.pdf")
+    $row=[ordered]@{id=$raw;name='Synthetic imported PDF';title='Synthetic imported PDF';format='pdf';bytes=20704;addedAt='2026-01-01T00:00:00.000Z';position=[ordered]@{representation='pdf';page=17;pageCount=31;fraction=(16.0/30.0)}}
+    $seed=[ordered]@{version=2;scopes=@([ordered]@{scope='guest';books=@($row)})}
+    [IO.File]::WriteAllText((Join-Path $base 'library-v1.json'),($seed|ConvertTo-Json -Depth 8 -Compress),([System.Text.UTF8Encoding]::new($false)))
     $started=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $old=[Environment]::GetEnvironmentVariable('LUMA_NATIVE_PDF_V6_SMOKE','Process')
     try{
@@ -88,11 +96,36 @@ try{
         $process=Start-Process -FilePath $app -WorkingDirectory $root -ArgumentList @('"'+$fixture+'"') -PassThru
     }finally{[Environment]::SetEnvironmentVariable('LUMA_NATIVE_PDF_V6_SMOKE',$old,'Process')}
     $wait=[Diagnostics.Stopwatch]::StartNew()
+    $previewDone=$false
+    $loadingTried=$false
+    $loadingCaptured=$false
+    $previewPng=Join-Path $out 'Luma-Windows-V6-Actual-Page-Preview.png'
+    $loadingPng=Join-Path $out 'Luma-Windows-V6-Actual-Conversion-Loading.png'
+    $previewSignal=Join-Path $cache 'v6-host-preview-captured.flag'
     do{
         Start-Sleep -Milliseconds 350
         $process.Refresh()
         if($process.HasExited){throw 'V6 app exited before synthetic host proof.'}
         if(Test-Path -LiteralPath $proofFile -PathType Leaf){break}
+        if(Test-Path -LiteralPath $trace -PathType Leaf){
+          $hostStages=@(Safe-Trace)
+          if(!$loadingTried -and $hostStages -ccontains 'v6-stage: loading-widget-visible' -and $hostStages -cnotcontains 'v6-stage: checkpoint-reader-opened'){
+            $loadingTried=$true
+            try{
+              & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $loadingPng
+              $afterLoading=@(Safe-Trace)
+              $loadingCaptured=(Test-Path -LiteralPath $loadingPng -PathType Leaf) -and (Get-Item -LiteralPath $loadingPng).Length -ge 1000 -and $afterLoading -cnotcontains 'v6-stage: checkpoint-reader-opened'
+              if(!$loadingCaptured -and (Test-Path -LiteralPath $loadingPng -PathType Leaf)){Remove-Item -LiteralPath $loadingPng -Force}
+            }catch{$loadingCaptured=$false;if(Test-Path -LiteralPath $loadingPng -PathType Leaf){Remove-Item -LiteralPath $loadingPng -Force}}
+          }
+          if(!$previewDone -and $hostStages -ccontains 'v6-stage: preview-card-ready-no-move'){
+            & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $previewPng
+            if(!(Test-Path -LiteralPath $previewPng -PathType Leaf) -or (Get-Item -LiteralPath $previewPng).Length -lt 1000){throw 'Missing actual page preview screenshot.'}
+            $flag=[IO.File]::Open($previewSignal,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+            try{$bytes=[Text.Encoding]::ASCII.GetBytes('preview-captured');$flag.Write($bytes,0,$bytes.Length)}finally{$flag.Dispose()}
+            $previewDone=$true
+          }
+        }
         if(@(Read-PrepareTrace | Where-Object {$_.stage -ceq 'prepare-error'}).Count -gt 0){throw 'Exact synthetic v6 prepare failed; bounded stage trace follows.'}
     }while($wait.Elapsed.TotalSeconds -lt 180)
     if(!(Test-Path -LiteralPath $proofFile -PathType Leaf)){throw 'No actual programmatic native v6 30-to-31 lifecycle proof within 180 seconds.'}
@@ -101,10 +134,13 @@ try{
     $actualPrepare=@(Read-PrepareTrace | ForEach-Object {$_.stage})
     if(($actualPrepare -join ',') -cne ($expectedPrepare -join ',')){throw 'Missing exact compact-cache prepare lifecycle trace.'}
     $proof=Read-BoundedJson $proofFile 8192
-    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','page31FreshSurfaceSameCfiPainted','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
+    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','historicalOriginalPagePainted','previewTarget','previewCardDidNotMove','previewGoPointerPaintedSaved','previewScreenshotCaptured','nextWidgetPointerToPaintMs','previousWidgetPointerToPaintMs','nextWidgetPointerActualRendered','previousWidgetPointerRestoredCfi','widgetPointerInput','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','page31FreshSurfaceSameCfiPainted','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
     if(@($proof.PSObject.Properties.Name).Count -ne $keys.Count -or @($proof.PSObject.Properties.Name|Where-Object {$keys -cnotcontains $_}).Count -ne 0){throw 'Unexpected lifecycle proof schema.'}
     if($proof.schema -ne 1 -or $proof.revision -cne 'english-scan-v6' -or $proof.sourceId -cne $raw -or $proof.checkpointReady -ne 30 -or $proof.totalSourcePages -ne 31 -or
         $proof.checkpointPainted -isnot [bool] -or !$proof.checkpointPainted -or $proof.page25ActualMovedCfiSaved -isnot [bool] -or !$proof.page25ActualMovedCfiSaved -or $proof.finalSameCfiPainted -isnot [bool] -or !$proof.finalSameCfiPainted -or $proof.page31ActualMovedCfiSaved -isnot [bool] -or !$proof.page31ActualMovedCfiSaved -or $proof.page31FreshSurfaceSameCfiPainted -isnot [bool] -or !$proof.page31FreshSurfaceSameCfiPainted -or
+        $proof.previewTarget -lt 1 -or $proof.previewTarget -gt 30 -or $proof.previewTarget -eq 17 -or $proof.previewCardDidNotMove -isnot [bool] -or !$proof.previewCardDidNotMove -or $proof.previewGoPointerPaintedSaved -isnot [bool] -or !$proof.previewGoPointerPaintedSaved -or $proof.previewScreenshotCaptured -isnot [bool] -or !$proof.previewScreenshotCaptured -or !$previewDone -or
+        $proof.historicalOriginalPagePainted -ne 17 -or ($proof.nextWidgetPointerToPaintMs -isnot [int] -and $proof.nextWidgetPointerToPaintMs -isnot [long]) -or $proof.nextWidgetPointerToPaintMs -lt 0 -or $proof.nextWidgetPointerToPaintMs -gt 20000 -or ($proof.previousWidgetPointerToPaintMs -isnot [int] -and $proof.previousWidgetPointerToPaintMs -isnot [long]) -or $proof.previousWidgetPointerToPaintMs -lt 0 -or $proof.previousWidgetPointerToPaintMs -gt 20000 -or
+        $proof.nextWidgetPointerActualRendered -isnot [bool] -or !$proof.nextWidgetPointerActualRendered -or $proof.previousWidgetPointerRestoredCfi -isnot [bool] -or !$proof.previousWidgetPointerRestoredCfi -or $proof.widgetPointerInput -cne 'programmatic-flutter-hit-test-not-os-input' -or
         $proof.mode -cne 'programmatic-native-host-lifecycle' -or $proof.physicalKeyboardVerified -isnot [bool] -or $proof.physicalKeyboardVerified -or
         $proof.checkpointSha256 -cnotmatch '^[a-f0-9]{64}$' -or $proof.finalSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         $proof.checkpointSha256 -ceq $proof.finalSha256 -or $proof.createdAtMs -lt $started -or $proof.createdAtMs -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000)){throw 'Incomplete real host lifecycle evidence.'}
@@ -133,13 +169,14 @@ try{
     if($library.version -ne 2 -or @($library.scopes).Count -ne 1 -or $library.scopes[0].scope -cne 'guest' -or @($library.scopes[0].books).Count -ne 1 -or
         $library.scopes[0].books[0].id -cne $raw -or $library.scopes[0].books[0].format -cne 'pdf' -or
         (Get-FileHash -LiteralPath (Join-Path $base "books/$raw.pdf") -Algorithm SHA256).Hash.ToLowerInvariant() -cne $raw){throw 'Original raw PDF identity changed or derived book duplicated the shelf.'}
-    if($library.scopes[0].books[0].PSObject.Properties.Name -ccontains 'position' -and $null -ne $library.scopes[0].books[0].position){throw 'V6 preview unexpectedly changed original library position.'}
+    $originalPosition=$library.scopes[0].books[0].position
+    if($null -eq $originalPosition -or $originalPosition.representation -cne 'pdf' -or $originalPosition.page -ne 17 -or $originalPosition.pageCount -ne 31 -or [math]::Abs($originalPosition.fraction-(16.0/30.0)) -gt 0.000001 -or $originalPosition.PSObject.Properties.Name -ccontains 'cfi'){throw 'V6 unexpectedly changed original reading history.'}
     Safe-Trace
     Start-Sleep -Milliseconds 800
     $png=Join-Path $out 'Luma-Windows-V6-Actual-Final-Reader.png'
     & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $png
     if(!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1000){throw 'Missing actual v6 final reader screenshot.'}
-    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;freshSurfaceSameCfiPainted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
+    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;historicalOriginalPagePainted=17;previewTarget=$proof.previewTarget;previewCardDidNotMove=$true;previewGoPointerPaintedSaved=$true;previewScreenshotCaptured=$true;loadingScreenshotCaptured=$loadingCaptured;nextWidgetPointerToPaintMs=$proof.nextWidgetPointerToPaintMs;previousWidgetPointerToPaintMs=$proof.previousWidgetPointerToPaintMs;nextWidgetPointerActualRendered=$true;previousWidgetPointerRestoredCfi=$true;widgetPointerInput='programmatic-flutter-hit-test-not-os-input';sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;freshSurfaceSameCfiPainted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
     $summary|ConvertTo-Json -Compress|Write-Output
     $summary|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-V6-Host-Proof.json') -Encoding UTF8
 }catch{
@@ -151,3 +188,4 @@ try{
     Close-Owned $process
     try{if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop}}catch{Write-Warning 'Own extracted fixture bundle remains locked; hosted runner will discard it.'}
 }
+

@@ -13,6 +13,7 @@ import '../core/appearance.dart';
 import '../core/book.dart';
 import '../core/reader_session.dart';
 import '../marks/local_marks.dart';
+import '../ui/luma_ui_contract.dart';
 
 /// Windows InAppWebView 0.6.0 creates separate public controller wrappers
 /// for onWebViewCreated and onLoadStop. Only their underlying platform
@@ -81,6 +82,7 @@ class NativeEpubSurface extends StatelessWidget {
   final void Function(String reason)? onFailure;
   final void Function(int page)? onUnavailableSourcePage;
   final void Function(bool canPrev, bool canNext)? onNavigationAvailability;
+  final bool Function()? navigationAllowed;
   final void Function(int page, String cfi)? onHostedV6Paint;
 
   /// Optional future annotation adapter: a genuine selected range CFI, not a
@@ -99,6 +101,7 @@ class NativeEpubSurface extends StatelessWidget {
     this.onFailure,
     this.onUnavailableSourcePage,
     this.onNavigationAvailability,
+    this.navigationAllowed,
     this.onHostedV6Paint,
   });
 
@@ -123,6 +126,7 @@ class NativeEpubSurface extends StatelessWidget {
     onFailure: onFailure,
     onUnavailableSourcePage: onUnavailableSourcePage,
     onNavigationAvailability: onNavigationAvailability,
+    navigationAllowed: navigationAllowed,
     onHostedV6Paint: onHostedV6Paint,
   );
 }
@@ -137,6 +141,7 @@ class _EpubContent extends StatefulWidget {
   final void Function(String reason)? onFailure;
   final void Function(int page)? onUnavailableSourcePage;
   final void Function(bool canPrev, bool canNext)? onNavigationAvailability;
+  final bool Function()? navigationAllowed;
   final void Function(int page, String cfi)? onHostedV6Paint;
   final void Function(String, String?)? onSelection;
 
@@ -152,6 +157,7 @@ class _EpubContent extends StatefulWidget {
     this.onFailure,
     this.onUnavailableSourcePage,
     this.onNavigationAvailability,
+    this.navigationAllowed,
     this.onHostedV6Paint,
   });
 
@@ -160,7 +166,7 @@ class _EpubContent extends StatefulWidget {
 }
 
 class _EpubContentState extends State<_EpubContent>
-    implements ReaderNavigation {
+    implements ReaderNavigation, ReaderPagePreviewNavigation {
   static const _asset = 'assets/epub/reader.html';
   static const _max = 150 * 1024 * 1024;
   static const _chunk = 192 * 1024;
@@ -178,6 +184,156 @@ class _EpubContentState extends State<_EpubContent>
   Timer? _deadline;
   String? _message;
   int _sections = 0;
+  bool _fixed = false, _commandResults = false, _previewProtocol = false;
+  bool? _actualPrev, _actualNext;
+  ReaderPosition? _observedPosition;
+  String? _publisherPage;
+  int _commandId = 0, _previewId = 0;
+  final _pendingCommands = <int, Completer<bool>>{};
+  int? _activePreview;
+  Completer<Map?>? _pendingPreview;
+  bool get _navigationAllowed => widget.navigationAllowed?.call() ?? true;
+  bool get _operable =>
+      mounted && _ready && !_failed && _observedPosition != null &&
+      _navigationAllowed && _controller != null;
+
+  @override
+  bool? get canGoPrevious => !_ready || _observedPosition == null
+      ? null : _navigationAllowed ? _actualPrev : false;
+  @override
+  bool? get canGoNext => !_ready || _observedPosition == null
+      ? null : _navigationAllowed ? _actualNext : false;
+
+  @override
+  LumaEpubLocation? get epubLocation {
+    final actual = _observedPosition, derived = widget.derivedSource;
+    if (!_operable || !_previewProtocol || actual == null) return null;
+    final anchored = derived?.sourceAnchored == true;
+    if ((anchored || _fixed) && actual.page == null) return null;
+    return LumaEpubLocation(
+      chapter: actual.chapter,
+      publisherPage: _publisherPage,
+      page: anchored || _fixed ? actual.page : null,
+      total: anchored ? derived!.sourcePagesTotal : _fixed ? _sections : null,
+      ready: anchored ? derived!.sourcePagesReady : _fixed ? _sections : null,
+      sourcePages: anchored,
+      fraction: actual.fraction,
+    );
+  }
+
+  bool _validPreviewValue(int value) => epubLocation?.available(value) == true;
+
+  void _cancelCommands() {
+    for (final pending in _pendingCommands.values) {
+      if (!pending.isCompleted) pending.complete(false);
+    }
+    _pendingCommands.clear();
+  }
+
+  void _cancelPreview() {
+    final id = _activePreview, pending = _pendingPreview, c = _controller;
+    _activePreview = null;
+    _pendingPreview = null;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
+    if (id != null && c != null && _started) {
+      unawaited(c.evaluateJavascript(source: 'window.lumaEpub.previewCancel($id)')
+          .then<void>((_) {}, onError: (Object _) {}));
+    }
+  }
+
+  bool _previewCurrent(int id, InAppWebViewController c) =>
+      _activePreview == id && _operable && sameNativeEpubController(c, _controller);
+
+  String? _previewChunk(dynamic value) {
+    if (value is! String || value.length > 180000) return null;
+    // Platform implementations may return a JS string or JSON string.
+    var encoded = value;
+    if (encoded.startsWith('"')) {
+      try {
+        final decoded = jsonDecode(encoded);
+        if (decoded is! String) return null;
+        encoded = decoded;
+      } catch (_) { return null; }
+    }
+    return RegExp(r'^[A-Za-z0-9+/]+={0,2}$').hasMatch(encoded) ? encoded : null;
+  }
+
+  bool _previewRaster(Uint8List bytes) {
+    if (bytes.length < 12) return false;
+    String ascii(int a, int n) => String.fromCharCodes(bytes.sublist(a, a+n));
+    return bytes[0] == 137 && ascii(1,3) == 'PNG' ||
+        bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 ||
+        ascii(0,6) == 'GIF87a' || ascii(0,6) == 'GIF89a' ||
+        ascii(0,4) == 'RIFF' && ascii(8,4) == 'WEBP' ||
+        ascii(4,4) == 'ftyp' && (ascii(8,4) == 'avif' || ascii(8,4) == 'avis');
+  }
+
+  @override
+  Future<LumaPagePreview?> previewEpub(int value) async {
+    final c = _controller;
+    if (c == null || !_validPreviewValue(value)) return null;
+    _cancelPreview();
+    if (_previewId >= 0x7ffffffe) _previewId = 0;
+    final id = ++_previewId, pending = Completer<Map?>();
+    _activePreview = id;
+    _pendingPreview = pending;
+    try {
+      final accepted = await c.evaluateJavascript(
+        source: 'window.lumaEpub.previewStart($value,$id)',
+      );
+      if (!_trueResult(accepted) || !_previewCurrent(id, c)) return null;
+      final result = await pending.future.timeout(
+        const Duration(seconds: 5), onTimeout: () => null,
+      );
+      if (!_previewCurrent(id,c) || result == null || result['ok'] != true) return null;
+      final title = result['title'], lead = result['lead'],
+          lines = result['lines'], count = result['imageBytes'];
+      if (title is! String || title.isEmpty || title.length > 180 ||
+          lead is! String || lead.length > 180 ||
+          lines is! List || lines.length > 5 ||
+          lines.any((x) => x is! String || x.length > 920) ||
+          count is! num || !count.isFinite || count != count.toInt() ||
+          count < 0 || count > 8000000) return null;
+      Uint8List? image;
+      if (count > 0) {
+        final expected = count.toInt(), builder = BytesBuilder(copy: false),
+            deadline = DateTime.now().add(const Duration(seconds: 12));
+        for (var at=0; at<expected;) {
+          if (!_previewCurrent(id,c)) return null;
+          final end = min(at+131072, expected),
+              remaining = deadline.difference(DateTime.now());
+          if (remaining <= Duration.zero) return null;
+          final part = await c.evaluateJavascript(
+            source:'window.lumaEpub.previewRead($id,$at,$end)',
+          ).timeout(remaining);
+          if (!_previewCurrent(id,c)) return null;
+          final encoded = _previewChunk(part);
+          if (encoded == null) return null;
+          final bytes = base64Decode(encoded);
+          if (bytes.length != end-at) return null;
+          builder.add(bytes);
+          at=end;
+        }
+        image=builder.takeBytes();
+        if (image.length != expected || !_previewRaster(image)) return null;
+      }
+      if (!_previewCurrent(id,c)) return null;
+      return LumaPagePreview(title: title, lead: lead,
+        lines: List<String>.unmodifiable(lines.cast<String>()), image: image);
+    } catch (_) { return null; }
+    finally { if (_activePreview == id) _cancelPreview(); }
+  }
+
+  @override
+  Future<bool> gotoEpub(int value) async {
+    if (!_validPreviewValue(value)) return false;
+    _cancelPreview();
+    final derived = widget.derivedSource;
+    if (derived?.sourceAnchored == true) return _command('sourcePage',value.toDouble());
+    if (_fixed) return _command('fixedPage',value.toDouble());
+    return _command('seek',value/100);
+  }
+
   static const _smokeRaw =
       '375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55';
   static const _smokeRevision = 'prose-dialogue-v3';
@@ -599,6 +755,8 @@ class _EpubContentState extends State<_EpubContent>
     _trace('native-failure');
     _failed = true;
     _ready = false;
+    _cancelPreview();
+    _cancelCommands();
     _deadline?.cancel();
     widget.session.detach(this);
     widget.session.setSelection('');
@@ -640,6 +798,9 @@ class _EpubContentState extends State<_EpubContent>
           _recordNav({'stage': 'ready', 'sections': sections});
         }
         _sections = sections;
+        _fixed = e['fixed'] == true;
+        _commandResults = e['commandResults'] == 1;
+        _previewProtocol = e['previewProtocol'] == 1;
         _deadline?.cancel();
         _ready = true;
         widget.session.setError(null);
@@ -677,11 +838,10 @@ class _EpubContentState extends State<_EpubContent>
                 e['canPrev'] is! bool ||
                 e['canNext'] is! bool))
           return;
-        if (anchored) {
-          widget.onNavigationAvailability?.call(
-            e['canPrev'] == true,
-            e['canNext'] == true,
-          );
+        if (e['canPrev'] is bool && e['canNext'] is bool) {
+          _actualPrev = e['canPrev'] as bool;
+          _actualNext = e['canNext'] as bool;
+          if (anchored) widget.onNavigationAvailability?.call(_actualPrev!, _actualNext!);
         }
         final chapter = e['chapter'];
         final sink = widget.onPosition;
@@ -691,8 +851,11 @@ class _EpubContentState extends State<_EpubContent>
           cfi: cfi.isEmpty ? null : cfi,
           chapter: chapter is String && chapter.length <= 512 ? chapter : null,
           page: page,
-          pageCount: anchored ? derived!.sourcePagesTotal : null,
+          pageCount: anchored ? derived!.sourcePagesTotal : _fixed ? _sections : null,
         );
+        _observedPosition = position;
+        final publisher = e['publisherPage'];
+        _publisherPage = publisher is String && publisher.length <= 160 ? publisher : null;
         if (_navPhase != null && cfi.isNotEmpty && e['userMoved'] is bool) {
           _recordNav({
             'stage': 'position',
@@ -717,6 +880,27 @@ class _EpubContentState extends State<_EpubContent>
                 }
               }),
         );
+        widget.session.navigationChanged(this);
+        break;
+      case 'navigationState':
+        if (!_ready || e['canPrev'] is! bool || e['canNext'] is! bool) return;
+        final prev = e['canPrev'] as bool, next = e['canNext'] as bool;
+        if (_actualPrev == prev && _actualNext == next) return;
+        _actualPrev = prev; _actualNext = next;
+        if (widget.derivedSource?.sourceAnchored == true) widget.onNavigationAvailability?.call(prev,next);
+        widget.session.navigationChanged(this);
+        break;
+      case 'commandResult':
+        final id = _boundedInt(e['requestId'],0x7fffffff);
+        final pending = _pendingCommands[id];
+        if (pending != null && !pending.isCompleted && e['ok'] is bool) pending.complete(e['ok'] == true);
+        break;
+      case 'navigationError':
+        if (_ready) widget.session.setError('Could not navigate this EPUB. Try again.');
+        break;
+      case 'previewReady':
+        final id = _boundedInt(e['requestId'],0x7fffffff), pending = _pendingPreview;
+        if (id == _activePreview && pending != null && !pending.isCompleted && e['ok'] is bool) pending.complete(e);
         break;
       case 'fixturePaint':
         if (_smokeFixture && e['visible'] == true) {
@@ -915,42 +1099,49 @@ class _EpubContentState extends State<_EpubContent>
     }
   }
 
-  Future<void> _command(String action, [double? value]) async {
+  Future<bool> _command(String action, [double? value]) async {
     final c = _controller;
-    if (!_ready || _failed || !mounted || c == null) return;
-    final data = value == null
-        ? 'null'
-        : action == 'sourcePage'
-        ? jsonEncode(value.toInt())
-        : jsonEncode(value.clamp(0, 1).toDouble());
+    if (!_operable || c == null) return false;
+    final data = value == null ? 'null' :
+        action == 'sourcePage' || action == 'fixedPage'
+        ? jsonEncode(value.toInt()) : jsonEncode(value.clamp(0, 1).toDouble());
+    if (_pendingCommands.length >= 6) return false;
+    if (_commandId >= 0x7ffffffe) _commandId = 0;
+    final id=++_commandId, pending=Completer<bool>();
+    if (_commandResults) _pendingCommands[id]=pending;
     try {
-      await c.evaluateJavascript(
-        source: 'window.lumaEpub.command(${jsonEncode(action)},$data)',
+      final result=await c.evaluateJavascript(
+        source:'window.lumaEpub.command(${jsonEncode(action)},$data,${_commandResults?id:'null'})',
       );
+      if (!_trueResult(result) || !_operable || !sameNativeEpubController(c,_controller)) return false;
+      if (!_commandResults) return true;
+      final ok=await pending.future.timeout(const Duration(seconds:12),onTimeout:()=>false);
+      if (ok && mounted && _operable) widget.session.setError(null);
+      return ok && _operable && sameNativeEpubController(c,_controller);
     } catch (_) {
-      if (mounted) widget.session.setError('Could not navigate this EPUB.');
-    }
+      if (mounted && _ready) widget.session.setError('Could not navigate this EPUB. Try again.');
+      return false;
+    } finally { _pendingCommands.remove(id); }
   }
 
   @override
-  Future<void> previous() => _command('prev');
+  Future<void> previous() async { await _command('prev'); }
   @override
-  Future<void> next() => _command('next');
+  Future<void> next() async { await _command('next'); }
   @override
-  Future<void> seek(double fraction) {
-    if (!fraction.isFinite) return Future.value();
-    final source = widget.derivedSource;
-    if (source?.sourceAnchored == true) {
-      final page =
-          (fraction.clamp(0, 1) * source!.sourcePagesTotal!).floor() + 1;
-      final bounded = page.clamp(1, source.sourcePagesTotal!).toInt();
-      if (bounded > source.sourcePagesReady!) {
-        widget.onUnavailableSourcePage?.call(bounded);
-        return Future.value();
+  Future<void> seek(double fraction) async {
+    if (!fraction.isFinite) return;
+    final source=widget.derivedSource;
+    if (source?.sourceAnchored==true) {
+      final page=(fraction.clamp(0,1)*source!.sourcePagesTotal!).floor()+1;
+      final bounded=page.clamp(1,source.sourcePagesTotal!).toInt();
+      if (bounded>source.sourcePagesReady!) {
+        widget.onUnavailableSourcePage?.call(bounded);return;
       }
-      return _command('sourcePage', bounded.toDouble());
+      await _command('sourcePage',bounded.toDouble());
+      return;
     }
-    return _command('seek', fraction);
+    await _command('seek',fraction);
   }
 
   Map<String, dynamic> _appearancePayload() => {
@@ -998,6 +1189,8 @@ class _EpubContentState extends State<_EpubContent>
   @override
   void dispose() {
     _deadline?.cancel();
+    _cancelPreview();
+    _cancelCommands();
     _cancelMarkReveal();
     widget.session.marks?.removeListener(_paintMarks);
     if (widget.session.marks?.reveal == _revealMark)

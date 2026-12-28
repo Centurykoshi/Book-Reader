@@ -29,7 +29,8 @@ class NativePdfSurface extends StatefulWidget {
 class _NativePdfSurfaceState extends State<NativePdfSurface>
     implements ReaderNavigation {
   final PdfViewerController _controller = PdfViewerController();
-  bool _ready = false;
+  bool _ready = false, _turnInFlight = false;
+  int? _requestedPage, _turnTarget;
   Timer? _selectionTimer;
   int _selectionGeneration = 0;
 
@@ -115,33 +116,72 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
     );
   }
 
+  Duration get _pageTurnDuration =>
+      MediaQuery.maybeOf(context)?.disableAnimations == true
+      ? Duration.zero
+      : const Duration(milliseconds: 205);
+
+  // pdfrx cancels an active goToPage when another navigation starts. Keep
+  // direct Next/Previous and jump requests serialized; rapid taps accumulate
+  // against the requested page, not the stale pageNumber during animation.
+  Future<void> _goToPage(int page) async {
+    if (!mounted || !_ready || !_controller.isReady) return;
+    _requestedPage = page.clamp(1, _controller.pageCount).toInt();
+    if (_turnInFlight) return;
+    _turnInFlight = true;
+    try {
+      while (mounted && _controller.isReady && _requestedPage != null) {
+        final target = _requestedPage!;
+        _requestedPage = null;
+        _turnTarget = target;
+        try {
+          await _controller.goToPage(
+            pageNumber: target,
+            anchor: PdfPageAnchor.center,
+            duration: _pageTurnDuration,
+          );
+        } catch (_) {
+          // Never report the requested page as actual on cancellation.
+        }
+        if (!mounted || !_controller.isReady) break;
+        final actual = _controller.pageNumber;
+        if (actual != null &&
+            actual >= 1 &&
+            actual <= _controller.pageCount &&
+            _controller.visibleRect.overlaps(
+              _controller.layout.pageLayouts[actual - 1],
+            )) {
+          await _reportPage(actual);
+        }
+        _turnTarget = null;
+      }
+    } finally {
+      _turnInFlight = false;
+      _turnTarget = null;
+      if (!mounted) _requestedPage = null;
+    }
+  }
+
+  int get _turnBase =>
+      _requestedPage ?? _turnTarget ?? _controller.pageNumber ?? 1;
+
   @override
   Future<void> previous() async {
-    if (_controller.isReady)
-      await _controller.goToPage(
-        pageNumber: ((_controller.pageNumber ?? 1) - 1)
-            .clamp(1, _controller.pageCount)
-            .toInt(),
-      );
+    if (_controller.isReady) await _goToPage(_turnBase - 1);
   }
 
   @override
   Future<void> next() async {
-    if (_controller.isReady)
-      await _controller.goToPage(
-        pageNumber: ((_controller.pageNumber ?? 1) + 1)
-            .clamp(1, _controller.pageCount)
-            .toInt(),
-      );
+    if (_controller.isReady) await _goToPage(_turnBase + 1);
   }
 
   @override
   Future<void> seek(double fraction) async {
-    if (_controller.isReady)
-      await _controller.goToPage(
-        pageNumber: (1 + fraction.clamp(0, 1) * (_controller.pageCount - 1))
-            .round(),
+    if (_controller.isReady && fraction.isFinite) {
+      await _goToPage(
+        (1 + fraction.clamp(0, 1) * (_controller.pageCount - 1)).round(),
       );
+    }
   }
 
   void _selection(PdfTextSelection sel) {
@@ -191,6 +231,15 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
     initialPageNumber: widget.session.position.page ?? 1,
     params: PdfViewerParams(
       backgroundColor: widget.appearance.background,
+      // Match web Original's default one fitted page, with native PDFium
+      // horizontal paging. Keep native selection, zoom, pan and mark paint.
+      layoutStrategy: const SequentialPagesLayout(
+        scrollDirection: Axis.horizontal,
+        fitMode: PdfFitMode.fit,
+      ),
+      paging: PdfPaging(duration: _pageTurnDuration),
+      pageAnchor: PdfPageAnchor.center,
+      pageAnchorEnd: PdfPageAnchor.center,
       // Preserve actual PDF artwork; non-destructive local mark overlay.
       pagePaintCallbacks: [
         (canvas, rect, page) {
@@ -237,7 +286,11 @@ class _NativePdfSurfaceState extends State<NativePdfSurface>
               : null,
         );
       },
-      onPageChanged: (page) => unawaited(_reportPage(page)),
+      onPageChanged: (page) {
+        // Programmatic requests report the genuine settled current page once;
+        // intermediate viewport callbacks must not overwrite that anchor.
+        if (!_turnInFlight) unawaited(_reportPage(page));
+      },
       errorBannerBuilder: (context, error, stack, ref) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted)

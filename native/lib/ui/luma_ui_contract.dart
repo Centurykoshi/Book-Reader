@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 export 'luma_shelf_metadata.dart';
@@ -191,6 +193,96 @@ class LumaUiCapabilities {
       notes;
 }
 
+/// Actual native renderer location. A source/fixed page is never inferred
+/// from a reflow percentage. A progressive source exposes declared total and
+/// only its currently displayed validated ready prefix.
+@immutable
+class LumaEpubLocation {
+  const LumaEpubLocation({
+    this.chapter,
+    this.publisherPage,
+    this.page,
+    this.total,
+    this.ready,
+    this.sourcePages = false,
+    this.fraction,
+  });
+  final String? chapter, publisherPage;
+  final int? page, total, ready;
+  final bool sourcePages;
+  final double? fraction;
+
+  bool get hasExactPage =>
+      page != null &&
+      total != null &&
+      total! > 0 &&
+      page! >= 1 &&
+      page! <= total!;
+  int get minimum => hasExactPage ? 1 : 0;
+  int get maximum => hasExactPage ? total! : 100;
+  double? get displayFraction => sourcePages && hasExactPage
+      ? page! / total!
+      : (fraction?.isFinite == true
+            ? fraction!.clamp(0.0, 1.0).toDouble()
+            : null);
+  String get percent =>
+      displayFraction == null ? '' : '${(displayFraction! * 100).round()}%';
+  int get value =>
+      hasExactPage ? page! : ((displayFraction ?? 0) * 100).round();
+  // A source preview is usable only with a known, validated ready prefix.
+  // Missing or malformed readiness must never advertise an unavailable page.
+  bool get validSourceReady =>
+      !sourcePages ||
+      (hasExactPage &&
+          ready != null &&
+          ready! >= 1 &&
+          ready! <= total! &&
+          page! <= ready!);
+  bool available(int target) =>
+      validSourceReady &&
+      target >= minimum &&
+      target <= maximum &&
+      (!hasExactPage || ready == null || target <= ready!);
+  String get label {
+    if (hasExactPage) return '${sourcePages ? '' : 'Page '}$page / $total';
+    final publisher = publisherPage?.trim() ?? '';
+    if (publisher.isNotEmpty) {
+      return RegExp(r'^pages?\b', caseSensitive: false).hasMatch(publisher)
+          ? publisher
+          : 'Page $publisher';
+    }
+    final name = chapter?.trim() ?? '';
+    return name.isEmpty ? 'Go to position' : name;
+  }
+
+  String targetLabel(int target) =>
+      hasExactPage ? '$target / $total' : '$target%';
+  String spokenTarget(int target) =>
+      hasExactPage ? 'Page $target of $total' : '$target percent';
+}
+
+/// A trusted read-only EPUB preview supplied by the active renderer. Plain
+/// chapter text or a bounded local raster; never remote HTML or a fake page.
+@immutable
+class LumaPagePreview {
+  const LumaPagePreview({
+    required this.title,
+    this.lead,
+    this.lines = const [],
+    this.image,
+  });
+  final String title;
+  final String? lead;
+  final List<String> lines;
+  final Uint8List? image;
+  bool get hasImage =>
+      image != null && image!.isNotEmpty && image!.lengthInBytes <= 8000000;
+  bool get hasContent =>
+      hasImage ||
+      (lead?.trim().isNotEmpty ?? false) ||
+      lines.any((s) => s.trim().isNotEmpty);
+}
+
 @immutable
 class LumaUiSnapshot {
   const LumaUiSnapshot({
@@ -203,6 +295,7 @@ class LumaUiSnapshot {
     this.readerNotice,
     this.progress,
     this.positionLabel = '',
+    this.epubLocation,
     this.originalPdfPage,
     this.originalPdfPageCount,
     this.accountScope,
@@ -219,12 +312,16 @@ class LumaUiSnapshot {
     this.syncStatus = '',
     this.accountView = const LumaAccountView(),
     this.pdfMode = LumaPdfMode.automatic,
+    this.canUseImprovedReadingCopy = false,
+    this.canOpenPreviousReadingCopy = false,
+    this.preparingReadingCopy = false,
   });
   final List<LumaBookTile> books;
   final String? selectedBookId, title, error, readerNotice;
   final String format, positionLabel, syncStatus;
   // Exact fixed-page PDFium positions only, never inferred for EPUB/reflow.
   final int? originalPdfPage, originalPdfPageCount;
+  final LumaEpubLocation? epubLocation;
   // Opaque generation identifiers from the native controller, not user IDs.
   final Object? accountScope, readerScope;
   final bool loading, canPrev, canNext, inkActive, signedIn;
@@ -232,6 +329,12 @@ class LumaUiSnapshot {
   final double pdfZoom;
   final LumaAccountView accountView;
   final LumaPdfMode pdfMode;
+  // Existing validated editions only. Conversion eligibility and ownership
+  // are supplied by the actual controller, never inferred from the file name.
+  final bool canUseImprovedReadingCopy, canOpenPreviousReadingCopy;
+  // Actual converter session has not yet accepted its first rendered
+  // reading position. Later generation swaps do not reset this latch.
+  final bool preparingReadingCopy;
   final LumaAppearance visual;
   final LumaUiCapabilities capabilities;
   final Color highlightColor;
@@ -248,6 +351,8 @@ class LumaUiActions {
     this.previous,
     this.next,
     this.seek,
+    this.previewEpub,
+    this.gotoEpub,
     this.setAppearance,
     this.setHighlight,
     this.dictionary,
@@ -261,11 +366,19 @@ class LumaUiActions {
     this.retrySync,
     this.linkExistingLocal,
     this.setPdfMode,
+    this.useImprovedReadingCopy,
+    this.openPreviousReadingCopy,
   });
   final Future<void> Function()? importBook, retry;
+  final Future<void> Function()? useImprovedReadingCopy,
+      openPreviousReadingCopy;
   final Future<void> Function(String id)? openBook, deleteBook;
   final VoidCallback? previous, next, dictionary, ink, notes, account;
   final ValueChanged<double>? seek, setPdfZoom;
+  // Read-only preview and explicit canonical jump. True indicates the active
+  // renderer actually accepted the selected target.
+  final Future<LumaPagePreview?> Function(int value)? previewEpub;
+  final Future<bool> Function(int value)? gotoEpub;
   final VoidCallback? signIn, signOut, retrySync, linkExistingLocal;
   final ValueChanged<LumaPdfMode>? setPdfMode;
   final ValueChanged<LumaAppearance>? setAppearance;

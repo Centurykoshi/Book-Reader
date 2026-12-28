@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'book.dart';
+import 'local_json.dart';
 
 const pdfConversionRevision = 'prose-dialogue-v3';
 const _maxSource = 200 * 1024 * 1024, _maxOutput = 128 * 1024 * 1024;
@@ -162,6 +164,103 @@ Future<void> validateDerivedPdfEpub(File file, int expected) async {
   } finally {
     await f.close();
   }
+}
+
+File _currentPdfChoice(NativeBook book, Directory root) {
+  if (!_hash.hasMatch(book.id) || book.bytes <= 0 || book.bytes > _maxSource)
+    throw const FormatException('Invalid PDF identity');
+  return File(p.join(root.path, 'current-pdf-v1', '${book.id}.json'));
+}
+
+/// Explicit owner-local opt-in, independent of archived legacy editions.
+/// A modern choice is bound to the exact source and converter revision.
+bool prefersCurrentPdfConversion(
+  NativeBook book,
+  Directory ownerCacheRoot,
+  String progressiveVariant,
+) {
+  try {
+    final file = _currentPdfChoice(book, ownerCacheRoot);
+    for (final candidate in [file, File('${file.path}.previous')]) {
+      if (FileSystemEntity.typeSync(candidate.path, followLinks: false) !=
+              FileSystemEntityType.file ||
+          candidate.lengthSync() > 1024)
+        continue;
+      try {
+        final x = jsonDecode(candidate.readAsStringSync());
+        if (x is Map &&
+            x.length == 4 &&
+            x['schema'] == 1 &&
+            x['sourceId'] == book.id &&
+            x['sourceBytes'] == book.bytes &&
+            x['variant'] == progressiveVariant)
+          return true;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return false;
+}
+
+Future<void> requestCurrentPdfConversion(
+  NativeBook book,
+  Directory ownerCacheRoot,
+  String progressiveVariant,
+) => LocalJson(_currentPdfChoice(book, ownerCacheRoot)).write({
+  'schema': 1,
+  'sourceId': book.id,
+  'sourceBytes': book.bytes,
+  'variant': progressiveVariant,
+});
+
+/// Automatic progressive conversion is chosen by local edition identity, not
+/// by historical/synced reading positions. An old v3 edition can only keep
+/// precedence when its existing private cache validates against this exact
+/// raw file and recorded digest. No files are created or removed here.
+FutureOr<String> selectNativePdfVariant({
+  required NativeBook book,
+  required Directory ownerCacheRoot,
+  required bool progressiveEnabled,
+  required String requestedVariant,
+  required String legacyVariant,
+  required String progressiveVariant,
+  bool preferProgressive = false,
+  Future<bool> Function()? existingProgressive,
+}) {
+  if (!progressiveEnabled ||
+      requestedVariant != legacyVariant ||
+      book.format != BookFormat.pdf) {
+    return requestedVariant;
+  }
+  if (preferProgressive) return progressiveVariant;
+  final stem = p.join(
+    ownerCacheRoot.path,
+    'derived-pdf-v1',
+    '${book.id}-$pdfConversionRevision',
+  );
+  if (!File('$stem.json').existsSync() || !File('$stem.epub').existsSync())
+    return progressiveVariant;
+  return () async {
+    try {
+      if (existingProgressive != null && await existingProgressive())
+        return progressiveVariant;
+    } catch (_) {}
+    try {
+      final existing = await PdfConversionJob.prepare(
+        book,
+        ownerCacheRoot,
+        existingOnly: true,
+      );
+      try {
+        return existing.cached != null ? legacyVariant : progressiveVariant;
+      } finally {
+        await existing.cancel();
+      }
+    } catch (_) {
+      // A partial/missing/corrupt old edition is not evidence that this
+      // book must use the obsolete converter. Keep its files untouched.
+      return progressiveVariant;
+    }
+  }();
 }
 
 /// A private, per-source conversion. Only source range bytes and emitted

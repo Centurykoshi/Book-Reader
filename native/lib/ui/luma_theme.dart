@@ -62,6 +62,13 @@ class LumaPalette {
       focus,
       fold;
   final bool dark;
+
+  /// Accents used for dark shelf backgrounds are not necessarily legible
+  /// as normal-size text on a light paper dialog. Give unfilled actions an
+  /// independent accessible foreground rather than changing book ink/accent.
+  Color get actionInk => _readable(focus, [footer, work, chip, paper]);
+  Color get noticeInk => _readable(dim, [work]);
+  Color get shellActionInk => _readable(accent, [shell]);
   Color get scrollTrack => footer;
   Color get scrollThumb => _mix(footer, ink, 0.36);
   Color get scrollHover => _mix(footer, ink, 0.59);
@@ -220,6 +227,8 @@ ThemeData lumaTheme(LumaAppearance appearance) {
         outline: p.line,
         surfaceContainerHighest: p.chip,
       );
+  final textTheme = ThemeData(brightness: brightness).textTheme
+      .apply(bodyColor: p.ink, displayColor: p.ink);
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -227,8 +236,25 @@ ThemeData lumaTheme(LumaAppearance appearance) {
     scaffoldBackgroundColor: p.work,
     canvasColor: p.work,
     dividerColor: p.line,
-    textTheme: ThemeData(brightness: brightness).textTheme
-        .apply(bodyColor: p.ink, displayColor: p.ink),
+    textTheme: textTheme,
+    // Use the same real paper palette for sync/account, link confirmations,
+    // and other native dialogs. Material's default primary is a shelf accent,
+    // which is nearly invisible against light surfaces in several presets.
+    dialogTheme: DialogThemeData(
+      backgroundColor: p.footer,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: textTheme.titleLarge,
+      contentTextStyle: textTheme.bodyMedium,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: p.footer,
+      surfaceTintColor: Colors.transparent,
+      textStyle: textTheme.bodyMedium,
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: p.actionInk),
+    ),
     scrollbarTheme: ScrollbarThemeData(
       thickness: const WidgetStatePropertyAll(7),
       radius: const Radius.circular(6),

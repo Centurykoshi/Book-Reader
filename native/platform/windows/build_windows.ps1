@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($V6Preview -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/native/reader-integration-20261228')) { throw 'V6 preview build is restricted to its isolated hosted branch.' }
+if ($V6Preview -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/native/windows-reader-controls-20261228')) { throw 'V6 preview build is restricted to its isolated hosted branch.' }
 function Invoke-Checked ([string] $Program, [string[]] $ArgList) {
     & $Program @ArgList
     if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }

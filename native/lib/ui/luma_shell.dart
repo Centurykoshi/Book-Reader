@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'luma_appearance_sheet.dart';
+import 'luma_conversion_mark.dart';
+import 'luma_page_preview.dart';
 import 'luma_theme.dart';
 import 'luma_ui_contract.dart';
 
@@ -39,7 +41,12 @@ class _LumaShellState extends State<LumaShell> {
   final _libraryScroll = ScrollController();
   final _shortLibraryScroll = ScrollController();
   final _readerKey = GlobalKey();
+  final _previewTriggerFocus = FocusNode(debugLabel: 'Page preview trigger');
+  LumaUiSnapshot? _pagePreviewFor;
   bool _sidebar = true, _mobileReader = false;
+  bool _editionBusy = false;
+  bool _observedPreparing = false;
+  int? _pendingReadySidebarIntent;
   // The real allocated layout can differ from the window MediaQuery (for
   // example an embedded pane). Async opens use the latest actual layout.
   bool _compactLayout = false;
@@ -53,7 +60,7 @@ class _LumaShellState extends State<LumaShell> {
   // through progress/theme/cover notifications. Do not continuously resize
   // the embedded reader during the shelf animation.
   bool _showDesktopLibrary(LumaUiSnapshot state) =>
-      state.selectedBookId == null || _sidebar;
+      state.selectedBookId == null || state.preparingReadingCopy || _sidebar;
 
   @override
   void initState() {
@@ -63,6 +70,11 @@ class _LumaShellState extends State<LumaShell> {
     _observedAccount = initial.accountScope;
     _observedSignedIn = initial.signedIn;
     _observedBook = initial.selectedBookId;
+    _observedPreparing = initial.preparingReadingCopy;
+    if (initial.selectedBookId != null && initial.preparingReadingCopy) {
+      _pendingReadySidebarIntent = _sidebarIntent;
+      _mobileReader = true;
+    }
     widget.changes.addListener(_observeExternalReader);
     _searchFocus.addListener(_searchFocusChanged);
   }
@@ -80,6 +92,10 @@ class _LumaShellState extends State<LumaShell> {
       _observedAccount = current.accountScope;
       _observedSignedIn = current.signedIn;
       _observedBook = current.selectedBookId;
+      _observedPreparing = current.preparingReadingCopy;
+      _pendingReadySidebarIntent = current.preparingReadingCopy
+          ? _sidebarIntent
+          : null;
       widget.changes.addListener(_observeExternalReader);
     }
   }
@@ -90,18 +106,40 @@ class _LumaShellState extends State<LumaShell> {
   void _observeExternalReader() {
     if (!mounted) return;
     final next = widget.read();
+    final previewFor = _pagePreviewFor;
+    if (previewFor != null &&
+        (!_sameReader(previewFor) || !_canOpenEpubPreview(next))) {
+      setState(() => _pagePreviewFor = null);
+    }
+    final wasPreparing = _observedPreparing;
+    _observedPreparing = next.preparingReadingCopy;
     if (next.accountScope != _observedAccount ||
         next.signedIn != _observedSignedIn) {
       _observedAccount = next.accountScope;
       _observedSignedIn = next.signedIn;
       _observedBook = next.selectedBookId;
+      _pendingReadySidebarIntent = next.preparingReadingCopy
+          ? _sidebarIntent
+          : null;
       return;
     }
     if (next.loading || next.error != null) return;
     final changed = next.selectedBookId != _observedBook;
     _observedBook = next.selectedBookId;
-    if (changed && next.selectedBookId != null && !_opening) {
+    if (next.selectedBookId == null) {
+      _pendingReadySidebarIntent = null;
+      return;
+    }
+    if (next.preparingReadingCopy && !wasPreparing) {
+      _pendingReadySidebarIntent = _sidebarIntent;
+    }
+    if (changed && !_opening) {
       _readerOpened(_sidebarIntent);
+    } else if (wasPreparing &&
+        !next.preparingReadingCopy &&
+        _pendingReadySidebarIntent != null &&
+        !_opening) {
+      _readerOpened(_pendingReadySidebarIntent!);
     }
   }
 
@@ -109,7 +147,15 @@ class _LumaShellState extends State<LumaShell> {
     _searchFocus.unfocus();
     setState(() {
       if (_compactLayout) _mobileReader = true;
-      if (_sidebarIntent == sidebarIntent) _sidebar = false;
+      if (widget.read().preparingReadingCopy) {
+        // Desktop preserves the shelf while the real conversion loader runs.
+        // Compact mode shows that real selected reader rather than offstage
+        // library; no readiness is fabricated here.
+        _pendingReadySidebarIntent = sidebarIntent;
+      } else {
+        _pendingReadySidebarIntent = null;
+        if (_sidebarIntent == sidebarIntent) _sidebar = false;
+      }
     });
   }
 
@@ -120,6 +166,7 @@ class _LumaShellState extends State<LumaShell> {
     widget.changes.removeListener(_observeExternalReader);
     _searchFocus.removeListener(_searchFocusChanged);
     _searchFocus.dispose();
+    _previewTriggerFocus.dispose();
     _search.dispose();
     _libraryScroll.dispose();
     _shortLibraryScroll.dispose();
@@ -1121,7 +1168,7 @@ class _LumaShellState extends State<LumaShell> {
                       onPressed: () => setState(() => _mobileReader = true),
                       child: Text(
                         'Return to book',
-                        style: TextStyle(color: p.accent),
+                        style: TextStyle(color: p.shellActionInk),
                       ),
                     ),
                 ];
@@ -1268,6 +1315,63 @@ class _LumaShellState extends State<LumaShell> {
     ),
   );
 
+  bool _canOpenEpubPreview(LumaUiSnapshot s) {
+    final location = s.epubLocation;
+    return s.format.toLowerCase() == 'epub' &&
+        !s.preparingReadingCopy &&
+        s.selectedBookId != null &&
+        !s.loading &&
+        s.error == null &&
+        s.capabilities.seek &&
+        location != null &&
+        location.validSourceReady &&
+        (location.hasExactPage || location.displayFraction != null) &&
+        widget.actions.previewEpub != null &&
+        widget.actions.gotoEpub != null;
+  }
+
+  void _openEpubPreview(LumaUiSnapshot s) {
+    if (!_sameReader(s) || !_canOpenEpubPreview(s)) return;
+    setState(() => _pagePreviewFor = s);
+  }
+
+  void _closeEpubPreview() {
+    final previous = _pagePreviewFor;
+    if (!mounted || previous == null) return;
+    setState(() => _pagePreviewFor = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _sameReader(previous) && _pagePreviewFor == null) {
+        _previewTriggerFocus.requestFocus();
+      }
+    });
+  }
+
+  Future<void> _changeReadingCopy(
+    LumaUiSnapshot before,
+    Future<void> Function() action,
+  ) async {
+    if (_editionBusy || !_sameReader(before) || before.error != null) return;
+    setState(() => _editionBusy = true);
+    try {
+      await action();
+    } catch (_) {
+      if (_sameReader(before)) {
+        final palette = LumaPalette.fromAppearance(widget.read().visual);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: palette.footer,
+            content: Text(
+              'Could not switch reading copies. Try again.',
+              style: TextStyle(color: palette.ink),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _editionBusy = false);
+    }
+  }
+
   Widget _reader(
     BuildContext context,
     LumaUiSnapshot s,
@@ -1276,96 +1380,171 @@ class _LumaShellState extends State<LumaShell> {
     double readerWidth,
   ) {
     final format = s.format.isEmpty ? 'READING ROOM' : s.format.toUpperCase();
-    return KeyedSubtree(
+    final previewFor = _pagePreviewFor;
+    final previewVisible =
+        previewFor != null && _sameReader(previewFor) && _canOpenEpubPreview(s);
+    final reader = KeyedSubtree(
       key: _readerKey,
       child: Material(
         color: p.work,
         child: Column(
           children: [
-            Material(
-              color: p.footer,
-              child: SafeArea(
-                bottom: false,
-                left: compact,
-                right: compact,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 9 : 22,
-                    vertical: compact ? 8 : 12,
-                  ),
-                  child: Row(
-                    children: [
-                      if (compact)
-                        IconButton(
-                          onPressed: () =>
-                              setState(() => _mobileReader = false),
-                          icon: const Icon(Icons.arrow_back),
-                          tooltip: 'Library',
-                        )
-                      else if (s.selectedBookId != null && !s.loading)
-                        IconButton(
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(36, 36),
-                            padding: EdgeInsets.zero,
-                            foregroundColor: p.dim,
-                          ),
-                          onPressed: () => setState(() {
-                            _sidebarIntent++;
-                            _sidebar = !_showDesktopLibrary(s);
-                          }),
-                          icon: Icon(
-                            _sidebar
-                                ? Icons.keyboard_double_arrow_left
-                                : Icons.keyboard_double_arrow_right,
-                            size: 23,
-                          ),
-                          tooltip: _sidebar ? 'Hide library' : 'Show library',
-                        ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              format,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: p.dim,
-                                letterSpacing: 1.6,
-                                fontWeight: FontWeight.w700,
-                              ),
+            Visibility(
+              key: const ValueKey('luma-reading-title-visibility'),
+              visible: !s.preparingReadingCopy,
+              maintainState: true,
+              maintainAnimation: true,
+              maintainSize: true,
+              child: Material(
+                color: p.footer,
+                child: SafeArea(
+                  bottom: false,
+                  left: compact,
+                  right: compact,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 9 : 22,
+                      vertical: compact ? 8 : 12,
+                    ),
+                    child: Row(
+                      children: [
+                        if (compact)
+                          IconButton(
+                            onPressed: () =>
+                                setState(() => _mobileReader = false),
+                            icon: const Icon(Icons.arrow_back),
+                            tooltip: 'Library',
+                          )
+                        else if (s.selectedBookId != null && !s.loading)
+                          IconButton(
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(36, 36),
+                              padding: EdgeInsets.zero,
+                              foregroundColor: p.dim,
                             ),
-                            Text(
-                              s.title ?? 'Your reading room',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Georgia',
-                                fontSize: compact ? 16.2 : 20.2,
-                                color: p.ink,
-                              ),
+                            onPressed: () => setState(() {
+                              _sidebarIntent++;
+                              _sidebar = !_showDesktopLibrary(s);
+                            }),
+                            icon: Icon(
+                              _sidebar
+                                  ? Icons.keyboard_double_arrow_left
+                                  : Icons.keyboard_double_arrow_right,
+                              size: 23,
                             ),
-                          ],
+                            tooltip: _sidebar ? 'Hide library' : 'Show library',
+                          ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                format,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: p.dim,
+                                  letterSpacing: 1.6,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                s.title ?? 'Your reading room',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'Georgia',
+                                  fontSize: compact ? 16.2 : 20.2,
+                                  color: p.ink,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      if (!compact)
-                        _tools(context, s, p, readerWidth: readerWidth),
-                    ],
+                        if (!compact)
+                          _tools(context, s, p, readerWidth: readerWidth),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-            Divider(height: 1, color: p.line),
-            if (s.readerNotice != null)
+            Visibility(
+              visible: !s.preparingReadingCopy,
+              maintainState: true,
+              maintainAnimation: true,
+              maintainSize: true,
+              child: Divider(height: 1, color: p.line),
+            ),
+            if (!s.preparingReadingCopy &&
+                (s.readerNotice != null ||
+                    (s.selectedBookId != null &&
+                        !s.loading &&
+                        s.error == null &&
+                        ((s.canUseImprovedReadingCopy &&
+                                widget.actions.useImprovedReadingCopy !=
+                                    null) ||
+                            (s.canOpenPreviousReadingCopy &&
+                                widget.actions.openPreviousReadingCopy !=
+                                    null)))))
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
-                  vertical: 6,
+                  vertical: 4,
                 ),
-                child: Text(
-                  s.readerNotice!,
-                  style: TextStyle(color: p.muted, fontSize: 12),
-                  textAlign: TextAlign.center,
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 2,
+                  children: [
+                    if (s.readerNotice != null)
+                      Text(
+                        s.readerNotice!,
+                        style: TextStyle(color: p.noticeInk, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    if (!s.loading &&
+                        s.error == null &&
+                        s.selectedBookId != null &&
+                        s.canUseImprovedReadingCopy &&
+                        widget.actions.useImprovedReadingCopy != null)
+                      TextButton(
+                        key: const ValueKey('luma-use-improved-reading-copy'),
+                        onPressed: _editionBusy
+                            ? null
+                            : () => _changeReadingCopy(
+                                s,
+                                widget.actions.useImprovedReadingCopy!,
+                              ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: p.actionInk,
+                          visualDensity: VisualDensity.compact,
+                          textStyle: const TextStyle(fontSize: 12),
+                        ),
+                        child: const Text('Use improved reading copy'),
+                      ),
+                    if (!s.loading &&
+                        s.error == null &&
+                        s.selectedBookId != null &&
+                        s.canOpenPreviousReadingCopy &&
+                        widget.actions.openPreviousReadingCopy != null)
+                      TextButton(
+                        key: const ValueKey('luma-open-previous-reading-copy'),
+                        onPressed: _editionBusy
+                            ? null
+                            : () => _changeReadingCopy(
+                                s,
+                                widget.actions.openPreviousReadingCopy!,
+                              ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: p.actionInk,
+                          visualDensity: VisualDensity.compact,
+                          textStyle: const TextStyle(fontSize: 12),
+                        ),
+                        child: const Text('Open previous reading copy'),
+                      ),
+                  ],
                 ),
               ),
             Expanded(
@@ -1384,16 +1563,25 @@ class _LumaShellState extends State<LumaShell> {
                     ),
                   if (s.loading || _opening)
                     ColoredBox(
-                      color: p.work.withAlpha(225),
+                      color: p.work,
                       child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            CircularProgressIndicator(color: p.focus),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Opening book…',
-                              style: TextStyle(color: p.ink),
+                            LumaConversionMark(
+                              key: const ValueKey('luma-opening-book-mark'),
+                              color: p.ink,
+                            ),
+                            const SizedBox(height: 13),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                'Opening book…',
+                                style: TextStyle(
+                                  color: p.ink,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -1424,42 +1612,79 @@ class _LumaShellState extends State<LumaShell> {
                 ],
               ),
             ),
-            if (s.selectedBookId != null) ...[
-              if (s.format.toLowerCase() != 'epub')
-                Divider(height: 1, color: p.line),
-              Material(
-                color: s.format.toLowerCase() == 'epub' ? p.paper : p.footer,
-                child: SafeArea(
-                  top: false,
-                  left: compact,
-                  right: compact,
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: compact ? 9 : 18,
-                          vertical: 3,
+            if (s.selectedBookId != null)
+              Visibility(
+                key: const ValueKey('luma-reading-footer-visibility'),
+                visible: !s.preparingReadingCopy,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                child: Column(
+                  children: [
+                    if (s.format.toLowerCase() != 'epub')
+                      Divider(height: 1, color: p.line),
+                    Material(
+                      color: s.format.toLowerCase() == 'epub'
+                          ? p.paper
+                          : p.footer,
+                      child: SafeArea(
+                        top: false,
+                        left: compact,
+                        right: compact,
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: compact ? 9 : 18,
+                                vertical: 3,
+                              ),
+                              child: _positionBar(context, s, p, compact),
+                            ),
+                            if (compact) ...[
+                              Divider(height: 1, color: p.line),
+                              _tools(
+                                context,
+                                s,
+                                p,
+                                compact: true,
+                                readerWidth: readerWidth,
+                              ),
+                            ],
+                          ],
                         ),
-                        child: _positionBar(context, s, p, compact),
                       ),
-                      if (compact) ...[
-                        Divider(height: 1, color: p.line),
-                        _tools(
-                          context,
-                          s,
-                          p,
-                          compact: true,
-                          readerWidth: readerWidth,
-                        ),
-                      ],
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            ],
           ],
         ),
       ),
+    );
+    // Keep the exact same reader subtree/viewport while the nonmodal dock is
+    // open. In particular do not remount the trusted platform WebView.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeFocus(
+          excluding: previewVisible,
+          child: IgnorePointer(
+            ignoring: previewVisible,
+            child: ExcludeSemantics(excluding: previewVisible, child: reader),
+          ),
+        ),
+        if (previewVisible)
+          LumaPagePreviewDock(
+            location: s.epubLocation!,
+            palette: p,
+            title: s.title ?? 'Book position',
+            preview: widget.actions.previewEpub!,
+            go: widget.actions.gotoEpub!,
+            stillCurrent: () =>
+                _sameReader(previewFor) && _canOpenEpubPreview(widget.read()),
+            close: _closeEpubPreview,
+          ),
+      ],
     );
   }
 
@@ -1520,10 +1745,13 @@ class _LumaShellState extends State<LumaShell> {
                     OutlinedButton(
                       onPressed: s.canPrev && widget.actions.previous != null
                           ? () {
+                              final route = ModalRoute.of(dialog);
                               Navigator.pop(dialog);
-                              if (_sameReader(s) && widget.read().canPrev) {
-                                widget.actions.previous?.call();
-                              }
+                              route?.completed.then((_) {
+                                if (_sameReader(s) && widget.read().canPrev) {
+                                  widget.actions.previous?.call();
+                                }
+                              });
                             }
                           : null,
                       child: const Text('Previous'),
@@ -1531,10 +1759,13 @@ class _LumaShellState extends State<LumaShell> {
                     OutlinedButton(
                       onPressed: s.canNext && widget.actions.next != null
                           ? () {
+                              final route = ModalRoute.of(dialog);
                               Navigator.pop(dialog);
-                              if (_sameReader(s) && widget.read().canNext) {
-                                widget.actions.next?.call();
-                              }
+                              route?.completed.then((_) {
+                                if (_sameReader(s) && widget.read().canNext) {
+                                  widget.actions.next?.call();
+                                }
+                              });
                             }
                           : null,
                       child: const Text('Next'),
@@ -1569,16 +1800,25 @@ class _LumaShellState extends State<LumaShell> {
   ) {
     final epub = s.format.toLowerCase() == 'epub';
     final exactOriginal = _hasExactOriginalPage(s);
+    final location = epub ? s.epubLocation : null;
     final label = exactOriginal
         ? 'Page ${s.originalPdfPage} / ${s.originalPdfPageCount}'
-        : (s.positionLabel.isEmpty ? 'Start' : s.positionLabel);
+        : (location?.label ??
+              (s.positionLabel.isEmpty ? 'Start' : s.positionLabel));
+    final hasPreviewBridge =
+        epub &&
+        widget.actions.previewEpub != null &&
+        widget.actions.gotoEpub != null;
     final position = TextButton(
-      onPressed:
-          s.capabilities.seek &&
-              s.progress != null &&
-              widget.actions.seek != null
-          ? () => _jump(context, s)
-          : null,
+      focusNode: _previewTriggerFocus,
+      key: const ValueKey('luma-reader-position'),
+      onPressed: hasPreviewBridge
+          ? (_canOpenEpubPreview(s) ? () => _openEpubPreview(s) : null)
+          : (s.capabilities.seek &&
+                    s.progress != null &&
+                    widget.actions.seek != null
+                ? () => _jump(context, s)
+                : null),
       style: TextButton.styleFrom(
         foregroundColor: p.dim,
         minimumSize: const Size(0, 39),
@@ -1591,15 +1831,42 @@ class _LumaShellState extends State<LumaShell> {
         style: TextStyle(color: p.dim, fontSize: 12.8),
       ),
     );
-    final percent = s.progress == null
-        ? ''
-        : '${(s.progress!.clamp(0, 1) * 100).round()}%';
+    final percent =
+        location?.percent ??
+        (s.progress == null
+            ? ''
+            : '${(s.progress!.clamp(0, 1) * 100).round()}%');
     if (epub)
       return Row(
         children: [
           Expanded(
             child: Align(alignment: Alignment.centerLeft, child: position),
           ),
+          TextButton(
+            key: const ValueKey('luma-reader-previous'),
+            onPressed: s.canPrev ? widget.actions.previous : null,
+            style: TextButton.styleFrom(
+              foregroundColor: p.dim,
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              textStyle: const TextStyle(fontSize: 12.8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('Previous'),
+          ),
+          TextButton(
+            key: const ValueKey('luma-reader-next'),
+            onPressed: s.canNext ? widget.actions.next : null,
+            style: TextButton.styleFrom(
+              foregroundColor: p.dim,
+              minimumSize: const Size(0, 34),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              textStyle: const TextStyle(fontSize: 12.8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('Next'),
+          ),
+          const Spacer(),
           Text(percent, style: TextStyle(color: p.dim, fontSize: 12.8)),
         ],
       );
@@ -1607,6 +1874,7 @@ class _LumaShellState extends State<LumaShell> {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         OutlinedButton(
+          key: const ValueKey('luma-reader-previous'),
           onPressed: s.canPrev ? widget.actions.previous : null,
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 42),
@@ -1618,6 +1886,7 @@ class _LumaShellState extends State<LumaShell> {
         Flexible(child: position),
         const SizedBox(width: 8),
         OutlinedButton(
+          key: const ValueKey('luma-reader-next'),
           onPressed: s.canNext ? widget.actions.next : null,
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 42),
@@ -1699,7 +1968,10 @@ class _LumaShellState extends State<LumaShell> {
                           child: _library(context, s, p, false),
                         ),
                       ),
-                    Expanded(child: reader),
+                    Expanded(
+                      key: const ValueKey('luma-reader-pane'),
+                      child: reader,
+                    ),
                   ],
                 );
               },

@@ -2,11 +2,24 @@ import 'package:flutter/foundation.dart';
 
 import 'book.dart';
 import '../marks/mark_session.dart';
+import '../ui/luma_ui_contract.dart' show LumaEpubLocation, LumaPagePreview;
 
 abstract interface class ReaderNavigation {
   Future<void> previous();
   Future<void> next();
   Future<void> seek(double fraction);
+}
+
+/// Optional capabilities supplied by the active EPUB renderer. Unlike the
+/// global progress fraction, the renderer knows its real page boundaries
+/// (including a two-page spread, chapter edges and progressive availability).
+abstract interface class ReaderPagePreviewNavigation
+    implements ReaderNavigation {
+  LumaEpubLocation? get epubLocation;
+  bool? get canGoPrevious;
+  bool? get canGoNext;
+  Future<LumaPagePreview?> previewEpub(int value);
+  Future<bool> gotoEpub(int value);
 }
 
 class ReaderSession extends ChangeNotifier {
@@ -19,6 +32,15 @@ class ReaderSession extends ChangeNotifier {
   ReaderPosition get position => _position;
   ReaderNavigation? _navigation;
   bool get canNavigate => _navigation != null;
+  ReaderPagePreviewNavigation? get _epubNavigation {
+    final active = _navigation;
+    return active is ReaderPagePreviewNavigation ? active : null;
+  }
+
+  bool get hasEpubNavigation => _epubNavigation != null;
+  LumaEpubLocation? get epubLocation => _epubNavigation?.epubLocation;
+  bool? get canGoPrevious => _epubNavigation?.canGoPrevious;
+  bool? get canGoNext => _epubNavigation?.canGoNext;
   String? _error;
   String _selection = '';
   String get selection => _selection;
@@ -33,6 +55,13 @@ class ReaderSession extends ChangeNotifier {
   void attach(ReaderNavigation navigation) {
     if (_disposed) return;
     _navigation = navigation;
+    notifyListeners();
+  }
+
+  // A renderer may report a boundary or ready-generation change without
+  // moving the reading position. Stale surfaces cannot refresh active UI.
+  void navigationChanged(ReaderNavigation navigation) {
+    if (_disposed || !identical(_navigation, navigation)) return;
     notifyListeners();
   }
 
@@ -55,10 +84,55 @@ class ReaderSession extends ChangeNotifier {
     if (persist) await onPosition(p);
   }
 
-  Future<void> previous() async => await _navigation?.previous();
-  Future<void> next() async => await _navigation?.next();
-  Future<void> seek(double f) async =>
-      await _navigation?.seek(f.clamp(0, 1).toDouble());
+  Future<void> previous() async {
+    final active = _navigation;
+    if (_disposed ||
+        active == null ||
+        active is ReaderPagePreviewNavigation && active.canGoPrevious != true)
+      return;
+    await active.previous();
+  }
+
+  Future<void> next() async {
+    final active = _navigation;
+    if (_disposed ||
+        active == null ||
+        active is ReaderPagePreviewNavigation && active.canGoNext != true)
+      return;
+    await active.next();
+  }
+
+  Future<void> seek(double f) async {
+    if (_disposed || !f.isFinite) return;
+    await _navigation?.seek(f.clamp(0, 1).toDouble());
+  }
+
+  // Scrubbing a preview is read-only. Only the current renderer may return
+  // its data or acknowledge a committed target after an asynchronous call.
+  Future<LumaPagePreview?> previewEpub(int value) async {
+    final active = _epubNavigation;
+    if (_disposed || active?.epubLocation?.available(value) != true)
+      return null;
+    try {
+      final result = await active!.previewEpub(value);
+      return !_disposed && identical(_navigation, active) ? result : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> gotoEpub(int value) async {
+    final active = _epubNavigation;
+    if (_disposed || active?.epubLocation?.available(value) != true)
+      return false;
+    try {
+      final ok = await active!.gotoEpub(value);
+      return ok && !_disposed && identical(_navigation, active);
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
