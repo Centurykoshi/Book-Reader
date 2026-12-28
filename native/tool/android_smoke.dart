@@ -33,7 +33,7 @@ Future<void> main() async {
   if (c.session?.canNavigate!=true) throw StateError('reader not attached');
   await Future<void>.delayed(const Duration(seconds: 2));
   if(first) {
-    final before=c.session?.position?.cfi;
+    final before=c.session?.position.cfi;
     await c.next();
     await Future<void>.delayed(const Duration(seconds: 4));
     final after=c.repository.books.single.position?.cfi;
@@ -41,7 +41,7 @@ Future<void> main() async {
     await expected.writeAsString(after,flush:true);
     debugPrint('LUMA_TEST_SAVED');
   } else {
-    if(c.session?.position?.cfi != await expected.readAsString()) throw StateError('visible CFI');
+    if(c.session?.position.cfi != await expected.readAsString()) throw StateError('visible CFI');
     debugPrint('LUMA_TEST_RESTORED');
   }
 }
