@@ -32,8 +32,9 @@ class DerivedEpubSource {
   // Ordinary EPUB and existing v3 PDF-derived EPUB retain their old behavior.
   final int? sourcePagesReady, sourcePagesTotal;
   final bool hostedV6Fixture;
+  final bool acceptedForMarks;
   bool get sourceAnchored =>
-      revision == 'english-scan-v6' &&
+      (revision == 'english-scan-v6' || revision == 'english-scan-v7') &&
       sourcePagesReady != null &&
       sourcePagesTotal != null &&
       sourcePagesReady! >= 1 &&
@@ -47,6 +48,7 @@ class DerivedEpubSource {
     this.sourcePagesReady,
     this.sourcePagesTotal,
     this.hostedV6Fixture = false,
+    this.acceptedForMarks = false,
   });
   bool matchesRawPdf(NativeBook book, NativeBook sessionBook) =>
       book.format == BookFormat.pdf &&
@@ -445,13 +447,16 @@ class _EpubContentState extends State<_EpubContent>
   bool _sendingMarks = false, _marksPaintSupported = false;
   Completer<bool>? _markRevealPending;
 
+  bool get _marksAllowed => widget.derivedSource?.sourceAnchored != true ||
+      widget.derivedSource!.acceptedForMarks;
+
   void _paintMarks() {
     unawaited(_flushMarks());
   }
 
   Future<void> _flushMarks() async {
     final marks = widget.session.marks, c = _controller;
-    if (_sendingMarks ||
+    if (!_marksAllowed || _sendingMarks ||
         !_ready ||
         _failed ||
         !_marksPaintSupported ||
@@ -635,7 +640,7 @@ class _EpubContentState extends State<_EpubContent>
         widget.session.attach(this);
         final marks = widget.session.marks;
         _marksPaintSupported = e['markPaint'] == true;
-        if (marks != null && marks.isActive) {
+        if (_marksAllowed && marks != null && marks.isActive) {
           marks.reveal = _revealMark;
           if (!_marksPaintSupported)
             marks.paintFailure(
@@ -769,7 +774,7 @@ class _EpubContentState extends State<_EpubContent>
         final text = e['text'] as String;
         final cfi = _safeCfi(e['cfi']);
         final marks = widget.session.marks;
-        if (marks != null && marks.isActive) {
+        if (_marksAllowed && marks != null && marks.isActive) {
           try {
             marks.select(
               cfi.isNotEmpty && text.trim().isNotEmpty
@@ -974,6 +979,11 @@ class _EpubContentState extends State<_EpubContent>
   @override
   void didUpdateWidget(covariant _EpubContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_ready && _marksAllowed && oldWidget.derivedSource?.acceptedForMarks == false &&
+        widget.derivedSource?.acceptedForMarks == true) {
+      widget.session.marks?.reveal = _revealMark;
+      _paintMarks();
+    }
     if (jsonEncode(oldWidget.appearance.toJson()) !=
         jsonEncode(widget.appearance.toJson()))
       _sendTheme();

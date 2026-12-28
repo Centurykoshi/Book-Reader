@@ -131,6 +131,7 @@ function requestTurn(action,arg,trustedNative=true){
    if(outgoing?.ready()){outgoing.root.classList.remove('epub-corner-staging');outgoing.sheet.classList.add('epub-outgoing-visible');}
    positionIntent.beginCommand();
    try{
+    explicitMarker=null;
     if(job.action==='prev')await active.prev();else if(job.action==='next')await active.next();
     else if(job.action==='seek'){const f=bound(job.arg,0,.999999,0);if(active.isFixedLayout)await active.goTo(Math.round(f*(book.sections.length-1)));else await active.goToFraction(f);}
     else if(job.action==='cfi')await active.goTo(job.arg);
@@ -146,6 +147,7 @@ function requestTurn(action,arg,trustedNative=true){
         const actual=explicitSourcePosition(job.arg);
         if(!actual)throw Error('Source page did not become visible');
         if(before?.cfi&&before.cfi!==actual.cfi){
+          explicitMarker=actual;
           lastPosition=actual;
           positionIntent.relocate(actual,'anchor');
           emit('position',{...actual,userMoved:true});scheduleV6FixturePaint(active);
@@ -332,6 +334,7 @@ function sourcePageOnScreen(n){
 }
 // If a target marker shares the visible spread with earlier source pages,
 // report its own real Foliate CFI, not the earlier page's range-start CFI.
+let explicitMarker=null;
 function explicitSourcePosition(n,restoreCfi=null){
  if(!lastPosition?.cfi||!sourcePageOnScreen(n))return null;
  const fallback=lastPosition.sourcePage===n?lastPosition:null;
@@ -361,6 +364,15 @@ function progress(e){
   if(hostedNavigationProbe)lastNavSection=Number.isInteger(d.section?.current)?d.section.current:null;
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
   lastPosition={fraction,cfi,chapter,page:current,...(generatedSourcePages?{sourcePage,canPrev:view.renderer.atStart!==true,canNext:view.renderer.atEnd!==true}: {})};
+  // Late layout relocations report a spread range. Retain the explicit
+  // point only while its marker still intersects the real visible range.
+  if(explicitMarker){
+    const marker=lastSourceRange?.startContainer?.ownerDocument?.getElementById('page-'+explicitMarker.sourcePage);
+    const point=marker&&lastSourceRange.intersectsNode(marker)
+      ?explicitSourcePosition(explicitMarker.sourcePage,explicitMarker.cfi):null;
+    if(point?.cfi===explicitMarker.cfi)lastPosition=point;
+    else explicitMarker=null;
+  }
   if(ready){const moved=positionIntent.relocate(lastPosition,rawRelocationReason);emit('position',{...lastPosition,userMoved:!revealing&&!sourcePageCommand&&moved});scheduleWarm();scheduleNavigationPaint(view);scheduleV6FixturePaint(view);}
 }
 // Hosted synthetic test only. Verify a real painted text Range in a real
@@ -499,7 +511,7 @@ async function finish(){
       // Recompute the visible marker in this DOM. Never echo a requested CFI.
       if(generatedSourcePages&&sourcePage&&cfi){
         const restored=explicitSourcePosition(sourcePage,cfi);
-        if(restored?.cfi===cfi)lastPosition=restored;
+        if(restored?.cfi===cfi)explicitMarker=lastPosition=restored;
       }
       trace('initial-location-pass');
     }catch(error){

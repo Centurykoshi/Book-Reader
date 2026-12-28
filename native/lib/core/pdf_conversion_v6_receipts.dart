@@ -8,7 +8,10 @@ import 'package:path/path.dart' as p;
 
 import 'pdf_conversion_job.dart' show nativePdfConversionId;
 
-const pdfV6Revision = 'english-scan-v6';
+// One converter per build. Never reinterpret a prior receipt under a new revision.
+const useScanV7 = bool.fromEnvironment('LUMA_PDF_V7_PREVIEW');
+const pdfV6Revision = useScanV7 ? 'english-scan-v7' : 'english-scan-v6';
+const _derivedDirectory = useScanV7 ? 'derived-pdf-v7' : 'derived-pdf-v6';
 const pdfV6Chunk = 128 * 1024;
 const _maxBytes = 128 * 1024 * 1024;
 const _maxPages = 8000;
@@ -121,6 +124,7 @@ class PdfV6Receipt {
   });
   bool get isFinal => output.kind == 'final';
   Map<String, dynamic> get resume => {
+    if (useScanV7) 'revision': pdfV6Revision,
     'ready': output.ready,
     'total': output.total,
     'bytes': output.bytes,
@@ -508,7 +512,7 @@ Directory pdfV6CacheDirectory({
   final key = sha256
       .convert(utf8.encode(jsonEncode([owner, rawId, pdfV6Revision])))
       .toString();
-  return Directory(p.join(root.path, 'derived-pdf-v6', key));
+  return Directory(p.join(root.path, _derivedDirectory, key));
 }
 
 /// Same-volume unique directory rename atomically exposes both immutable EPUB
@@ -589,7 +593,7 @@ class PdfV6ReceiptStore {
       _bad();
     stage('prepare-root');
     await _directory(root);
-    final base = Directory(p.join(root.path, 'derived-pdf-v6'));
+    final base = Directory(p.join(root.path, _derivedDirectory));
     stage('prepare-base');
     await _directory(base);
     final cache = pdfV6CacheDirectory(

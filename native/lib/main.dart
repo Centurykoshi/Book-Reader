@@ -238,7 +238,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
               final scope = c.account.scope;
               return KeyedSubtree(
                 key: ObjectKey(session),
-                child: NativeProgressivePdfV6Surface(
+                child: withMarks(NativeProgressivePdfV6Surface(
                   book: book,
                   session: session,
                   appearance: c.appearance,
@@ -253,7 +253,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                       c.reportV6Navigation(session, scope, prev, next),
                   onOriginal: (reason, anchor) =>
                       c.v6Fallback(session, scope, reason, anchor),
-                ),
+                )),
               );
             }
             final converted = c.convertedPdf;

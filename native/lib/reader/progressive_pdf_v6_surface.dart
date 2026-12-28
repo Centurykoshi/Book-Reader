@@ -17,7 +17,7 @@ import '../core/reader_session.dart';
 import '../renderers/pdf_conversion_v6_view.dart';
 import 'epub_surface.dart';
 
-const nativePdfV6Variant = 'reflow-english-scan-v6';
+const nativePdfV6Variant = 'reflow-$pdfV6Revision';
 const nativePdfV6PreviewEnabled = bool.fromEnvironment('LUMA_PDF_V6_PREVIEW');
 
 bool _validCfi(String? cfi) =>
@@ -835,6 +835,7 @@ class _NativeProgressivePdfV6SurfaceState
                   session: widget.session,
                   appearance: widget.appearance,
                   derivedSource: DerivedEpubSource(
+                    acceptedForMarks: display.isFinal && _readerReady && !_readerFailed && _unaccepted == null,
                     file: display.file,
                     bytes: display.output.bytes,
                     sourceId: display.rawId,

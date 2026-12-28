@@ -9,7 +9,9 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/pdf_conversion_v6_receipts.dart';
 
-const nativePdfV6Asset = 'assets/pdf_conversion_v6/converter-v6.html';
+const nativePdfV6Asset = useScanV7
+    ? 'assets/pdf_conversion_v7/converter-v7.html'
+    : 'assets/pdf_conversion_v6/converter-v6.html';
 
 /// Only the four exact offline Tesseract runtime assets bundled from the
 /// current web revision. No generic file/URL reader and no network fallback.
@@ -102,7 +104,8 @@ Map<String, Object>? _normalizeStats(Object? value) {
 @visibleForTesting
 Map<String, Object>? normalizeV6Output(Object? value) {
   if (value is! Map ||
-      !_exactKeys(value, {'kind', 'ready', 'total', 'bytes', 'stats'}))
+      (useScanV7 && value['revision'] != pdfV6Revision) ||
+      !_exactKeys(value, {if (useScanV7) 'revision', 'kind', 'ready', 'total', 'bytes', 'stats'}))
     return null;
   final kind = value['kind'];
   final ready = _bridgeInt(value['ready'], 1, 8000);
@@ -135,7 +138,9 @@ bool validV6Completion(Object? value, PdfV6Receipt? receipt, int resumed) {
   if (receipt == null ||
       !receipt.isFinal ||
       value is! Map ||
+      (useScanV7 && value['revision'] != pdfV6Revision) ||
       !_exactKeys(value, {
+        if (useScanV7) 'revision',
         'bytes',
         'pages',
         'fixed',
@@ -443,7 +448,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
         try {
           ready = _true(
             await c.evaluateJavascript(
-              source: 'typeof window.lumaNativePdfConverter?.start === "function" && typeof window.flutter_inappwebview?.callHandler === "function"',
+              source: '${useScanV7 ? "window.lumaNativePdfConverter?.revision === \'english-scan-v7\' && " : ""}typeof window.lumaNativePdfConverter?.start === "function" && typeof window.flutter_inappwebview?.callHandler === "function"',
             ),
           );
         } catch (_) {}
@@ -457,6 +462,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
       }
       final name = widget.displayName.split(RegExp(r'[/\\]')).last;
       final input = jsonEncode({
+        if (useScanV7) 'revision': pdfV6Revision,
         'id': widget.store.webId,
         'name': name.length > 500 ? name.substring(0, 500) : name,
         'size': widget.store.sourceBytes,
