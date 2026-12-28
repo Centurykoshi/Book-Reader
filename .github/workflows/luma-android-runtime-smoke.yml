@@ -18,7 +18,7 @@ jobs:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       ANDROID_SERIAL: emulator-5554
       LUMA_ANDROID_RUNTIME_SMOKE: 375beb5f1e85e42635d905c06cc5f9892fd4237fa6dafe109176147253e06c55
-      LUMA_ANDROID_SMOKE_OUTPUT: ${{ runner.temp }}/luma-android-proof
+      LUMA_ANDROID_SMOKE_OUTPUT: ${{ github.workspace }}/.luma-android-proof
       LUMA_ANDROID_SMOKE_APK: ${{ github.workspace }}/native/build/app/outputs/flutter-apk/app-debug.apk
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
