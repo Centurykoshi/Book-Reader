@@ -12,6 +12,7 @@ import '../platform/android_book_picker.dart';
 import '../platform/native_auth.dart';
 import '../ui/luma_ui_contract.dart';
 import 'appearance.dart';
+import 'paper_turn_style.dart';
 import 'book.dart';
 import 'pdf_conversion_job.dart';
 import 'pdf_conversion_v6_receipts.dart';
@@ -32,6 +33,7 @@ import 'sync/shelf_binding.dart';
 class NativeReaderController extends ChangeNotifier {
   final LibraryRepository repository;
   final LocalJson preferences;
+  final PaperTurnStylePreference paperTurnPreference;
   final NativeDictionary dictionary;
   final LocalCoverProvider coverProvider;
   final Map<String, ImageProvider<Object>> _covers = {};
@@ -62,6 +64,9 @@ class NativeReaderController extends ChangeNotifier {
     this.enableAccount = true,
   }) : repository = LibraryRepository(root),
        preferences = LocalJson(File(p.join(root.path, 'appearance-v1.json'))),
+       paperTurnPreference = PaperTurnStylePreference(
+         File(p.join(root.path, 'paper-turn-style-v1.json')),
+       ),
        coverProvider = LocalCoverProvider(root),
        dictionary = NativeDictionary(
          LocalJson(File(p.join(root.path, 'vocabulary-v1.json'))),
@@ -71,6 +76,11 @@ class NativeReaderController extends ChangeNotifier {
     account.addListener(_accountChanged);
   }
   ReaderAppearance appearance = const ReaderAppearance();
+  PaperTurnStyle _paperTurnStyle = PaperTurnStyle.classic;
+  int _paperTurnWrite = 0;
+  ReaderAppearance get readerAppearance => Platform.isWindows
+      ? appearance.forPaperTurn(_paperTurnStyle)
+      : appearance;
   ReaderAppearance _guestAppearance = const ReaderAppearance();
   LumaPdfMode _guestPdfMode = LumaPdfMode.automatic;
   int _appearancePending = 0;
@@ -127,6 +137,9 @@ class NativeReaderController extends ChangeNotifier {
         appearanceReady = true;
       } catch (_) {
         error = 'Saved appearance could not be read; the previous settings have been kept.';
+      }
+      if (Platform.isWindows) {
+        _paperTurnStyle = await paperTurnPreference.read();
       }
       try {
         await dictionary.initialize();
@@ -610,6 +623,25 @@ class NativeReaderController extends ChangeNotifier {
     } finally {
       loading = false;
       notifyListeners();
+    }
+  }
+
+  Future<void> setPaperTurnStyle(PaperTurnStyle style) async {
+    if (!Platform.isWindows || !appearanceReady || account.transitioning ||
+        account.blocked || _disposed) return;
+    if (style == _paperTurnStyle) return;
+    final previous = _paperTurnStyle;
+    final request = ++_paperTurnWrite;
+    _paperTurnStyle = style;
+    notifyListeners();
+    try {
+      await paperTurnPreference.write(style);
+    } catch (_) {
+      if (!_disposed && _paperTurnWrite == request && _paperTurnStyle == style) {
+        _paperTurnStyle = previous;
+        error = 'Unable to save the page-turn style.';
+        notifyListeners();
+      }
     }
   }
 
@@ -1484,6 +1516,7 @@ class NativeReaderController extends ChangeNotifier {
     final nav = s?.canNavigate == true;
     final originalPdf = nav && pdf && activeVariant == 'pdf';
     return LumaUiSnapshot(
+      paperTurnStyle: _paperTurnStyle,
       preparingReadingCopy:
           pdf &&
           s != null &&

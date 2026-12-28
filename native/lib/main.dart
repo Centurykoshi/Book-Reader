@@ -154,6 +154,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             setAppearance: c.setAppearance,
             setHighlight: c.setHighlight,
             setPdfMode: c.setPdfMode,
+            setPaperTurnStyle: Platform.isWindows ? c.setPaperTurnStyle : null,
             retry: c.initialize,
             signIn: !c.enableAccount ? null : () => unawaited(c.account.signIn()),
             signOut: !c.enableAccount ? null : () => unawaited(c.account.signOut()),
@@ -222,7 +223,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                 child: withMarks(
                   NativeEpubSurface(
                     book: book,
-                    appearance: c.appearance,
+                    appearance: c.readerAppearance,
                     session: session,
                     initialPosition: session.position,
                     onPosition: (pos, moved) =>
@@ -252,7 +253,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                   edition: edition,
                   book: book,
                   session: session,
-                  appearance: c.appearance,
+                  appearance: c.readerAppearance,
                   cacheRoot: c.root,
                   ownerScope: c.v6OwnerScope,
                   isCurrentOwner: () => c.v6SessionCurrent(session, scope),
@@ -281,7 +282,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                     epubBytes: converted.bytes,
                     sourceId: converted.sourceId,
                     revision: converted.revision,
-                    appearance: c.appearance,
+                    appearance: c.readerAppearance,
                     session: session,
                     initialPosition: session.position,
                     onPosition: (pos, moved) => c.reportRendererPosition(

@@ -433,6 +433,16 @@ class _LumaShellState extends State<LumaShell> {
                 widget.actions.setPdfMode?.call(mode);
               }
             },
+      paperTurnStyle: s.paperTurnStyle,
+      setPaperTurnStyle: widget.actions.setPaperTurnStyle == null
+          ? null
+          : (style) async {
+              if (_sameReader(s) &&
+                  widget.read().capabilities.pageTurnEffects &&
+                  defaultTargetPlatform == TargetPlatform.windows) {
+                await widget.actions.setPaperTurnStyle?.call(style);
+              }
+            },
     );
     if (value != null &&
         _sameAccount(s) &&
@@ -589,6 +599,7 @@ class _LumaShellState extends State<LumaShell> {
     return Tooltip(
       message: active ? 'Appearance' : 'Appearance is unavailable',
       child: TextButton(
+        key: const ValueKey('luma-appearance-quick'),
         onPressed: active ? () => _appearance(context, s) : null,
         style: TextButton.styleFrom(
           foregroundColor: p.ink,

@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../core/paper_turn_style.dart';
+
+export '../core/paper_turn_style.dart';
 export 'luma_shelf_metadata.dart';
 
 /// Native shell view models only. The actual library, renderer, storage and
@@ -313,6 +316,7 @@ class LumaUiSnapshot {
     this.syncStatus = '',
     this.accountView = const LumaAccountView(),
     this.pdfMode = LumaPdfMode.automatic,
+    this.paperTurnStyle = PaperTurnStyle.classic,
     this.canUseImprovedReadingCopy = false,
     this.canOpenPreviousReadingCopy = false,
     this.preparingReadingCopy = false,
@@ -331,6 +335,7 @@ class LumaUiSnapshot {
   final double pdfZoom;
   final LumaAccountView accountView;
   final LumaPdfMode pdfMode;
+  final PaperTurnStyle paperTurnStyle;
   // Existing validated editions only. Conversion eligibility and ownership
   // are supplied by the actual controller, never inferred from the file name.
   final bool canUseImprovedReadingCopy, canOpenPreviousReadingCopy;
@@ -368,6 +373,7 @@ class LumaUiActions {
     this.retrySync,
     this.linkExistingLocal,
     this.setPdfMode,
+    this.setPaperTurnStyle,
     this.useImprovedReadingCopy,
     this.openPreviousReadingCopy,
   });
@@ -383,6 +389,7 @@ class LumaUiActions {
   final Future<bool> Function(int value)? gotoEpub;
   final VoidCallback? signIn, signOut, retrySync, linkExistingLocal;
   final ValueChanged<LumaPdfMode>? setPdfMode;
+  final Future<void> Function(PaperTurnStyle)? setPaperTurnStyle;
   final ValueChanged<LumaAppearance>? setAppearance;
   final void Function(Color color, {Color? custom})? setHighlight;
 }

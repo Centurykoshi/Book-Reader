@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -210,6 +211,8 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
   LumaUiCapabilities capabilities, {
   LumaPdfMode pdfMode = LumaPdfMode.automatic,
   ValueChanged<LumaPdfMode>? setPdfMode,
+  PaperTurnStyle paperTurnStyle = PaperTurnStyle.classic,
+  Future<void> Function(PaperTurnStyle)? setPaperTurnStyle,
 }) async {
   final compact = MediaQuery.sizeOf(context).width <= 760;
   final p = LumaPalette.fromAppearance(initial);
@@ -382,6 +385,46 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                       Navigator.pop(dialog, initial.copyWith(pageTurnSound: v)),
                 ),
               ],
+              if (defaultTargetPlatform == TargetPlatform.windows &&
+                  capabilities.pageTurnEffects &&
+                  setPaperTurnStyle != null) ...[
+                const SizedBox(height: 5),
+                Text(
+                  'Paper animation',
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                SegmentedButton<PaperTurnStyle>(
+                  segments: const [
+                    ButtonSegment(
+                      value: PaperTurnStyle.classic,
+                      label: Text(
+                        'Classic',
+                        key: ValueKey('luma-paper-turn-classic'),
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: PaperTurnStyle.smooth,
+                      label: Text(
+                        'Smooth',
+                        key: ValueKey('luma-paper-turn-smooth'),
+                      ),
+                    ),
+                  ],
+                  selected: {paperTurnStyle},
+                  onSelectionChanged: (v) =>
+                      Navigator.pop(dialog, v.first),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Smooth uses a gentler paper bend.',
+                  style: TextStyle(color: p.dim, fontSize: 11.5),
+                ),
+              ],
               if (capabilities.pdfReflow && setPdfMode != null) ...[
                 Divider(color: p.line),
                 Text(
@@ -432,6 +475,15 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
     ),
   );
   if (!context.mounted || selection == null) return null;
+  if (selection is PaperTurnStyle) {
+    if (selection != paperTurnStyle &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        capabilities.pageTurnEffects &&
+        setPaperTurnStyle != null) {
+      await setPaperTurnStyle(selection);
+    }
+    return null;
+  }
   if (selection is LumaAppearance) return selection;
   if (selection == 'typography')
     return showLumaAppearance(context, initial, capabilities);

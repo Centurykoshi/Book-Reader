@@ -38,7 +38,7 @@ function framesReady(host:HTMLElement){
 
 /** Animate the real front/back page faces using the same HTML page collection
  * as the upstream demo. The reader remains the single live paginator. */
-export function startStPageFlip(surface:HTMLElement,forward:boolean,old:OutgoingPage|undefined,onStart:()=>void,done:()=>void){
+export function startStPageFlip(surface:HTMLElement,forward:boolean,old:OutgoingPage|undefined,onStart:()=>void,done:(completedAnimation?:boolean)=>void){
   if(!Engine||!old||document.hidden)return;
   const outgoing=old.snapshot;
   const count=outgoing.spread?2:1,width=Math.floor(outgoing.width/count),height=outgoing.height;
@@ -68,11 +68,11 @@ export function startStPageFlip(surface:HTMLElement,forward:boolean,old:Outgoing
     clearTimeout(watchdog);
     destroy();old.dispose();
   };
-  const complete=()=>{
+  const complete=(animated=false)=>{
     if(finished||completed)return;
     completed=true;
     if(!began)onStart();
-    done();
+    done(animated);
   };
   function startWhenReady(now:number){
     if(finished||!engine)return;
@@ -124,7 +124,7 @@ export function startStPageFlip(surface:HTMLElement,forward:boolean,old:Outgoing
       engine.loadFromHTML(pages);
       if(engine.getBoundsRect().pageWidth!==width||
         engine.getOrientation()!==(count===2?'landscape':'portrait'))throw Error('Unexpected StPageFlip layout');
-      engine.on('flip',()=>queueMicrotask(complete));
+      engine.on('flip',()=>queueMicrotask(()=>complete(true)));
       // The upstream animation timestamp is set by its first frame.
       frame=requestAnimationFrame(startWhenReady);
     }catch{complete();}

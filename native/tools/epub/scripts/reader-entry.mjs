@@ -3,6 +3,8 @@ import DOMPurify from 'dompurify';
 import { makeBook } from 'foliate-js/view.js';
 import { captureEpubOutgoing } from './epub-outgoing-slide.ts';
 import { preloadStPageFlip,startStPageFlip } from './st-page-flip.ts';
+import {startSmoothPaperTurn} from './smooth-paper-turn.ts';
+import {createPaperTurnProbe} from './paper-turn-probe.mjs';
 import { createEpubSwipe } from './epub-reading.ts';
 import { nativeRustle } from './native-rustle.mjs';
 import { shouldTurn } from './turn-intent.mjs';
@@ -60,7 +62,9 @@ const zoomed=()=> (window.visualViewport?.scale??1)>1.025;
 const usable=()=>ready&&!reduced()&&!document.hidden&&!zoomed();
 const rustle=nativeRustle(()=>usable()&&config.pageTurnSound!==false);
 const turnSources=new WeakSet();
-function stopTurn(sound=true){if(sound)rustle.stop();const active=turnEffect;turnEffect=null;active?.dispose();}
+let hostedPaperProbe=false;
+const paperTurnProbe=createPaperTurnProbe(emit);
+function stopTurn(sound=true){if(hostedPaperProbe)paperTurnProbe.cancel();if(sound)rustle.stop();const active=turnEffect;turnEffect=null;active?.dispose();}
 function clearWarm(){clearTimeout(warmTimer);warmTimer=0;warm?.page.dispose();warm=null;}
 function warmKey(){
  const r=content.getBoundingClientRect(),p=lastPosition??{};
@@ -83,8 +87,11 @@ function commitTurnSound(){
 function showTurn(direction,old){
  if(!usable()){old?.dispose();return;}
  stopTurn();
- const effect=startStPageFlip(content,direction==='next',old,commitTurnSound,()=>{
-   if(turnEffect===effect){stopTurn(false);scheduleWarm();}
+ const start=config.paperTurnStyle==='paper-smooth'?startSmoothPaperTurn:startStPageFlip;
+ const effect=start(content,direction==='next',old,()=>{
+   commitTurnSound();if(hostedPaperProbe)paperTurnProbe.start(effect?.root);
+ },completed=>{
+   if(turnEffect===effect){if(hostedPaperProbe)paperTurnProbe.end(effect.root,completed);stopTurn(false);scheduleWarm();}
  });
  if(effect)turnEffect=effect;else{old?.dispose();commitTurnSound();}
 }
@@ -227,13 +234,16 @@ const bound=(v,lo,hi,f)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Mat
 const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${(v&0xFFFFFF).toString(16).padStart(6,'0')}`:null;
 const markRenderer=createMarkRenderer(()=>view,()=>({paper:rgba(config.background),ink:rgba(config.foreground)}));
 function theme(raw){
-  const beforeReduced=reduced(),beforeSound=config.pageTurnSound;
+  const beforeReduced=reduced(),beforeSound=config.pageTurnSound, beforePaper=config.paperTurnStyle==='paper-smooth';
   config=raw&&typeof raw==='object'?raw:{};
   const key=JSON.stringify(['background','foreground','selection','fontFamily','derivedPdfDefault','autoWideRead','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
   const changed=visualKey!==key||themeAppliedView!==view;
   if(config.pageTurnSound===false&&beforeSound!==false)rustle.stop();
   if(reduced()){stopTurn();clearWarm();}
-  else if(beforeReduced){preloadStPageFlip();scheduleWarm();}
+  else if(beforeReduced||beforePaper!==(config.paperTurnStyle==='paper-smooth')){
+    if(beforePaper!==(config.paperTurnStyle==='paper-smooth')){stopTurn();clearWarm();}
+    preloadStPageFlip();scheduleWarm();
+  }
   if(!changed)return true;
   visualKey=key;themeAppliedView=view;positionIntent.clearGesture();stopTurn();clearWarm();
   const background=rgba(config.background)||'#fffef9', foreground=rgba(config.foreground)||'#202927', selection=rgba(config.selection)||'#e5c97f';
@@ -269,7 +279,7 @@ function theme(raw){
 function close(){
   clearTimeout(hybridProbeTimer);lastHybridProbe='';hostedHybridProbe=false;
   markTxn=null;revealing=false;markRenderer.close();
-  ready=false;clearNavigation();cancelPreview();swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
+  ready=false;clearNavigation();cancelPreview();swipe.reset();stopTurn();hostedPaperProbe=false;clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
   selectionBridge.close();
   try{view?.close();}catch{}
   try{book?.destroy?.();}catch{}
@@ -532,6 +542,22 @@ function scheduleNavigationPaint(active){
    // Use the same real Foliate relocation's spine index, not whichever
    // adjacent preloaded/visible chapter happens to contain our phrase.
    const section=lastNavSection;
+   if(hostedPaperProbe){
+     // Exact authored multi-spread notebook fixture only. The native host
+     // independently verifies its raw SHA/size before enabling this flag.
+     const visible=section!==null&&[
+       'The small luminous window faces the garden',
+       'Across the path the old wooden fence',
+       'Each observation becomes a new page',
+       'changing color of the morning sky',
+       'bright patches move across the grass',
+     ].some(phrase=>fixtureTextVisible(phrase,section));
+     if(visible&&cfi){
+       const key='paper|'+section+'|'+cfi;
+       if(key!==lastNavPaint){lastNavPaint=key;emit('fixturePaperPaint',{cfi});}
+     }else navPaintTimer=setTimeout(()=>requestAnimationFrame(probe),100);
+     return;
+   }
    const phrase=section===0?'the windowsill was serene':section===1?'A luminous white lamp lit the table':null;
    const chapter=phrase&&fixtureTextVisible(phrase,section)?section+1:0;
    if(chapter&&cfi){
@@ -723,7 +749,7 @@ window.lumaEpub=Object.freeze({
       hostedV6Probe=appearance?.hostedV6Fixture===true&&sourcePages.total===31&&[30,31].includes(sourcePages.ready);
       hostedHybridProbe=appearance?.hostedHybridFixture===true&&sourcePages.total===5&&sourcePages.ready===5;
     }
-    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;hostedNavigationProbe=navigationSmoke===true;bindCspTrace(document);trace('begin-accepted');theme(appearance);return true;
+    started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;hostedNavigationProbe=navigationSmoke===true;hostedPaperProbe=hostedNavigationProbe&&appearance?.hostedPaperFixture===true;bindCspTrace(document);trace('begin-accepted');theme(appearance);return true;
   },
   append(payload){
     if(!started||opening||ready||typeof payload!=='string'||payload.length>512*1024)return false;

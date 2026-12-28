@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'paper_turn_style.dart';
+
 /// Shared native appearance. Nullable advanced values preserve book CSS defaults.
 class ReaderAppearance {
   final String theme, fontFamily, alignment;
@@ -8,6 +10,8 @@ class ReaderAppearance {
   final Color background, foreground, selection, highlight, customHighlight;
   final Color? primary;
   final bool originalPdf, pageTurnSound;
+  // Render-only. Never serialized into synchronized appearance.
+  final PaperTurnStyle paperTurnStyle;
   double get contentWidth => measure * fontSize * .55;
   const ReaderAppearance({
     this.theme = 'light',
@@ -29,7 +33,31 @@ class ReaderAppearance {
     this.customHighlight = const Color(0xffd8b6ee),
     this.originalPdf = true,
     this.pageTurnSound = true,
+    this.paperTurnStyle = PaperTurnStyle.classic,
   });
+  ReaderAppearance forPaperTurn(PaperTurnStyle style) => ReaderAppearance(
+    theme: theme,
+    fontFamily: fontFamily,
+    alignment: alignment,
+    fontSize: fontSize,
+    lineHeight: lineHeight,
+    measure: measure,
+    margin: margin,
+    letterSpacing: letterSpacing,
+    wordSpacing: wordSpacing,
+    paragraphSpacing: paragraphSpacing,
+    pdfZoom: pdfZoom,
+    background: background,
+    foreground: foreground,
+    primary: primary,
+    selection: selection,
+    highlight: highlight,
+    customHighlight: customHighlight,
+    originalPdf: originalPdf,
+    pageTurnSound: pageTurnSound,
+    paperTurnStyle: style,
+  );
+
   Map<String, dynamic> toJson() => {
     'theme': theme,
     'fontFamily': fontFamily,

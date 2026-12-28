@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../core/book.dart';
+import 'hosted_paper_reader_probe.dart';
 
 const _syntheticRaw =
     '80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff';
@@ -45,6 +46,14 @@ bool _allowedHybrid(String key, NativeBook book, bool Function() current) =>
     book.id == _hybridRaw &&
     book.bytes == 161869 &&
     _hybridReadKeys.contains(key) &&
+    current();
+
+bool _allowedPaper(String key, NativeBook book, bool Function() current) =>
+    HostedPaperReaderProbe.allowedBook(book) &&
+    const {
+      'luma-appearance-quick', 'luma-paper-turn-classic',
+      'luma-paper-turn-smooth', 'luma-reader-next', 'luma-reader-previous',
+    }.contains(key) &&
     current();
 
 bool _allowed(String key, NativeBook book, bool Function() current) =>
@@ -128,7 +137,9 @@ Future<bool> tapHostedReaderNavigation(
   final hybrid = _allowedHybrid(key, book, current) &&
       _hybridTapKeys.contains(key) && sliderFraction == null &&
       onPointerUp == null;
-  if (!hybrid && (!_allowed(key, book, current) ||
+  final paper = _allowedPaper(key, book, current) &&
+      sliderFraction == null && onPointerUp == null;
+  if (!hybrid && !paper && (!_allowed(key, book, current) ||
       (sliderFraction != null &&
           (key != 'luma-page-preview-slider' ||
               !sliderFraction.isFinite ||

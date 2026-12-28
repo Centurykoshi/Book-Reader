@@ -1,5 +1,5 @@
 # Isolated native dual-edition correction. No deployment, Android build or user content.
-name: Luma native Windows inline dictionary and highlight proof
+name: Luma native Windows optional smooth paper and reader proof
 on:
   push:
     branches: [native/windows-reader-controls-20261228]
@@ -18,20 +18,21 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 10
+          fetch-depth: 11
       - name: Verify exact isolated source ancestry
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = b34cc45ee8fed925927271b17a120a8d7cf5fc57
-          test "$(git rev-parse HEAD^^)" = 0409d350d591490bc5ec06e3cce381c7dc53b7a1
-          test "$(git rev-parse HEAD^^^)" = 8b49c7987158128370928e0fb1a2d215c2214b14
-          test "$(git rev-parse HEAD^^^^)" = 95d6277933bfc05365a44d318aded2230c7705f7
-          test "$(git rev-parse HEAD^^^^^)" = c3039337933876655a25137e1eab91518254e843
-          test "$(git rev-parse HEAD^^^^^^)" = a41801556f0f116d80f4df81cdce5da011883108
-          test "$(git rev-parse HEAD^^^^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^^^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
+          test "$(git rev-parse HEAD^)" = 6f23065a29f36d56d308bc232726399312e4d9b0
+          test "$(git rev-parse HEAD^^)" = b34cc45ee8fed925927271b17a120a8d7cf5fc57
+          test "$(git rev-parse HEAD^^^)" = 0409d350d591490bc5ec06e3cce381c7dc53b7a1
+          test "$(git rev-parse HEAD^^^^)" = 8b49c7987158128370928e0fb1a2d215c2214b14
+          test "$(git rev-parse HEAD^^^^^)" = 95d6277933bfc05365a44d318aded2230c7705f7
+          test "$(git rev-parse HEAD^^^^^^)" = c3039337933876655a25137e1eab91518254e843
+          test "$(git rev-parse HEAD^^^^^^^)" = a41801556f0f116d80f4df81cdce5da011883108
+          test "$(git rev-parse HEAD^^^^^^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
+          test "$(git rev-parse HEAD^^^^^^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
+          test "$(git rev-parse HEAD^^^^^^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
       - name: Rebuild combined reader from locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -44,6 +45,15 @@ jobs:
             native/assets/epub/reader.html
             native/assets/epub/build-receipt.json
           retention-days: 1
+      - name: Actual packaged reader optional paper regression (offline synthetic)
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/luma-owned-paper-fixture.epub"
+          python3 native/tools/epub/tests/create-paper-fixture.py "$fixture"
+          test "$(wc -c < "$fixture")" -eq 49904
+          echo "fa04cd2114ce18af17e7d8741ee9d32d6914cc6176abfb0052a2b20abf0decee  $fixture" | sha256sum -c -
+          LUMA_CHROMIUM=/usr/bin/google-chrome node native/tools/epub/tests/paper-turn-style-ready.mjs "$fixture"
       - name: Generate exact packaged offline conversion assets
         working-directory: native/tools/pdf_conversion_v6
         run: |
@@ -93,7 +103,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 10
+          fetch-depth: 11
       - name: Fetch exact version-pinned Flutter SDK
         shell: pwsh
         run: |
@@ -137,7 +147,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dart test/native_v6_portable_sync_smoke.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart test/native_windows_reader_keyboard_test.dart test/native_epub_selection_geometry_test.dart test/native_reader_wide_selection_test.dart test/native_inline_lookup_test.dart
+          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart test/native_windows_reader_keyboard_test.dart test/native_epub_selection_geometry_test.dart test/native_reader_wide_selection_test.dart test/native_inline_lookup_test.dart test/native_paper_turn_appearance_test.dart test/paper_turn_style_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true test/native_pdf_hybrid_policy_test.dart test/native_pdf_hybrid_bridge_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -260,6 +270,67 @@ jobs:
             native/dist/windows/Luma-Windows-Keyboard-Actual-Right.png
             native/dist/windows/Luma-Windows-Keyboard-Actual-Left.png
             native/dist/windows/Luma-Windows-Keyboard-Actual-Proof.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  windows-smooth:
+    needs: windows-v6
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-reader-controls-20261228' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Retrieve exact verified same-binary Windows package only (no rebuild)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: Luma-Windows-Dual-Edition-Build-Unreleased
+          path: native/dist/windows
+      - name: Actual Classic and optional Smooth native paper frame proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip='native/dist/windows/Luma-Book-Reader-Windows-x64.zip'
+          $receipt=(Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()
+          $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($receipt -cne "$hash  Luma-Book-Reader-Windows-x64.zip") { throw 'Exact dual package checksum mismatch' }
+          $fixture=Join-Path $env:RUNNER_TEMP 'luma-owned-paper-fixture.epub'
+          python ./native/tools/epub/tests/create-paper-fixture.py $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Item -LiteralPath $fixture).Length -ne 49904 -or (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'fa04cd2114ce18af17e7d8741ee9d32d6914cc6176abfb0052a2b20abf0decee') { throw 'Synthetic paper fixture mismatch' }
+          & ./native/platform/windows/smoke_reader_paper.ps1 -BundleZip $zip -Fixture $fixture
+          foreach ($name in @('Luma-Windows-Smooth-Actual-Proof.json','Luma-Windows-Smooth-Actual-Mid-Right.png','Luma-Windows-Smooth-Actual-Mid-Left.png')) {
+            $file=Join-Path 'native/dist/windows' $name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual smooth paper proof: $name" }
+          }
+          $paper=Get-Content -LiteralPath 'native/dist/windows/Luma-Windows-Smooth-Actual-Proof.json' -Raw | ConvertFrom-Json
+          foreach ($field in @('classicDefault','smoothChosenByVisibleUi','smoothReopenExactCfi','classicRestoredByVisibleUi','bothDirectionsPaintedAndSaved','osSyntheticKeyInputAll')) {
+            if ($paper.$field -isnot [bool] -or !$paper.$field) { throw "Missing actual paper proof: $field" }
+          }
+          if ($paper.physicalHumanKeyboardVerified -ne $false -or $paper.platformCompositorFpsVerified -ne $false -or @($paper.classicTiming).Count -ne 2 -or @($paper.smoothTiming).Count -ne 2 -or @($paper.visualTurns).Count -ne 2) { throw 'Paper measurement scope mismatch' }
+      - name: Preserve only scoped synthetic paper host failure evidence
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Luma-Windows-Smooth-Host-Failure-Diagnostics
+          path: |
+            native/dist/windows/Luma-Windows-Smooth-Actual-Proof.json
+            native/dist/windows/Luma-Windows-Smooth-Actual-Mid-Right.png
+            native/dist/windows/Luma-Windows-Smooth-Actual-Mid-Left.png
+          if-no-files-found: ignore
+          retention-days: 1
+          compression-level: 0
+      - name: Upload only actual synthetic paper screenshots and receipt
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Luma-Windows-Smooth-Actual-Proof
+          path: |
+            native/dist/windows/Luma-Windows-Smooth-Actual-Proof.json
+            native/dist/windows/Luma-Windows-Smooth-Actual-Mid-Right.png
+            native/dist/windows/Luma-Windows-Smooth-Actual-Mid-Left.png
           if-no-files-found: error
           retention-days: 1
           compression-level: 0

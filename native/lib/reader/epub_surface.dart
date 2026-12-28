@@ -13,9 +13,11 @@ import '../core/appearance.dart';
 import '../core/book.dart';
 import '../core/pdf_progressive_edition.dart';
 import '../core/reader_session.dart';
+import '../core/paper_turn_style.dart';
 import '../marks/local_marks.dart';
 import '../platform/hosted_hybrid_reader_probe.dart';
 import '../platform/hosted_reader_keyboard_probe.dart';
+import '../platform/hosted_paper_reader_probe.dart';
 import '../ui/luma_ui_contract.dart';
 import 'epub_viewport.dart';
 
@@ -434,6 +436,7 @@ class _EpubContentState extends State<_EpubContent>
       'e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443';
   String? _navPhase;
   HostedReaderKeyboardProbe? _hostedKeys;
+  HostedPaperReaderProbe? _hostedPaper;
   File? _navReceipt;
   int _navCount = 0;
   bool _v6SmokeFixture = false, _hybridSmokeFixture = false;
@@ -938,6 +941,7 @@ class _EpubContentState extends State<_EpubContent>
         _ready = true;
         widget.session.setError(null);
         widget.session.attach(this);
+        _hostedPaper?.ready();
         final marks = widget.session.marks;
         _marksPaintSupported = e['markPaint'] == true;
         if (_marksAllowed && marks != null && marks.isActive) {
@@ -989,6 +993,9 @@ class _EpubContentState extends State<_EpubContent>
         _observedPosition = position;
         final publisher = e['publisherPage'];
         _publisherPage = publisher is String && publisher.length <= 160 ? publisher : null;
+        if (cfi.isNotEmpty && e['userMoved'] is bool && _hostedPaper?.active == true) {
+          _hostedPaper?.log({'stage':'position','cfiSha256':_navCfiDigest(cfi),'moved':e['userMoved'] == true});
+        }
         if (_navPhase != null && cfi.isNotEmpty && e['userMoved'] is bool) {
           _recordNav({
             'stage': 'position',
@@ -1078,6 +1085,36 @@ class _EpubContentState extends State<_EpubContent>
             'cfiSha256': _navCfiDigest(cfi),
           });
           _hostedKeys?.painted(chapter, cfi);
+        }
+        break;
+      case 'fixturePaperPaint':
+        final cfi = _safeCfi(e['cfi']);
+        if (_ready && _hostedPaper?.active == true && cfi.isNotEmpty) {
+          _hostedPaper?.log({'stage':'paint','cfiSha256':_navCfiDigest(cfi)});
+        }
+        break;
+      case 'fixturePaperTurnStart':
+        final engine = e['engine'], started = e['startedAtMs'];
+        if (_ready && _hostedPaper?.active == true &&
+            (engine == 'stpageflip' || engine == 'luma-lite-paper') &&
+            started is num && started.isFinite &&
+            (started - DateTime.now().millisecondsSinceEpoch).abs() < 30000) {
+          _hostedPaper?.log({'stage':'animation-start','engine':engine as String,'startedAtMs':started.toInt()});
+        }
+        break;
+      case 'fixturePaperTurnEnd':
+        final engine = e['engine'];
+        final elapsed = e['elapsedMs'], frames = e['movingFrames'];
+        final median = e['medianGapMs'], p95 = e['p95GapMs'], maxGap = e['maxGapMs'];
+        bool safe(Object? n, num limit) => n is num && n.isFinite && n >= 0 && n <= limit;
+        if (_ready && _hostedPaper?.active == true &&
+            (engine == 'stpageflip' || engine == 'luma-lite-paper') &&
+            safe(elapsed, 10000) && safe(frames, 1000) && safe(median, 10000) &&
+            safe(p95, 10000) && safe(maxGap, 10000) && e['completedAnimation'] is bool) {
+          _hostedPaper?.log({'stage':'animation-end','engine':engine as String,
+            'elapsedMs':elapsed as num,'movingFrames':frames as num,
+            'medianGapMs':median as num,'p95GapMs':p95 as num,'maxGapMs':maxGap as num,
+            'completedAnimation':e['completedAnimation'] == true});
         }
         break;
       case 'fixtureTurnSound':
@@ -1199,6 +1236,13 @@ class _EpubContentState extends State<_EpubContent>
       _trace('book-identity-accepted');
       _smokeFixture = await _hostedFixtureGate;
       await _prepareNavigationFixture(source);
+      if (source == null) {
+        _hostedPaper = await HostedPaperReaderProbe.prepare(
+          widget.session, widget.book,
+          () => mounted && !_failed && (!_ready || widget.session.isNavigationCurrent(this)),
+          () => widget.appearance.paperTurnStyle,
+        );
+      }
       _v6SmokeFixture = await _isHostedV6Fixture(source);
       _hybridSmokeFixture = await _isHostedHybridFixture(source);
       if (!mounted || _failed) return;
@@ -1206,7 +1250,7 @@ class _EpubContentState extends State<_EpubContent>
         source:
             'window.lumaEpub.begin(${jsonEncode(_token)},$length,'
             '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
-            '${jsonEncode(_appearancePayload())},$_smokeFixture,${_navPhase != null},'
+            '${jsonEncode(_appearancePayload())},$_smokeFixture,${_navPhase != null || _hostedPaper != null},'
             '${jsonEncode(source?.sourceAnchored == true ? {'ready': source!.sourcePagesReady, 'total': source.sourcePagesTotal} : null)})',
       );
       if (!_trueResult(began)) {
@@ -1316,10 +1360,14 @@ class _EpubContentState extends State<_EpubContent>
   Map<String, dynamic> _appearancePayload() => {
     ...widget.appearance.toJson(),
     'reduceMotion': _reduceMotion,
+    'paperTurnStyle': Platform.isWindows &&
+        widget.appearance.paperTurnStyle == PaperTurnStyle.smooth
+        ? 'paper-smooth' : 'classic',
     'derivedPdfDefault': widget.derivedSource != null,
     'autoWideRead': widget.wideDefaultLayout,
     'hostedV6Fixture': _v6SmokeFixture,
     'hostedHybridFixture': _hybridSmokeFixture,
+    'hostedPaperFixture': _hostedPaper?.active == true,
   };
   void _sendTheme() {
     final c = _controller;
@@ -1352,7 +1400,8 @@ class _EpubContentState extends State<_EpubContent>
       widget.session.marks?.reveal = _revealMark;
       _paintMarks();
     }
-    if (oldWidget.wideDefaultLayout != widget.wideDefaultLayout ||
+    if (oldWidget.appearance.paperTurnStyle != widget.appearance.paperTurnStyle ||
+        oldWidget.wideDefaultLayout != widget.wideDefaultLayout ||
         jsonEncode(oldWidget.appearance.toJson()) !=
             jsonEncode(widget.appearance.toJson()))
       _sendTheme();
