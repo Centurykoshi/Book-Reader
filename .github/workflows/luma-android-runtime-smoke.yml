@@ -53,14 +53,20 @@ jobs:
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
             sudo udevadm control --reload-rules || true
             sudo udevadm trigger --name-match=kvm || true
+            # Disposable GitHub-hosted job only; exact same 0666 permission as documented udev rule.
+            sudo chmod a+rw /dev/kvm
             if test -r /dev/kvm && test -w /dev/kvm; then echo "KVM accessible"; else echo "KVM not accessible"; fi
           else
             echo "No KVM character device on this hosted runner"
             if grep -m1 -qE '(^| )(vmx|svm)( |$)' /proc/cpuinfo; then echo "Virtualization CPU flag present"; else echo "Virtualization CPU flag absent"; fi
           fi
-          command -v sdkmanager || { echo "No official sdkmanager"; exit 1; }
-          sdkmanager --install "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
-          printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          cmd="$android_sdk/cmdline-tools/latest/bin"
+          test -x "$cmd/sdkmanager" && test -x "$cmd/avdmanager" || { echo "Missing installed Android command line tools"; exit 1; }
+          echo "Official Android SDK tools located"
+          "$cmd/sdkmanager" --sdk_root="$android_sdk" --install "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64"
+          printf '%s\n' "ANDROID_HOME=$android_sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$cmd" "$android_sdk/emulator" "$android_sdk/platform-tools" >> "$GITHUB_PATH"
           if ! command -v tesseract >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install --no-install-recommends -y tesseract-ocr
