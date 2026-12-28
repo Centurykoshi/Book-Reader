@@ -22,6 +22,7 @@ Future<void> main(List<String> arguments) async {
   final base = await getApplicationSupportDirectory();
   final controller = NativeReaderController(
     Directory(p.join(base.path, 'luma-native-v1')),
+    enableAccount: !const bool.fromEnvironment('LUMA_OFFLINE_PREVIEW'),
   );
   runApp(LumaNativeApp(controller: controller));
   unawaited(
@@ -50,7 +51,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
   void _foreground(bool active) {
     _poll?.cancel();
     _poll = null;
-    if (active) {
+    if (active && widget.controller.enableAccount) {
       widget.controller.account.wake();
       _poll = Timer.periodic(
         const Duration(seconds: 90),
@@ -150,10 +151,10 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             setHighlight: c.setHighlight,
             setPdfMode: c.setPdfMode,
             retry: c.initialize,
-            signIn: () => unawaited(c.account.signIn()),
+            signIn: !c.enableAccount ? null : () => unawaited(c.account.signIn()),
             signOut: () => unawaited(c.account.signOut()),
             retrySync: () => unawaited(c.account.retry()),
-            account: () => showDialog<void>(
+            account: !c.enableAccount ? null : () => showDialog<void>(
               context: navigator.currentContext!,
               builder: (_) => AlertDialog(
                 title: const Text('Account'),

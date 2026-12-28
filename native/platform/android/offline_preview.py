@@ -11,7 +11,7 @@ from verify_test_apk import verify
 
 A = '{http://schemas.android.com/apk/res/android}'
 ET.register_namespace('android', A[1:-1])
-PREVIEW_ID = 'com.centurykoshi.lumareader.offlineintegration20261228'
+PREVIEW_ID = 'com.centurykoshi.lumareader.offlineverified20261228'
 OLD_ID = 'com.centurykoshi.lumareader.syncpreview'
 LABEL = 'Luma Book Reader Offline Test'
 ACTIVITY = 'com.centurykoshi.lumareader.MainActivity'
