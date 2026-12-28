@@ -1,5 +1,4 @@
 import {progressiveImports,isBuilding,cancelBuild,buildLock} from './progressive-import';
-import {importPreview} from './import-preview';
 import {setupBackup} from './backup';
 import {createShelfSync,epubShelfSource,pdfShelfSource,adoptShelfLocation,shelfLocation} from './shelf-sync';
 import type {ShelfRecord,ShelfSource} from './shelf-model';
@@ -965,7 +964,7 @@ async function keepOriginal(book:Book,file:File){
 async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord){
   const job:PdfImportWork={controller:new AbortController(),saving:false};
   const signal=job.controller.signal;
-  let success=false,loading=false,preview:ReturnType<typeof importPreview>|undefined;
+  let success=false,loading=false;
   // Source identity/choice is read-only. A slow digest remains cancellable
   // without closing the current book or grabbing a lock around the dialog.
   const checking=window.setTimeout(()=>{
@@ -1016,9 +1015,9 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       }
       const stem=(remote?.name??file.name).replace(/\.pdf$/i,'');
       const name=plan.improved?stem+' (Improved).epub':stem+'.epub';
-      let readingFile:File,conversionIssue='',skipSections=false;
+      let skipSections=false,completed=0;
       const showSection=async(book:Book,data:Blob)=>{
-        if(handedOff||book.build&&(preview?.page??1)>book.build.ready)return;
+        if(handedOff)return;
         const part=new File([data],name,{type:'application/epub+zip'});
         const opened=await open(book,part,true,undefined,job);
         if(!opened)throw Error('Could not open the first reading section.');
@@ -1027,7 +1026,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       };
       const publish=async(data:Blob,ready:number,total:number)=>{
         assertConverting(signal);
-        if(skipSections)return;
+        if(skipSections||ready<Math.min(30,total))return;
         if(draft){await sections.advance(draft,data,signal,ready);await showSection(draft,data);return;}
         const part=new File([data],name,{type:'application/epub+zip'});
         await validate(part,'epub');
@@ -1049,44 +1048,33 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
         }
         draft=book;originals.add(id);rememberStoredBook(book);
         untrack=sections.track(book,job.controller);
-        job.saving=false;$('pdf-import-cancel').hidden=false;
         await showSection(book,part);
       };
-      try{
-        const converted=await makeImportedBook(file,plan.id,signal,(page,total,phase)=>{
-          if(signal.aborted)return;
-          if(phase==='Converted'){
-            if(draft)sections.progress(draft,page);
-            else preview?.progress(page);
-            return;
-          }
-          if(handedOff)return;
-          $('pdf-import-label').textContent=phase==='Finishing'?'Building EPUB…':
-            (phase==='Recognizing'?'Reading scanned text':phase==='Preserving'?'Preparing images':'Reading PDF')+' · page '+page+' of '+total;
-        },doc=>{if(!signal.aborted)preview=importPreview(doc,$('pdf-import-loading'),signal);},publish);
-        if(draft){
-          await sections.advance(draft,converted,signal);
-          await showSection(draft,converted);
-          return {opened:true,duplicate:false};
+      const converted=await makeImportedBook(file,plan.id,signal,(page,total,phase)=>{
+        if(signal.aborted)return;
+        if(phase==='Converted'){
+          completed=page;
+          if(draft)sections.progress(draft,page);
         }
-        readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
-        await whileConverting(signal,()=>validate(readingFile,'epub'));
-      }catch(error){
-        if(draft)throw error;
-        // The source passed PDF validation. Let the native viewer verify it
-        // before saving. Never substitute an original for a requested upgrade.
-        assertConverting(signal);
-        if(plan.improved)throw error;
-        conversionIssue=shortError(error).replace(/ No book was added\.$/,'').slice(0,150);
-        readingFile=file;
+        if(handedOff)return;
+        const goal=skipSections?total:Math.min(30,total);
+        $('pdf-import-label').textContent=completed>=goal||phase==='Finishing'
+          ?'Building EPUB…'
+          :'Preparing EPUB · '+completed+' of '+goal+' pages ready';
+      },publish);
+      if(draft){
+        await sections.advance(draft,converted,signal);
+        return {opened:true,duplicate:false};
       }
-      const original=readingFile===file;
-      const item:Book={id:plan.id,name:readingFile.name,ext:original?'pdf':'epub',size:readingFile.size,
-        added:Date.now(),opened:0,pdfSourceKey:id,pdfConversionRevision:original?undefined:pdfConversionRevision,
+      // A short book (or a device without space for a checkpoint) opens
+      // only after the full EPUB is validated. Never mount the source PDF.
+      const readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
+      await whileConverting(signal,()=>validate(readingFile,'epub'));
+      const item:Book={id:plan.id,name:readingFile.name,ext:'epub',size:readingFile.size,
+        added:Date.now(),opened:0,pdfSourceKey:id,pdfConversionRevision,
         pdfOriginalLibraryId:plan.legacySourceId};
       if(source&&!plan.improved){item.shelfSource=source;adoptShelfLocation(item,remote,true);}
       const opened=await open(item,readingFile,false,undefined,job);
-      if(opened&&original&&persisted)flash('Opened the original PDF. EPUB conversion failed. '+conversionIssue);
       return {opened,duplicate:false};
     };
     const run=()=>whileConverting(signal,work);
@@ -1106,13 +1094,10 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
   }finally{
     clearTimeout(checking);pdfChoice.hide();
     if(loading){
-      const lastPage=preview?.page??1;
-      preview?.close();
       pdfImport=undefined;delete app.dataset.pdfLoading;$('library').inert=false;$('pdf-import-loading').hidden=true;
       if(success){
         if(temporaryEpub)showTemporaryEpub();
         content.focus({preventScroll:true});
-        if(lastPage>1&&view?.gotoSourcePage)request({sourcePage:Math.min(lastPage,mountedPart?.ready??lastPage)});
       }
       else{clearReader();$('import').focus({preventScroll:true});}
     }

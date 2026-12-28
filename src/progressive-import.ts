@@ -52,7 +52,7 @@ export function progressiveImports(changed:(book:Book)=>void){
       await validate(new File([partial],row.name,{type:'application/epub+zip'}),'epub');
       const {makeImportedBook}=await import('./pdf-book-import');
       const final=await makeImportedBook(file,book.id,signal,
-        (n,_total,phase)=>{if(phase==='Converted')progress(book,n);},undefined,
+        (n,_total,phase)=>{if(phase==='Converted')progress(book,n);},
         (part,n)=>advance(book,part,signal,n),{file:partial,ready:row.build.ready,total:row.build.total});
       await advance(book,final,signal);
     };

@@ -19,7 +19,7 @@ export const pause=(signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
   const h=w.requestIdleCallback?w.requestIdleCallback(end,{timeout:150}):setTimeout(end,18);
   signal.addEventListener('abort',cancel,{once:true});
 });
-export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,preview?:(doc:import('pdfjs-dist').PDFDocumentProxy)=>void,publish?:PublishSection,resume?:SavedSection){
+export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,publish?:PublishSection,resume?:SavedSection){
   await pause(signal);
   const [lib,{default:url}]=await whileConverting(signal,()=>Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]));
   assertConverting(signal);lib.GlobalWorkerOptions.workerSrc=url;
@@ -49,7 +49,6 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     const permission=await whileConverting(signal,()=>doc.getPermissions());
     if(permission&&!permission.includes(lib.PermissionFlag.COPY))throw new OriginalOnly('The PDF does not allow text copying. The original is available.');
     if(total>8000)throw new OriginalOnly('This book exceeds the local conversion budget. The original is available.');
-    preview?.(doc);
     const meta=await whileConverting(signal,()=>doc.getMetadata().catch(()=>null));
     const info=(meta?.info??{}) as {Title?:string;Author?:string};
     const tag=(s:string)=>{const v=meta?.metadata?.get(s);return typeof v==='string'?v:Array.isArray(v)?v[0]:undefined;};
