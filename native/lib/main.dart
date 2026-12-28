@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'core/application_controller.dart';
+import 'platform/native_window_chrome.dart';
 import 'marks/mark_controls.dart';
 import 'core/book.dart';
 import 'core/vocabulary.dart';
@@ -41,10 +42,20 @@ class _LumaNativeAppState extends State<LumaNativeApp>
     with WidgetsBindingObserver {
   final navigator = GlobalKey<NavigatorState>();
   Timer? _poll;
+  final _windowChrome = NativeWindowChrome();
+  void _applyWindowChrome() {
+    if (Platform.isWindows && widget.controller.appearanceReady) {
+      unawaited(_windowChrome.apply(widget.controller.visual));
+    }
+  }
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (Platform.isWindows) {
+      widget.controller.addListener(_applyWindowChrome);
+      _applyWindowChrome();
+    }
     _foreground(true);
   }
 
@@ -67,6 +78,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
   void dispose() {
     _poll?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    if (Platform.isWindows) widget.controller.removeListener(_applyWindowChrome);
     widget.controller.dispose();
     super.dispose();
   }

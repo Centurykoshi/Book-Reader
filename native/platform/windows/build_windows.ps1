@@ -60,6 +60,8 @@ try {
     }
     $python = (Get-Command 'python' -ErrorAction Stop).Source
     Invoke-Checked $python @("$PSScriptRoot/auth/install_auth_runner.py", "$root/windows")
+    Invoke-Checked $python @("$PSScriptRoot/chrome/install_window_chrome.py", "$root/windows")
+    Invoke-Checked $python @('-B','-m','unittest','discover','-s',"$PSScriptRoot/chrome",'-p','test_install_window_chrome.py')
     Invoke-Checked $python @('-B','-m','unittest','discover','-s',"$PSScriptRoot/auth",'-p','test_install_auth.py')
     $pub = @('pub','get')
     if (!$ResolveDependencies) { $pub += '--enforce-lockfile' }

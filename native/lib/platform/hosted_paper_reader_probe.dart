@@ -45,7 +45,7 @@ class HostedPaperReaderProbe {
     if (!allowedBook(book) || !allowedBook(session.book) || !_guest(session) || !current()) return null;
     try {
       final phase = Platform.environment['LUMA_NATIVE_PAPER_PHASE'];
-      if (phase != 'first' && phase != 'reopen') return null;
+      if (!const {'first','reopen','chrome','chrome-reopen'}.contains(phase)) return null;
       final raw = File(book.localPath);
       if (!raw.uri.path.endsWith('/books/$rawId.epub') ||
           await raw.length() != rawBytes ||
@@ -78,9 +78,12 @@ class HostedPaperReaderProbe {
 
   Future<void> _watch() async {
     final phase = Platform.environment['LUMA_NATIVE_PAPER_PHASE'];
-    final commands = phase == 'first'
-        ? const ['right', 'left', 'smooth', 'right', 'left', 'right', 'left']
-        : const ['right', 'left', 'classic', 'right', 'left'];
+    final commands = switch (phase) {
+      'first' => const ['right', 'left', 'smooth', 'right', 'left', 'right', 'left'],
+      'reopen' => const ['right', 'left', 'classic', 'right', 'left'],
+      'chrome' => const ['dark', 'light', 'close'],
+      _ => const <String>[],
+    };
     for (var i = 0; i < commands.length && active; i++) {
       final command = commands[i];
       final file = File('${receipt.path}.${i+1}.flag');
@@ -123,7 +126,17 @@ class HostedPaperReaderProbe {
         for (var wait = 0; wait < 40 && active && style().name != command; wait++) {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
-        ok = ok && active && style().name == command;
+        ok = ok && active && style().name == command &&
+            await tap('luma-appearance-quick-close');
+      } else if (phase == 'chrome') {
+        if (command == 'dark') {
+          ok = await tap('luma-appearance-quick') && await tap('luma-appearance-theme-dark');
+        } else if (command == 'light') {
+          // The live Quick Appearance popup stays open after the first preset.
+          ok = await tap('luma-appearance-theme-light');
+        } else if (command == 'close') {
+          ok = await tap('luma-appearance-quick-close');
+        }
       } else {
         ok = await tap(command == 'right' ? 'luma-reader-next' : 'luma-reader-previous');
       }

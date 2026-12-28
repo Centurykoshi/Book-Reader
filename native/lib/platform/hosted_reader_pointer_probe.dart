@@ -51,7 +51,9 @@ bool _allowedHybrid(String key, NativeBook book, bool Function() current) =>
 bool _allowedPaper(String key, NativeBook book, bool Function() current) =>
     HostedPaperReaderProbe.allowedBook(book) &&
     const {
-      'luma-appearance-quick', 'luma-paper-turn-classic',
+      'luma-appearance-quick', 'luma-appearance-quick-close',
+      'luma-appearance-theme-dark', 'luma-appearance-theme-light',
+      'luma-paper-turn-classic',
       'luma-paper-turn-smooth', 'luma-reader-next', 'luma-reader-previous',
     }.contains(key) &&
     current();

@@ -212,14 +212,64 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
   LumaPdfMode pdfMode = LumaPdfMode.automatic,
   ValueChanged<LumaPdfMode>? setPdfMode,
   PaperTurnStyle paperTurnStyle = PaperTurnStyle.classic,
-  Future<void> Function(PaperTurnStyle)? setPaperTurnStyle,
+  Future<PaperTurnStyle?> Function(PaperTurnStyle)? setPaperTurnStyle,
+  LumaAppearance? Function(LumaAppearance)? applyAppearance,
+  bool Function()? isCurrent,
 }) async {
   final compact = MediaQuery.sizeOf(context).width <= 760;
-  final p = LumaPalette.fromAppearance(initial);
+  var current = initial;
+  var currentStyle = paperTurnStyle;
+  var styleBusy = false;
   final selection = await showDialog<Object>(
     context: context,
     barrierColor: Colors.transparent,
-    builder: (dialog) => Dialog(
+    builder: (dialog) => StatefulBuilder(
+      builder: (dialog, update) {
+        final p = LumaPalette.fromAppearance(current);
+        bool ownRoute() => dialog.mounted &&
+            ModalRoute.of(dialog)?.isCurrent == true;
+        bool active() {
+          if (!ownRoute()) return false;
+          if (isCurrent?.call() != false) return true;
+          Navigator.pop(dialog);
+          return false;
+        }
+        void changeAppearance(LumaAppearance value) {
+          if (!active()) return;
+          if (applyAppearance == null) {
+            Navigator.pop(dialog, value);
+            return;
+          }
+          final applied = applyAppearance(value);
+          if (!ownRoute()) return;
+          if (applied == null) {
+            Navigator.pop(dialog);
+            return;
+          }
+          update(() => current = applied);
+        }
+        Future<void> changeStyle(PaperTurnStyle style) async {
+          if (styleBusy || style == currentStyle || !active() ||
+              setPaperTurnStyle == null) return;
+          update(() => styleBusy = true);
+          try {
+            final applied = await setPaperTurnStyle(style);
+            if (!active()) return;
+            if (applied == null) {
+              Navigator.pop(dialog);
+              return;
+            }
+            update(() {
+              currentStyle = applied;
+              styleBusy = false;
+            });
+          } catch (_) {
+            if (active()) update(() => styleBusy = false);
+          }
+        }
+        return Theme(
+          data: lumaTheme(current),
+          child: Dialog(
       alignment: compact ? Alignment.bottomCenter : Alignment.topRight,
       insetPadding: EdgeInsets.fromLTRB(
         8,
@@ -236,22 +286,34 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 365, maxHeight: 510),
         child: SingleChildScrollView(
+          key: const PageStorageKey('luma-appearance-quick-scroll'),
           padding: const EdgeInsets.all(13),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                'Active appearance',
-                style: TextStyle(color: p.dim, fontSize: 11.5),
-              ),
-              Text(
-                lumaThemeNames[initial.theme]!,
-                style: TextStyle(
-                  color: p.ink,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Active appearance',
+                          style: TextStyle(color: p.dim, fontSize: 11.5)),
+                        Text(lumaThemeNames[current.theme]!,
+                          key: const ValueKey('luma-appearance-active-theme'),
+                          style: TextStyle(color: p.ink, fontSize: 16,
+                            fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('luma-appearance-quick-close'),
+                    tooltip: 'Close appearance',
+                    icon: const Icon(Icons.close, size: 19),
+                    onPressed: () => Navigator.pop(dialog),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               Text(
@@ -274,7 +336,19 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                         SizedBox(
                           width: width,
                           child: OutlinedButton(
-                            onPressed: () => Navigator.pop(dialog, id),
+                            key: ValueKey('luma-appearance-theme-${id.name}'),
+                            onPressed: () {
+                              if (!active()) return;
+                              if (id == LumaThemeId.custom) {
+                                Navigator.pop(dialog, id);
+                              } else if (current.theme != id) {
+                                final preset = LumaAppearance.presets[id]!;
+                                changeAppearance(current.copyWith(
+                                  theme: id, paper: preset.paper,
+                                  ink: preset.ink, accent: null,
+                                ));
+                              }
+                            },
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 3,
@@ -282,7 +356,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                               ),
                               minimumSize: const Size(0, 62),
                               side: BorderSide(
-                                color: initial.theme == id ? p.focus : p.line,
+                                color: current.theme == id ? p.focus : p.line,
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(8),
@@ -301,7 +375,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                                         decoration: BoxDecoration(
                                           color:
                                               (LumaAppearance.presets[id] ??
-                                                      initial)
+                                                      current)
                                                   .paper,
                                           borderRadius: BorderRadius.circular(
                                             4,
@@ -317,7 +391,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                                             fontSize: 17,
                                             color:
                                                 (LumaAppearance.presets[id] ??
-                                                        initial)
+                                                        current)
                                                     .ink,
                                           ),
                                         ),
@@ -333,7 +407,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                                     ],
                                   ),
                                 ),
-                                if (initial.theme == id)
+                                if (current.theme == id)
                                   Positioned(
                                     top: 0,
                                     right: 0,
@@ -355,7 +429,9 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                 const SizedBox(height: 8),
                 Divider(color: p.line),
                 TextButton(
-                  onPressed: () => Navigator.pop(dialog, 'typography'),
+                  onPressed: () {
+                    if (active()) Navigator.pop(dialog, 'typography');
+                  },
                   style: TextButton.styleFrom(
                     alignment: Alignment.centerLeft,
                     foregroundColor: p.ink,
@@ -366,6 +442,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
               if (capabilities.pageTurnEffects) ...[
                 Divider(color: p.line),
                 SwitchListTile(
+                  key: const ValueKey('luma-appearance-page-turn-sound'),
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   title: Text(
@@ -380,9 +457,9 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                     'Play a paper rustle when you turn an EPUB page.',
                     style: TextStyle(color: p.dim, fontSize: 11.5),
                   ),
-                  value: initial.pageTurnSound,
+                  value: current.pageTurnSound,
                   onChanged: (v) =>
-                      Navigator.pop(dialog, initial.copyWith(pageTurnSound: v)),
+                      changeAppearance(current.copyWith(pageTurnSound: v)),
                 ),
               ],
               if (defaultTargetPlatform == TargetPlatform.windows &&
@@ -415,9 +492,10 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                       ),
                     ),
                   ],
-                  selected: {paperTurnStyle},
-                  onSelectionChanged: (v) =>
-                      Navigator.pop(dialog, v.first),
+                  selected: {currentStyle},
+                  onSelectionChanged: styleBusy ? null : (v) async {
+                    await changeStyle(v.first);
+                  },
                 ),
                 const SizedBox(height: 5),
                 Text(
@@ -448,6 +526,7 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
                   ],
                   selected: {pdfMode},
                   onSelectionChanged: (v) {
+                    if (!active()) return;
                     setPdfMode(v.first);
                     Navigator.pop(dialog);
                   },
@@ -460,7 +539,9 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
               ],
               if (capabilities.pdfOriginal || capabilities.pdfZoom) ...[
                 TextButton(
-                  onPressed: () => Navigator.pop(dialog, 'typography'),
+                  onPressed: () {
+                    if (active()) Navigator.pop(dialog, 'typography');
+                  },
                   style: TextButton.styleFrom(
                     alignment: Alignment.centerLeft,
                     foregroundColor: p.ink,
@@ -473,35 +554,21 @@ Future<LumaAppearance?> showLumaAppearanceQuick(
         ),
       ),
     ),
+        );
+      },
+    ),
   );
-  if (!context.mounted || selection == null) return null;
-  if (selection is PaperTurnStyle) {
-    if (selection != paperTurnStyle &&
-        defaultTargetPlatform == TargetPlatform.windows &&
-        capabilities.pageTurnEffects &&
-        setPaperTurnStyle != null) {
-      await setPaperTurnStyle(selection);
-    }
-    return null;
-  }
+  if (!context.mounted || selection == null || isCurrent?.call() == false) return null;
   if (selection is LumaAppearance) return selection;
   if (selection == 'typography')
-    return showLumaAppearance(context, initial, capabilities);
+    return showLumaAppearance(context, current, capabilities);
   if (selection == LumaThemeId.custom)
     return showLumaAppearance(
       context,
-      initial.copyWith(theme: LumaThemeId.custom),
+      current.copyWith(theme: LumaThemeId.custom),
       capabilities,
     );
-  if (selection is LumaThemeId) {
-    final a = LumaAppearance.presets[selection]!;
-    return initial.copyWith(
-      theme: selection,
-      paper: a.paper,
-      ink: a.ink,
-      accent: null,
-    );
-  }
+
   return null;
 }
 
@@ -551,6 +618,7 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
   }
 
   Widget section(String label, Widget child) => Padding(
+    key: ValueKey('luma-appearance-section-$label'),
     padding: const EdgeInsets.only(bottom: 16),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -592,6 +660,7 @@ class _LumaAppearanceEditorState extends State<LumaAppearanceEditor> {
           ],
         ),
         Slider(
+          key: ValueKey('luma-appearance-slider-$label'),
           value: value.clamp(min, max).toDouble(),
           min: min,
           max: max,

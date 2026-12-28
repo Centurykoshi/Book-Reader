@@ -425,6 +425,15 @@ class _LumaShellState extends State<LumaShell> {
       context,
       s.visual,
       s.capabilities,
+      isCurrent: () =>
+          _sameReader(s) && widget.read().capabilities.appearance,
+      applyAppearance: (next) {
+        if (!_sameReader(s) || !widget.read().capabilities.appearance) {
+          return null;
+        }
+        widget.actions.setAppearance?.call(next);
+        return _sameReader(s) ? widget.read().visual : null;
+      },
       pdfMode: s.pdfMode,
       setPdfMode: widget.actions.setPdfMode == null
           ? null
@@ -437,15 +446,15 @@ class _LumaShellState extends State<LumaShell> {
       setPaperTurnStyle: widget.actions.setPaperTurnStyle == null
           ? null
           : (style) async {
-              if (_sameReader(s) &&
-                  widget.read().capabilities.pageTurnEffects &&
-                  defaultTargetPlatform == TargetPlatform.windows) {
-                await widget.actions.setPaperTurnStyle?.call(style);
-              }
+              if (!_sameReader(s) ||
+                  !widget.read().capabilities.pageTurnEffects ||
+                  defaultTargetPlatform != TargetPlatform.windows) return null;
+              await widget.actions.setPaperTurnStyle?.call(style);
+              return _sameReader(s) ? widget.read().paperTurnStyle : null;
             },
     );
     if (value != null &&
-        _sameAccount(s) &&
+        _sameReader(s) &&
         widget.read().capabilities.appearance) {
       widget.actions.setAppearance?.call(value);
     }
