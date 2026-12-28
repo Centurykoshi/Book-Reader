@@ -54,8 +54,8 @@ function Safe-Trace {
     if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
     $info=Get-Item -LiteralPath $trace
     if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
-    $allowed=@('hybrid-host-start','hybrid-initial-source-1-accepted','hybrid-source-2-command-rejected','hybrid-page2-text-artwork-verified','hybrid-source-3-command-rejected','hybrid-page3-text-artwork-selection-saved')
-    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 12)){
+    $allowed=@('hybrid-host-start','hybrid-initial-source-1-accepted','hybrid-source-2-command-rejected','hybrid-page2-text-artwork-verified','hybrid-page2-capture-signal-unavailable','hybrid-page2-capture-signal-accepted','hybrid-page2-origin-changed','hybrid-source-3-command-rejected','hybrid-page3-text-artwork-selection-saved')
+    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 24)){
         try{$v=$line|ConvertFrom-Json -ErrorAction Stop;if(@($v.PSObject.Properties.Name).Count -eq 1 -and $allowed -ccontains $v.stage){Write-Output $v.stage}}catch{}
     }
 }
@@ -102,8 +102,10 @@ try{
         if(!$page2Captured -and $stages -ccontains 'hybrid-page2-text-artwork-verified'){
             & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $p2
             if(!(Test-Path -LiteralPath $p2 -PathType Leaf) -or (Get-Item -LiteralPath $p2).Length -lt 1000){throw 'Missing actual hybrid page2 screenshot.'}
-            $flag=[IO.File]::Open($signal,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-            try{$bytes=[Text.Encoding]::ASCII.GetBytes('preview-captured');$flag.Write($bytes,0,$bytes.Length)}finally{$flag.Dispose()}
+            $signalTemp=$signal+'.part'
+            $flag=[IO.File]::Open($signalTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try{$bytes=[Text.Encoding]::ASCII.GetBytes('preview-captured');$flag.Write($bytes,0,$bytes.Length);$flag.Flush($true)}finally{$flag.Dispose()}
+            [IO.File]::Move($signalTemp,$signal) # publish complete closed sentinel atomically; no overwrite
             $page2Captured=$true
         }
     }while($wait.Elapsed.TotalSeconds -lt 180)

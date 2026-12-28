@@ -18,15 +18,16 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Verify exact isolated source ancestry
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = a41801556f0f116d80f4df81cdce5da011883108
-          test "$(git rev-parse HEAD^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
+          test "$(git rev-parse HEAD^)" = c3039337933876655a25137e1eab91518254e843
+          test "$(git rev-parse HEAD^^)" = a41801556f0f116d80f4df81cdce5da011883108
+          test "$(git rev-parse HEAD^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
+          test "$(git rev-parse HEAD^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
+          test "$(git rev-parse HEAD^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
       - name: Rebuild combined reader from locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -88,7 +89,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
       - name: Fetch exact version-pinned Flutter SDK
         shell: pwsh
         run: |
@@ -149,6 +150,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ./native/tools/pdf_conversion_hybrid1/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve exact already-built dual verification package for isolated runtime reuse (not a release)
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Luma-Windows-Dual-Edition-Build-Unreleased
+          path: |
+            native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+            native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
       - name: Actual historical-page native buttons, preview and 30 to 31 lifecycle proof
         shell: pwsh
         run: |

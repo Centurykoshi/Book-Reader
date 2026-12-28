@@ -175,6 +175,7 @@ function requestTurn(action,arg,trustedNative=true,requestId=null){
       try{
         await active.goTo(href);
         if(view!==active)throw Error('Source edition changed');
+        if(!await alignReadableSourcePage(active,job.arg))throw Error('Source page content did not become visible');
         const actual=explicitSourcePosition(job.arg);
         if(!actual)throw Error('Source page did not become visible');
         if(before?.cfi&&before.cfi!==actual.cfi){explicitMarker=actual;lastPosition=actual;positionIntent.relocate(actual,'anchor');emit('position',{...actual,userMoved:true});scheduleV6FixturePaint(active);scheduleHybridFixturePaint(active);}
@@ -377,23 +378,82 @@ function sourceAnchor(d){
    return page;
  }catch{return null;}
 }
-function sourcePageOnScreen(n){
- if(lastPosition?.sourcePage===n)return true;
- try{
-   const doc=lastSourceRange?.startContainer?.ownerDocument;
-   const marker=doc?.getElementById('page-'+n);
-   return !!marker&&marker.getAttribute('role')==='doc-pagebreak'&&lastSourceRange.intersectsNode(marker);
- }catch{return false;}
+// A zero-height source marker at the end of the preceding spread is not
+// readable target content. Locate actual text / artwork between this marker
+// and the next, and intersect real Range/image geometry with the visible
+// reader, chapter frame and viewport. Generated editions only.
+function sourcePageContent(n){
+ const outer=content.getBoundingClientRect();
+ if(outer.width<=0||outer.height<=0)return null;
+ for(const chapter of view?.renderer?.getContents?.()??[]){
+   const doc=chapter.doc,marker=doc?.getElementById('page-'+n);
+   if(!marker||marker.getAttribute('role')!=='doc-pagebreak'||!doc.body)continue;
+   const frame=doc.defaultView?.frameElement,fr=frame?.getBoundingClientRect();
+   if(!fr||fr.width<=0||fr.height<=0)continue;
+   const visible=rects=>Array.from(rects).some(r=>{
+     const x=Math.max(0,outer.left,fr.left,fr.left+r.left),
+       y=Math.max(0,outer.top,fr.top,fr.top+r.top),
+       right=Math.min(innerWidth,outer.right,fr.right,fr.left+r.right),
+       bottom=Math.min(innerHeight,outer.bottom,fr.bottom,fr.top+r.bottom);
+     return right-x>4&&bottom-y>4;
+   });
+   const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+   walker.currentNode=marker;
+   let first=null;
+   for(let i=0;i<20000;i++){
+     const node=walker.nextNode();if(!node)break;
+     if(node.nodeType===1&&node.getAttribute('role')==='doc-pagebreak')break;
+     const el=node.nodeType===1?node:node.parentElement;
+     if(!el||['SCRIPT','STYLE','NOSCRIPT'].includes(el.tagName)||el.closest('figure.luma-facsimile figcaption'))continue;
+     const style=doc.defaultView.getComputedStyle(el);
+     if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)===0)continue;
+     let anchor,rects;
+     if(node.nodeType===3){
+       const start=node.data.search(/\S/);if(start<0)continue;
+       const full=doc.createRange();full.selectNodeContents(node);rects=full.getClientRects();
+       anchor=doc.createRange();anchor.setStart(node,start);
+       anchor.setEnd(node,Math.min(node.length,start+24));
+     }else if(el.localName==='img'&&el.complete&&el.naturalWidth>0){
+       rects=el.getClientRects();anchor=doc.createRange();anchor.selectNode(el);
+     }else continue;
+     if(!first&&Array.from(anchor.getClientRects()).some(r=>r.width>0&&r.height>0))
+       first=anchor;
+     if(visible(rects))return {chapter,marker,first,visible:true};
+   }
+   return {chapter,marker,first,visible:false};
+ }
+ return null;
+}
+function sourcePageOnScreen(n){return sourcePageContent(n)?.visible===true;}
+async function alignReadableSourcePage(active,n){
+ if(view!==active)return false;
+ let target=sourcePageContent(n);
+ for(let i=0;i<12&&view===active&&!target?.first;i++){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   target=sourcePageContent(n);
+ }
+ if(view!==active)return false;
+ if(target?.visible===true)return true;
+ if(!target?.first)return false;
+ const cfi=active.getCFI(target.chapter.index,target.first);
+ if(typeof cfi!=='string'||!cfi.startsWith('epubcfi(')||cfi.length>4096)return false;
+ await active.goTo(cfi);
+ // Layout/paint may settle one frame later. Bounded waiting, no arbitrary
+ // forward page skipping and no manufactured position if content is absent.
+ for(let i=0;i<12&&view===active;i++){
+   if(sourcePageOnScreen(n))return true;
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+ }
+ return false;
 }
 // If a target marker shares the visible spread with earlier source pages,
 // report its own real Foliate CFI, not the earlier page's range-start CFI.
 let explicitMarker=null;
 function explicitSourcePosition(n,restoreCfi=null){
- if(!lastPosition?.cfi||!sourcePageOnScreen(n))return null;
+ const target=sourcePageContent(n);
+ if(!lastPosition?.cfi||target?.visible!==true)return null;
  const fallback=lastPosition.sourcePage===n?lastPosition:null;
- const doc=lastSourceRange?.startContainer?.ownerDocument;
- const marker=doc?.getElementById('page-'+n);
- const chapter=view?.renderer?.getContents?.().find(x=>x.doc===doc);
+ const chapter=target.chapter,marker=target.marker,doc=chapter?.doc;
  if(!marker||!chapter)return fallback;
  try{
    const anchor=doc.createRange();anchor.setStart(marker,0);anchor.collapse(true);
@@ -430,9 +490,7 @@ function progress(e){
   // Late layout relocations report a spread range. Retain the explicit
   // point only while its marker still intersects the real visible range.
   if(explicitMarker){
-    const marker=lastSourceRange?.startContainer?.ownerDocument?.getElementById('page-'+explicitMarker.sourcePage);
-    const point=marker&&lastSourceRange.intersectsNode(marker)
-      ?explicitSourcePosition(explicitMarker.sourcePage,explicitMarker.cfi):null;
+    const point=explicitSourcePosition(explicitMarker.sourcePage,explicitMarker.cfi);
     if(point?.cfi===explicitMarker.cfi)lastPosition=point;
     else explicitMarker=null;
   }
@@ -594,7 +652,7 @@ async function finish(){
       }
       if(generatedSourcePages&&sourcePage&&!sourcePageOnScreen(sourcePage)){
         await v.goTo(sourceHref);
-        if(!sourcePageOnScreen(sourcePage))throw Error('Saved source anchor cannot be restored');
+        if(!await alignReadableSourcePage(v,sourcePage))throw Error('Saved source content cannot be restored');
       }
       if(generatedSourcePages&&!lastPosition?.sourcePage)throw Error('No actual source anchor');
       // Recompute the visible marker in this DOM. Never echo a requested CFI.

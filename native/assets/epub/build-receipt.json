@@ -16,6 +16,6 @@
   "esbuild": "0.28.2",
   "pageFlip": "2.0.7",
   "rustleSHA256": "3282e0eac4157e04279ab8a65d1da43724203ebe8e9256e0620cadcdd90fd61a",
-  "assetBytes": 254549,
-  "htmlSHA256": "e4f4bd19bc97847206a920802e72a68f87ad2879bcea389aa8af7f73e2b837c4"
+  "assetBytes": 256353,
+  "htmlSHA256": "7b4b157d91984eeca2de77ad02788b8d48776e3b1c93a0bd0cb59c6c600081f5"
 }

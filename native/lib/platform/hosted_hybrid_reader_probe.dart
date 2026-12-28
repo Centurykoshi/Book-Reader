@@ -150,20 +150,30 @@ class HostedHybridReaderProbe {
         final signal = File(p.join(cache.path, 'hybrid-page2-captured.flag'));
         var captured = false;
         for (var i = 0; i < 300 && current(); i++) {
-          if (await FileSystemEntity.type(signal.path, followLinks: false) ==
-                  FileSystemEntityType.file &&
-              await signal.length() == 16 &&
-              await signal.readAsString() == 'preview-captured') {
-            captured = true;
-            break;
+          try {
+            if (await FileSystemEntity.type(signal.path, followLinks: false) ==
+                    FileSystemEntityType.file &&
+                await signal.length() == 16 &&
+                await signal.readAsString() == 'preview-captured') {
+              captured = true;
+              break;
+            }
+          } on FileSystemException {
+            // Bounded retry if the operating system briefly denies a read.
           }
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
-        if (!captured ||
-            !current() ||
-            session.position.page != 2 ||
-            session.position.cfi != cfi)
+        if (!captured) {
+          _log('hybrid-page2-capture-signal-unavailable');
           return;
+        }
+        _log('hybrid-page2-capture-signal-accepted');
+        if (!current() ||
+            session.position.page != 2 ||
+            session.position.cfi != cfi) {
+          _log('hybrid-page2-origin-changed');
+          return;
+        }
         _stage = 2;
       } finally {
         _busy = false;

@@ -99,7 +99,7 @@ class _NativeProgressivePdfV6SurfaceState
       _hostPreviousPointerReturnedSpread = false;
   bool _hostPreviewNoMove = false, _hostPreviewGoPainted = false;
   int? _hostPreviewTarget;
-  bool _hostPreviewScreenshot = false;
+  bool _hostPreviewScreenshot = false, _hostPreviewPositionLogged = false;
   final _hostTurnTimer = Stopwatch();
   int? _hostNextPaintMs, _hostPreviousPaintMs;
   File? _hostTrace, _prepareTrace;
@@ -405,26 +405,43 @@ class _NativeProgressivePdfV6SurfaceState
       p.join(_store!.cache.path, 'v6-host-preview-captured.flag'),
     );
     for (var i = 0; i < 300 && current(); i++) {
-      if (await FileSystemEntity.type(signal.path, followLinks: false) ==
-              FileSystemEntityType.file &&
-          await signal.length() == 16 &&
-          await signal.readAsString() == 'preview-captured') {
-        _hostPreviewScreenshot = true;
-        break;
+      try {
+        if (await FileSystemEntity.type(signal.path, followLinks: false) ==
+                FileSystemEntityType.file &&
+            await signal.length() == 16 &&
+            await signal.readAsString() == 'preview-captured') {
+          _hostPreviewScreenshot = true;
+          break;
+        }
+      } on FileSystemException {
+        // Retry a transient OS sharing error, not invalid sentinel bytes.
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    if (!_hostPreviewScreenshot ||
-        !current() ||
-        _visible?.cfi != initial ||
-        _visible?.page != originPage)
+    if (!_hostPreviewScreenshot) {
+      _hostLog('preview-capture-signal-unavailable');
       return;
+    }
+    _hostLog('preview-capture-signal-accepted');
+    if (!current() ||
+        _visible?.cfi != initial ||
+        _visible?.page != originPage ||
+        widget.session.position.cfi != initial ||
+        !await _hostSaved(originPage, initial)) {
+      _hostLog('preview-origin-changed-before-go');
+      return;
+    }
+    _hostLog('preview-origin-still-current');
     _hostStage = 13;
-    await tapHostedReaderNavigation(
+    final tapped = await tapHostedReaderNavigation(
       'luma-page-preview-go',
       book: widget.book,
       current: () => _active && _hostSmoke && _hostStage == 13,
+      onPointerUp: () => _hostLog('preview-go-pointer-dispatched'),
     );
+    if (!tapped && _active && _hostSmoke && _hostStage == 13) {
+      _hostLog('preview-go-pointer-unavailable');
+    }
   }
 
   void _hostSeek(int page) {
@@ -905,6 +922,14 @@ class _NativeProgressivePdfV6SurfaceState
     }
     _visible = value;
     if (moved) _lastMovedCfi = value.cfi;
+    if (_hostSmoke && _hostStage == 13 && moved && !_hostPreviewPositionLogged) {
+      _hostPreviewPositionLogged = true;
+      _hostLog(
+        value.page == _hostPreviewTarget
+            ? 'preview-go-target-position-received'
+            : 'preview-go-unexpected-position-received',
+      );
+    }
     await widget.onPosition(value, moved);
     _hybridHost?.accepted(receipt, value, moved);
     if (moved && _active) {

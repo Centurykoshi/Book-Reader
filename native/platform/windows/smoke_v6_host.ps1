@@ -53,8 +53,8 @@ function Safe-Trace {
     if(!(Test-Path -LiteralPath $trace -PathType Leaf)){return}
     $info=Get-Item -LiteralPath $trace
     if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $info.Length -gt 4096){return}
-    $allowed=@('host-start','loading-widget-visible','checkpoint-reader-opened','checkpoint-30-painted','next-widget-pointer-real-cfi-saved','previous-widget-pointer-historical-spread-saved','preview-card-ready-no-move','preview-go-pointer-real-cfi-saved','page-25-real-cfi-saved','normal-display-final','final-31-same-cfi-painted','page-31-painted-and-saved')
-    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 20)){
+    $allowed=@('host-start','loading-widget-visible','checkpoint-reader-opened','checkpoint-30-painted','next-widget-pointer-real-cfi-saved','previous-widget-pointer-historical-spread-saved','preview-card-ready-no-move','preview-capture-signal-unavailable','preview-capture-signal-accepted','preview-origin-changed-before-go','preview-origin-still-current','preview-go-pointer-dispatched','preview-go-pointer-unavailable','preview-go-target-position-received','preview-go-unexpected-position-received','preview-go-pointer-real-cfi-saved','page-25-real-cfi-saved','normal-display-final','final-31-same-cfi-painted','page-31-painted-and-saved')
+    foreach($line in @(Get-Content -LiteralPath $trace -Encoding UTF8 -TotalCount 40)){
         try{$v=$line|ConvertFrom-Json -ErrorAction Stop;if(@($v.PSObject.Properties.Name).Count -eq 1 -and $allowed -ccontains $v.stage){Write-Output ('v6-stage: '+$v.stage)}}catch{}
     }
 }
@@ -127,8 +127,10 @@ try{
           if(!$previewDone -and $hostStages -ccontains 'v6-stage: preview-card-ready-no-move'){
             & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $previewPng
             if(!(Test-Path -LiteralPath $previewPng -PathType Leaf) -or (Get-Item -LiteralPath $previewPng).Length -lt 1000){throw 'Missing actual page preview screenshot.'}
-            $flag=[IO.File]::Open($previewSignal,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
-            try{$bytes=[Text.Encoding]::ASCII.GetBytes('preview-captured');$flag.Write($bytes,0,$bytes.Length)}finally{$flag.Dispose()}
+            $signalTemp=$previewSignal+'.part'
+            $flag=[IO.File]::Open($signalTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try{$bytes=[Text.Encoding]::ASCII.GetBytes('preview-captured');$flag.Write($bytes,0,$bytes.Length);$flag.Flush($true)}finally{$flag.Dispose()}
+            [IO.File]::Move($signalTemp,$previewSignal) # publish complete closed sentinel atomically; no overwrite
             $previewDone=$true
           }
         }
