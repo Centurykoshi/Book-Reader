@@ -135,6 +135,7 @@ jobs:
           python3 platform/android/auth/install_auth_runner.py "$stage/runner/android"
           cp -R "$stage/runner/android" android
           flutter pub get --enforce-lockfile
+          flutter test --no-pub test/native_ui_keyboard_layout_test.dart
           python3 platform/android/patch_webview_gradle.py "$PWD"
           flutter build apk --no-pub --debug --target-platform android-x64 --dart-define="LUMA_ANDROID_EPUB_SMOKE=$LUMA_ANDROID_RUNTIME_SMOKE"
           test -s "$LUMA_ANDROID_SMOKE_APK"
