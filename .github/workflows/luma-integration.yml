@@ -1,128 +1,41 @@
-# Package exact dual source-tested offline-only preview. No emulator or live deployment.
-name: Luma dual-edition offline Android ARM64 source-tested preview
+name: Publish isolated Android ARM64 dual offline source-tested preview
 on:
   push:
-    branches: [native/android-dual-offline-20261228]
-    paths: ['native/**','.github/workflows/luma-integration.yml']
+    branches: [native/release-dual-android-offline-20261228]
+    paths: ['native/DUAL_ANDROID_RELEASE.md']
 permissions:
-  contents: read
   actions: read
-concurrency:
-  group: luma-dual-offline-package-20261228
-  cancel-in-progress: true
+  contents: write
 jobs:
-  arm64-preview:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/android-dual-offline-20261228' && github.event.repository.private == false && github.event.before == '95d6277933bfc05365a44d318aded2230c7705f7'
+  publish:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.event.repository.private == false && github.ref == 'refs/heads/native/release-dual-android-offline-20261228' && github.event.before == 'fd05c864308e441729e321f5d17b7304fbde0bfb'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      FLUTTER_SUPPRESS_ANALYTICS: 'true'
-      CI: 'true'
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Verify exact Windows source suite and package-only change
+      - name: Verify exact source-tested ARM64 package and create separate prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '95d6277933bfc05365a44d318aded2230c7705f7'
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/luma-integration.yml native/platform/android/offline_preview.py)"
-          test "$(gh run view 52341633113 --repo Centurykoshi/Book-Reader --json headSha --jq .headSha)" = '95d6277933bfc05365a44d318aded2230c7705f7'
-          test "$(gh run view 52341633113 --repo Centurykoshi/Book-Reader --json conclusion --jq .conclusion)" = success
-          test "$(gh run view 52341633113 --repo Centurykoshi/Book-Reader --json jobs --jq '.jobs[] | select(.name=="windows-v6") | .conclusion')" = success
-      - name: Build pinned converter
-        working-directory: native/tools/pdf_conversion_v6
-        run: |
-          npm ci --ignore-scripts
-          npm run build
-          node ../pdf_conversion_hybrid1/prepare.mjs
-      - name: Fetch exact official Flutter SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk="${RUNNER_TEMP}/luma-flutter"
-          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git "$sdk"
-          test "$(git -C "$sdk" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
-          printf '%s\n' "$sdk/bin" >> "$GITHUB_PATH"
-          test -d "$JAVA_HOME_17_X64"
-          printf '%s\n' "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-      - name: Test isolated preview identity and generate fresh runner
-        working-directory: native
-        shell: bash
-        run: |
-          set -euo pipefail
-          flutter config --no-analytics
-          python3 -B -m unittest discover -s platform/android -p 'test_*.py'
-          python3 -B platform/android/offline_preview.py test
-          test ! -e android
-          stage="$RUNNER_TEMP/luma-offline-runner"
-          test ! -e "$stage"
-          flutter create --no-pub --platforms=android --org com.centurykoshi --project-name luma_book_reader_native "$stage"
-          python3 platform/android/configure_runner.py "$stage/android"
-          # Deliberately do not attach the shared OAuth callback to this test.
-          python3 platform/android/offline_preview.py configure "$stage/android"
-          cp -R "$stage/android" android
-          flutter pub get --enforce-lockfile
-          python3 platform/android/patch_webview_gradle.py "$PWD"
-      - name: Analyze and test exact dual native source on pinned SDK
-        working-directory: native
-        shell: bash
-        run: |
-          set -euo pipefail
-          flutter analyze --no-pub --no-fatal-infos
-          flutter test --no-pub --reporter expanded
-          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true test/native_pdf_hybrid_policy_test.dart test/native_pdf_hybrid_bridge_test.dart
-      - name: Assemble and verify offline preview
-        working-directory: native
-        run: |
-          set -euo pipefail
-          flutter build apk --dart-define=LUMA_OFFLINE_PREVIEW=true --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true --no-pub --release --target-platform android-arm64 --split-per-abi
-          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -s "$apk"
-          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -x "$aapt" && test -x "$signer"
-          python3 platform/android/offline_preview.py verify "$apk" --aapt "$aapt"
-          python3 tools/verify_reader_assets.py "$apk" --android
-          python3 tools/pdf_conversion_v6/verify_bundle.py "$apk" --android
-          python3 tools/pdf_conversion_hybrid1/verify_bundle.py "$apk" --android
-          python3 - "$apk" "$aapt" <<'PY'
-          import sys,zipfile,struct,re,subprocess
-          badging=subprocess.check_output([sys.argv[2],'dump','badging',sys.argv[1]],text=True)
-          native=[line for line in badging.splitlines() if line.startswith('native-code:')]
-          assert len(native)==1 and re.findall(r"'([^']+)'",native[0])==['arm64-v8a']
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              libs=[n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')]
-              assert libs and all(n.startswith('lib/arm64-v8a/') for n in libs)
-              for n in libs:
-                  with z.open(n) as f: h=f.read(20)
-                  assert h[:4]==bytes((127,69,76,70)) and h[4:6]==bytes((2,1)) and struct.unpack_from('<H',h,18)[0]==183
-          PY
-          "$signer" verify --verbose --print-certs "$apk"
-          mkdir -p dist/android
-          cp "$apk" dist/android/Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk
-          cd dist/android
-          sha256sum Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk > Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk.sha256
-          python3 - <<'PY'
-          import hashlib,json,pathlib,subprocess
-          apk=pathlib.Path('Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk')
-          receipt=dict(sourceCommit='95d6277933bfc05365a44d318aded2230c7705f7',windowsFullSourceSuiteRun=52341633113,windowsSourceTestsPassed=131,hostedLinuxSourceTestsRunId=int(__import__('os').environ['GITHUB_RUN_ID']),hostedLinuxSourceSuitePassed=True,syntheticX86_64EmulatorColdRestartVerified=False,androidRuntimeGate='not run for this package; previous managed emulator retained actual connected WiFi/default route before app launch',buildCommit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),packageId='com.centurykoshi.lumareader.offlinedual20261228',abi='arm64-v8a',mode='release AOT, ephemeral test signing',offlineReadingTest=True,signInSupported=False,physicalDeviceRuntimeVerified=False,hybridConverterIncluded=True,bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
-          pathlib.Path('Luma-Android-Dual-Offline-Preview-Provenance.json').write_text(json.dumps(receipt,indent=2)+'\n')
-          print(json.dumps(receipt))
-          PY
-      - name: Upload only APK, digest and preview provenance
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview
-          path: |
-            native/dist/android/Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk
-            native/dist/android/Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk.sha256
-            native/dist/android/Luma-Android-Dual-Offline-Preview-Provenance.json
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-
+          test "$(git rev-parse HEAD^)" = 'fd05c864308e441729e321f5d17b7304fbde0bfb'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/luma-integration.yml native/DUAL_ANDROID_RELEASE.md)"
+          test "$(gh run view 52345252816 --json headSha --jq .headSha)" = 'fd05c864308e441729e321f5d17b7304fbde0bfb'
+          test "$(gh run view 52345252816 --json conclusion --jq .conclusion)" = success
+          test "$(gh api repos/Centurykoshi/Book-Reader/compare/95d6277933bfc05365a44d318aded2230c7705f7...fd05c864308e441729e321f5d17b7304fbde0bfb --jq '.files[].filename')" = "$(printf '%s\n' .github/workflows/luma-integration.yml native/platform/android/offline_preview.py)"
+          gh run download 52345252816 -n Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview -D files
+          cd files
+          sha256sum -c Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk.sha256
+          test "$(wc -c < Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk)" -eq 45019427
+          echo '45a2e8eda624ef6539d6d8a2895b9258567163238b9662b6c26848b3c9b677df  Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk' | sha256sum -c -
+          jq -e '.sourceCommit=="95d6277933bfc05365a44d318aded2230c7705f7" and .buildCommit=="fd05c864308e441729e321f5d17b7304fbde0bfb" and .windowsFullSourceSuiteRun==52341633113 and .windowsSourceTestsPassed==131 and .hostedLinuxSourceSuitePassed==true and .packageId=="com.centurykoshi.lumareader.offlinedual20261228" and .abi=="arm64-v8a" and .hybridConverterIncluded==true and .syntheticX86_64EmulatorColdRestartVerified==false and .physicalDeviceRuntimeVerified==false and .signInSupported==false and .sha256=="45a2e8eda624ef6539d6d8a2895b9258567163238b9662b6c26848b3c9b677df" and .bytes==45019427' Luma-Android-Dual-Offline-Preview-Provenance.json
+          mv Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk Luma-native-dual-android-offline-preview-20261228-ARM64.apk
+          sha256sum Luma-native-dual-android-offline-preview-20261228-ARM64.apk Luma-Android-Dual-Offline-Preview-Provenance.json > SHA256SUMS.txt
+          cp ../native/DUAL_ANDROID_RELEASE.md ../notes.md
+          printf '\n## SHA-256\n\n' >> ../notes.md
+          sed 's/^/    /' SHA256SUMS.txt >> ../notes.md
+          if gh release view 'native-dual-android-offline-preview-20261228' >/dev/null 2>&1; then echo 'Existing release; refusing overwrite'; exit 1; fi
+          if gh api repos/Centurykoshi/Book-Reader/git/ref/tags/native-dual-android-offline-preview-20261228 >/dev/null 2>&1; then echo 'Existing tag; refusing overwrite'; exit 1; fi
+          gh release create 'native-dual-android-offline-preview-20261228' --target 'fd05c864308e441729e321f5d17b7304fbde0bfb' --prerelease --latest=false --title 'Luma Android dual-edition ARM64 offline source-tested preview' --notes-file ../notes.md Luma-native-dual-android-offline-preview-20261228-ARM64.apk Luma-Android-Dual-Offline-Preview-Provenance.json SHA256SUMS.txt
