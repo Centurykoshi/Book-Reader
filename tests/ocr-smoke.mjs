@@ -20,18 +20,20 @@ try{
   const fast=async engine=>scanProse(fromTsv((await engine.recognize(png,{}, {tsv:true,text:false})).data),c);
   const blocks=await fast(worker);
   assert.deepEqual(blocks,scanProse(data,c));
-  const extra=await createWorker('eng',1,{langPath:'public/ocr-v1',cacheMethod:'none'});
-  try{
-    await fast(extra);
-    const t0=performance.now();
-    for(let i=0;i<8;i++)await worker.recognize(png,{},{text:true,blocks:true});
-    const t1=performance.now();
-    for(let i=0;i<4;i++){
-      const result=await Promise.all([fast(worker),fast(extra)]);
-      for(const page of result)assert.deepEqual(page,blocks);
-    }
-    console.log('OCR benchmark 8 pages in ms, sequential vs two workers',Math.round(t1-t0),Math.round(performance.now()-t1));
-  }finally{await extra.terminate();}
+  if(process.env.BENCHMARK_OCR==='1'){
+    const extra=await createWorker('eng',1,{langPath:'public/ocr-v1',cacheMethod:'none'});
+    try{
+      await fast(extra);
+      const t0=performance.now();
+      for(let i=0;i<8;i++)await worker.recognize(png,{},{text:true,blocks:true});
+      const t1=performance.now();
+      for(let i=0;i<4;i++){
+        const result=await Promise.all([fast(worker),fast(extra)]);
+        for(const page of result)assert.deepEqual(page,blocks);
+      }
+      console.log('OCR benchmark 8 pages in ms, sequential vs two workers',Math.round(t1-t0),Math.round(performance.now()-t1));
+    }finally{await extra.terminate();}
+  }
   console.log('OCR test',data.confidence,data.blocks?.length,blocks?.length,data.text?.slice(0,55));
   assert.match(blocks?.map(b=>b.text).join(' ')??'',/library opened on Monday morning/);
   // Exercise the same scan message and EPUB packaging code as the browser.

@@ -1,3 +1,4 @@
+import {importPreview} from './import-preview';
 import {setupBackup} from './backup';
 import {createShelfSync,epubShelfSource,pdfShelfSource,adoptShelfLocation,shelfLocation} from './shelf-sync';
 import type {ShelfRecord,ShelfSource} from './shelf-model';
@@ -887,7 +888,7 @@ async function keepOriginal(book:Book,file:File){
 async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord){
   const job:PdfImportWork={controller:new AbortController(),saving:false};
   const signal=job.controller.signal;
-  let success=false,loading=false;
+  let success=false,loading=false,preview:ReturnType<typeof importPreview>|undefined;
   // Source identity/choice is read-only. A slow digest remains cancellable
   // without closing the current book or grabbing a lock around the dialog.
   const checking=window.setTimeout(()=>{
@@ -938,7 +939,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
         const converted=await makeImportedBook(file,plan.id,signal,(page,total,phase)=>{
           $('pdf-import-label').textContent=phase==='Finishing'?'Building EPUB…':
             (phase==='Recognizing'?'Reading scanned text':phase==='Preserving'?'Preparing images':'Reading PDF')+' · page '+page+' of '+total;
-        });
+        },doc=>{if(!signal.aborted)preview=importPreview(doc,$('pdf-import-loading'),signal);});
         readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
         await whileConverting(signal,()=>validate(readingFile,'epub'));
       }catch(error){
@@ -971,8 +972,14 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
   }finally{
     clearTimeout(checking);pdfChoice.hide();
     if(loading){
+      const lastPage=preview?.page??1;
+      preview?.close();
       pdfImport=undefined;delete app.dataset.pdfLoading;$('library').inert=false;$('pdf-import-loading').hidden=true;
-      if(success){if(temporaryEpub)showTemporaryEpub();content.focus({preventScroll:true});}
+      if(success){
+        if(temporaryEpub)showTemporaryEpub();
+        content.focus({preventScroll:true});
+        if(lastPage>1&&view?.gotoSourcePage)request({sourcePage:lastPage});
+      }
       else{clearReader();$('import').focus({preventScroll:true});}
     }
   }

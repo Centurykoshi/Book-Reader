@@ -33,3 +33,13 @@
   52%{transform:scaleX(-.87);fill-opacity:.45}
   83%{transform:scaleX(.88);fill-opacity:.23}
 }
+
+#pdf-import-loading.is-previewing{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;align-items:center;align-content:stretch;gap:.45rem .8rem;overflow:hidden;padding:.65rem 1rem}
+.is-previewing .conversion-mark{display:none}
+.is-previewing #pdf-import-label{justify-self:start;font-size:.84rem;text-align:left}
+.import-preview{grid-column:1/-1;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:.5rem;width:100%;height:100%;min-height:0}
+.import-paper{overflow:auto;overscroll-behavior:contain;min-height:0}
+.import-paper canvas{display:block;width:min(100%,46rem);height:auto;margin:auto;box-shadow:0 2px 12px #0001}
+.import-preview nav{display:flex;align-items:center;justify-content:center;gap:1rem;font-size:.9rem}
+.import-preview button.plain{font-size:1.6rem;line-height:1;min-width:44px;min-height:40px}
+.import-preview input{width:5em;padding:.3rem;border-radius:.35rem;text-align:center;border:1px solid currentColor;background:transparent;color:inherit;font:inherit}
