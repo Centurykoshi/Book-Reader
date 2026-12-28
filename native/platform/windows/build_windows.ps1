@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($V6Preview -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/native/windows-v6-preview')) { throw 'V6 preview build is restricted to its isolated hosted branch.' }
+if ($V6Preview -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/native/ocr-integration-20261228')) { throw 'V6 preview build is restricted to its isolated hosted branch.' }
 function Invoke-Checked ([string] $Program, [string[]] $ArgList) {
     & $Program @ArgList
     if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE" }
@@ -64,7 +64,7 @@ try {
     Invoke-Checked $flutter $pub
     if (!$SkipTests) { Invoke-Checked $flutter @('test','--no-pub') }
     $buildArgs = @('build','windows','--release','--no-pub')
-    if ($V6Preview) { $buildArgs += '--dart-define=LUMA_PDF_V6_PREVIEW=true' }
+    if ($V6Preview) { $buildArgs += @('--dart-define=LUMA_PDF_V6_PREVIEW=true','--dart-define=LUMA_PDF_V7_PREVIEW=true') }
     Invoke-Checked $flutter $buildArgs
     $release = Join-Path $root 'build/windows/x64/runner/Release'
     $python = (Get-Command 'python' -ErrorAction Stop).Source

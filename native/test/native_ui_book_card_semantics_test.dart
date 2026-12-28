@@ -125,7 +125,7 @@ void main() {
     expect(opened, ['a']);
     // Focus the card's original InkWell Focus node, then use ordinary Enter.
     Focus.of(t.element(find.text(title))).requestFocus();
-    await t.pump();
+    await t.pumpAndSettle();
     expect(name, isSemantics(isFocused: true, hasTapAction: true));
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
     await t.pumpAndSettle();

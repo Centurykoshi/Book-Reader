@@ -7,12 +7,12 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/core/application_controller.dart';
-import '../lib/core/reader_session.dart';
-import '../lib/marks/local_marks.dart';
-import '../lib/platform/native_auth.dart';
-import '../lib/reader/converted_pdf_surface.dart';
-import '../lib/ui/luma_ui_contract.dart';
+import 'package:luma_book_reader_native/core/application_controller.dart';
+import 'package:luma_book_reader_native/core/reader_session.dart';
+import 'package:luma_book_reader_native/marks/local_marks.dart';
+import 'package:luma_book_reader_native/platform/native_auth.dart';
+import 'package:luma_book_reader_native/reader/converted_pdf_surface.dart';
+import 'package:luma_book_reader_native/ui/luma_ui_contract.dart';
 import 'native_account_sync_test.dart' show TestVault, OwnerServer, until;
 
 class _Navigation implements ReaderNavigation {

@@ -15,11 +15,11 @@ try{$guest=([BitConverter]::ToString($ownerHash.ComputeHash([Text.Encoding]::UTF
 $base=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'com.centurykoshi/Luma Book Reader/luma-native-v1'
 if(Test-Path -LiteralPath $base){throw 'Expected entirely fresh hosted guest data. Never remove prior library.'}
 $keyHash=[Security.Cryptography.SHA256]::Create()
-try{$keyJson=ConvertTo-Json -InputObject @($guest,$raw,'english-scan-v6') -Compress
+try{$keyJson=ConvertTo-Json -InputObject @($guest,$raw,'english-scan-v7') -Compress
     $key=([BitConverter]::ToString($keyHash.ComputeHash([Text.Encoding]::UTF8.GetBytes($keyJson)))).Replace('-','').ToLowerInvariant()
 }finally{$keyHash.Dispose()}
 if($key -cne '0bb753ccda04f84ba036031777a8320905d8632eeebc550bc2bb8859e9a03eec'){throw 'Unexpected compact synthetic cache key.'}
-$cache=Join-Path $base "derived-pdf-v6/$key"
+$cache=Join-Path $base "derived-pdf-v7/$key"
 $prepareTrace=Join-Path $base 'v6-host-prepare.jsonl'
 $proofFile=Join-Path $cache 'v6-host-proof.json'
 $trace=Join-Path $cache 'v6-host-stage.jsonl'
@@ -101,10 +101,10 @@ try{
     $actualPrepare=@(Read-PrepareTrace | ForEach-Object {$_.stage})
     if(($actualPrepare -join ',') -cne ($expectedPrepare -join ',')){throw 'Missing exact compact-cache prepare lifecycle trace.'}
     $proof=Read-BoundedJson $proofFile 8192
-    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
+    $keys=@('schema','revision','sourceId','checkpointReady','totalSourcePages','checkpointPainted','page25ActualMovedCfiSaved','finalSameCfiPainted','page31ActualMovedCfiSaved','page31FreshSurfaceSameCfiPainted','checkpointSha256','finalSha256','mode','physicalKeyboardVerified','createdAtMs')
     if(@($proof.PSObject.Properties.Name).Count -ne $keys.Count -or @($proof.PSObject.Properties.Name|Where-Object {$keys -cnotcontains $_}).Count -ne 0){throw 'Unexpected lifecycle proof schema.'}
-    if($proof.schema -ne 1 -or $proof.revision -cne 'english-scan-v6' -or $proof.sourceId -cne $raw -or $proof.checkpointReady -ne 30 -or $proof.totalSourcePages -ne 31 -or
-        $proof.checkpointPainted -isnot [bool] -or !$proof.checkpointPainted -or $proof.page25ActualMovedCfiSaved -isnot [bool] -or !$proof.page25ActualMovedCfiSaved -or $proof.finalSameCfiPainted -isnot [bool] -or !$proof.finalSameCfiPainted -or $proof.page31ActualMovedCfiSaved -isnot [bool] -or !$proof.page31ActualMovedCfiSaved -or
+    if($proof.schema -ne 1 -or $proof.revision -cne 'english-scan-v7' -or $proof.sourceId -cne $raw -or $proof.checkpointReady -ne 30 -or $proof.totalSourcePages -ne 31 -or
+        $proof.checkpointPainted -isnot [bool] -or !$proof.checkpointPainted -or $proof.page25ActualMovedCfiSaved -isnot [bool] -or !$proof.page25ActualMovedCfiSaved -or $proof.finalSameCfiPainted -isnot [bool] -or !$proof.finalSameCfiPainted -or $proof.page31ActualMovedCfiSaved -isnot [bool] -or !$proof.page31ActualMovedCfiSaved -or $proof.page31FreshSurfaceSameCfiPainted -isnot [bool] -or !$proof.page31FreshSurfaceSameCfiPainted -or
         $proof.mode -cne 'programmatic-native-host-lifecycle' -or $proof.physicalKeyboardVerified -isnot [bool] -or $proof.physicalKeyboardVerified -or
         $proof.checkpointSha256 -cnotmatch '^[a-f0-9]{64}$' -or $proof.finalSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         $proof.checkpointSha256 -ceq $proof.finalSha256 -or $proof.createdAtMs -lt $started -or $proof.createdAtMs -gt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000)){throw 'Incomplete real host lifecycle evidence.'}
@@ -116,7 +116,7 @@ try{
         $epub=Join-Path $g.FullName 'book.epub'
         $epubInfo=Get-Item -LiteralPath $epub -ErrorAction Stop
         if(($epubInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-            $r.revision -cne 'english-scan-v6' -or $r.rawId -cne $raw -or $r.sourceBytes -ne 20704 -or
+            $r.revision -cne 'english-scan-v7' -or $r.rawId -cne $raw -or $r.sourceBytes -ne 20704 -or
             $r.ownerDigest -cne $guest -or $r.generation -cne $g.Name -or
             $r.output.total -ne 31 -or $r.output.bytes -ne $epubInfo.Length -or
             (Get-FileHash -LiteralPath $epub -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.sha256){throw 'Immutable fixture generation digest or identity mismatch.'}
@@ -126,8 +126,8 @@ try{
     if(!$checkpointVerified -or $null -eq $finalGen){throw 'Both actual checkpoint and final ZIPs must be sealed.'}
     $position=Read-BoundedJson (Join-Path $cache 'reader-position-v1.json') 16384
     if($position.schema -ne 1 -or $position.sourceId -cne $raw -or $position.sourceBytes -ne 20704 -or
-        $position.revision -cne 'english-scan-v6' -or $position.generation -cne $finalGen -or $position.ownerDigest -cne $guest -or
-        $position.position.representation -cne 'reflow-english-scan-v6' -or $position.position.page -ne 31 -or $position.position.pageCount -ne 31 -or
+        $position.revision -cne 'english-scan-v7' -or $position.generation -cne $finalGen -or $position.ownerDigest -cne $guest -or
+        $position.position.representation -cne 'reflow-english-scan-v7' -or $position.position.page -ne 31 -or $position.position.pageCount -ne 31 -or
         $position.position.cfi -isnot [string] -or $position.position.cfi.Length -gt 4096 -or !$position.position.cfi.StartsWith('epubcfi(') -or !$position.position.cfi.EndsWith(')')){throw 'Normal local v6 progress did not retain the real final source-anchored CFI.'}
     $library=Read-BoundedJson (Join-Path $base 'library-v1.json') 1048576
     if($library.version -ne 2 -or @($library.scopes).Count -ne 1 -or $library.scopes[0].scope -cne 'guest' -or @($library.scopes[0].books).Count -ne 1 -or
@@ -139,7 +139,7 @@ try{
     $png=Join-Path $out 'Luma-Windows-V6-Actual-Final-Reader.png'
     & "$PSScriptRoot/capture_window.ps1" -Process $process -Output $png
     if(!(Test-Path -LiteralPath $png -PathType Leaf) -or (Get-Item -LiteralPath $png).Length -lt 1000){throw 'Missing actual v6 final reader screenshot.'}
-    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
+    $summary=[ordered]@{mode='programmatic-native-host-lifecycle';checkpointActualRendered=$true;sourcePage25ActualMovedPersisted=$true;finalSameCfiActualRendered=$true;sourcePage31ActualMovedPersisted=$true;freshSurfaceSameCfiPainted=$true;rawIdentityAndShelfPreserved=$true;physicalKeyboardVerified=$false;elapsedMs=$wait.ElapsedMilliseconds;checkpointSha256=$proof.checkpointSha256;finalSha256=$proof.finalSha256}
     $summary|ConvertTo-Json -Compress|Write-Output
     $summary|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'Luma-Windows-V6-Host-Proof.json') -Encoding UTF8
 }catch{

@@ -62,6 +62,7 @@ for(const [from,to] of [['foliate-js/LICENSE','foliate-js-LICENSE.txt'],['dompur
   const dest=resolve(out,'licenses',to);
   await access(dest).catch(()=>copyFile(resolve(licenses,from),dest));
 }
+securityChanges.sort((a,b)=>a.file<b.file?-1:a.file>b.file?1:0);
 const receipt={folioSource:pinned,securityChanges,dompurify:JSON.parse(await readFile(resolve(src,'dompurify/package.json'),'utf8')).version,esbuild:JSON.parse(await readFile(resolve(src,'esbuild/package.json'),'utf8')).version,pageFlip:JSON.parse(await readFile(resolve(src,'page-flip/package.json'),'utf8')).version,rustleSHA256:createHash('sha256').update(await readFile(resolve(here,'page-turn.mp3'))).digest('hex'),assetBytes:Buffer.byteLength(html),htmlSHA256:createHash('sha256').update(html).digest('hex')};
 await writeFile(resolve(out,'build-receipt.json'),JSON.stringify(receipt,null,2));
 console.log(receipt);

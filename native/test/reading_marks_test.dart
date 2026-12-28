@@ -230,9 +230,9 @@ void main() {
   testWidgets(
     'same book editions list separately; only exact stored target is passed to edition switch',
     (tester) async {
-      final dir = await Directory.systemTemp.createTemp(
-        'luma-book-mark-edition-test-',
-      );
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('luma-book-mark-edition-test-'),
+      ))!;
       try {
         final store = LocalMarks(dir, null, 'a' * 64);
         final pdf = MarkTarget.parse('pdf', {
