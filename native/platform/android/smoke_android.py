@@ -207,9 +207,24 @@ def return_library():
     shell("input", "keyevent", "KEYCODE_BACK")
     wait_node(lambda s: norm(s) == "import books", "back to Luma library")
 
-def open_saved_book(title):
-    t = wait_node(lambda s: norm(title) in norm(s), "persisted book tile")
+def saved_book_node(root, filename):
+    expected = norm(filename)
+    require(expected in {"little window", "prose"}, "Unexpected synthetic shelf title")
+    nodes = [n for n in root.iter("node") if visible(n) and n.get("package") == APP]
+    # NativeBook derives display title from the original selected file name.
+    # Prefer the exact visible label. Some Flutter accessibility trees merge
+    # metadata into the card's content description; allow only a matching
+    # title prefix followed by the expected format, never a generic substring.
+    exact = [n for n in nodes if any(norm(s) == expected for s in labels(n))]
+    matches = exact or [n for n in nodes if any(norm(s).startswith(expected + " " + fmt)
+                for s in labels(n) for fmt in ("epub", "pdf"))]
+    by_bounds = {n.get("bounds"): n for n in matches}
+    return next(iter(by_bounds.values())) if len(by_bounds) == 1 else None
+
+def open_saved_book(filename):
+    t = wait("unique persisted synthetic shelf tile", lambda: saved_book_node(tree(), filename), 45)
     tap_node(t)
+    print("Actual persisted shelf tile selected", flush=True)
 
 def dictionary_editable(root):
     # A Flutter TextField may expose its placeholder in a separate hint
@@ -297,7 +312,8 @@ def main():
         result["pageTurn"] = True
         shell("am", "force-stop", APP)
         launch()
-        open_saved_book("The Little Window")
+        screenshot("android-persisted-shelf-after-restart.png")
+        open_saved_book("little-window")
         visible_words("luminous white lamp", "android-epub-reopen.png", 80)
         require(shell("settings", "get", "global", "airplane_mode_on") == "1", "Airplane mode changed")
         require(shell("settings", "get", "global", "wifi_on") == "0", "Wi-Fi changed")
