@@ -175,29 +175,85 @@ function bindCodeKeyboardPan(doc:Document){
     code.scrollBy({left:e.key==='ArrowLeft'?-32:32,behavior:'instant'});
   },{capture:true});
 }
-// A Foliate spread can contain several PDF source pages. Its public
-// pageItem may label the trailing page, so don't treat that as a proven
-// source anchor for synchronization. Use the visible DOM Range's actual
-// markers; a requested page is retained only if the marker is in range or
-// is the nearest preceding page (the viewport starts partway down it).
-function sourceAnchorInRange(range:Range|undefined,pages:ReturnType<typeof sourcePageMap>,preferred?:number){
-  if(!range||!pages)return undefined;
+// A zero-sized marker may be inside the leading spread while all readable
+// content belongs to the next. Require painted text or a decoded artwork
+// rect clipped by the actual reader viewport and chapter frame.
+function sourceContent(view:any,host:Host,pages:ReturnType<typeof sourcePageMap>,page:number){
+  const href=pages?.href(page);
+  if(!href||!host.alive())return;
+  const path=href.split('#')[0],outer=host.viewport.getBoundingClientRect();
   try{
-    const doc=range.startContainer.ownerDocument;
-    if(!doc)return undefined;
+    for(const chapter of view.renderer?.getContents?.()??[]){
+      if(view.book?.sections?.[chapter.index]?.id!==path)continue;
+      const doc=chapter.doc as Document,marker=doc?.getElementById('page-'+page);
+      const frame=doc?.defaultView?.frameElement as HTMLElement|null,fr=frame?.getBoundingClientRect();
+      if(!marker||marker.getAttribute('role')!=='doc-pagebreak'||!doc.body||!fr||!frame||
+        fr.width<=0||fr.height<=0)continue;
+      const sx=frame.clientWidth>0?fr.width/frame.clientWidth:1,sy=frame.clientHeight>0?fr.height/frame.clientHeight:1;
+      const visible=(rects:DOMRectList)=>Array.from(rects).some(r=>
+        Math.min(innerWidth,outer.right,fr.right,fr.left+r.right*sx)-
+          Math.max(0,outer.left,fr.left,fr.left+r.left*sx)>4&&
+        Math.min(innerHeight,outer.bottom,fr.bottom,fr.top+r.bottom*sy)-
+          Math.max(0,outer.top,fr.top,fr.top+r.top*sy)>4);
+      const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+      walker.currentNode=marker;let first:Range|undefined;
+      for(let i=0;i<20000;i++){
+        const node=walker.nextNode();
+        if(!node||node.nodeType===1&&(node as Element).getAttribute('role')==='doc-pagebreak')break;
+        const el=node.nodeType===1?node as Element:node.parentElement;
+        if(!el||/^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName)||el.closest('figure.luma-facsimile figcaption'))continue;
+        const style=doc.defaultView!.getComputedStyle(el);
+        if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)===0)continue;
+        let anchor:Range,rects:DOMRectList;
+        if(node.nodeType===3){
+          const text=node as Text,start=text.data.search(/\S/);if(start<0)continue;
+          const full=doc.createRange();full.selectNodeContents(text);rects=full.getClientRects();
+          anchor=doc.createRange();anchor.setStart(text,start);anchor.setEnd(text,Math.min(text.length,start+24));
+        }else if(el.localName==='img'&&(el as HTMLImageElement).complete&&(el as HTMLImageElement).naturalWidth>0){
+          rects=el.getClientRects();anchor=doc.createRange();anchor.selectNode(el);
+        }else continue;
+        if(!first&&Array.from(anchor.getClientRects()).some(r=>r.width>0&&r.height>0))first=anchor;
+        if(visible(rects))return {index:chapter.index as number,first,visible:true};
+      }
+      return {index:chapter.index as number,first,visible:false};
+    }
+  }catch{}
+}
+function sourceAnchorInRange(range:Range|undefined,pages:ReturnType<typeof sourcePageMap>,preferred:number|undefined,view:any,host:Host){
+  if(!range||!pages)return;
+  try{
+    const doc=range.startContainer.ownerDocument;if(!doc)return;
     let before:number|undefined;
     const visible:number[]=[];
-    for(const node of doc.querySelectorAll('[id^="page-"]')){
+    for(const node of doc.querySelectorAll('[id^="page-"][role="doc-pagebreak"]')){
       const match=/^page-([1-9][0-9]*)$/.exec(node.id),page=match?Number(match[1]):0;
       if(!pages.href(page))continue;
       const side=range.comparePoint(node,0);
-      if(side<0)before=page;
-      else if(side===0)visible.push(page);
+      if(side<0)before=page;else if(side===0)visible.push(page);
     }
-    const page=preferred!==undefined&&(preferred===before||visible.includes(preferred))
-      ?preferred:before??visible[0];
-    return page===undefined?undefined:{page,total:pages.total};
-  }catch{return undefined;}
+    const candidates=[preferred,before,...visible].filter((n):n is number=>n!==undefined);
+    for(const page of new Set(candidates)){
+      if(sourceContent(view,host,pages,page)?.visible)return {page,total:pages.total};
+    }
+  }catch{}
+}
+async function alignSourceContent(view:any,host:Host,pages:ReturnType<typeof sourcePageMap>,page:number){
+  let target=sourceContent(view,host,pages,page);
+  for(let i=0;i<12&&host.alive()&&!target?.first&&!target?.visible;i++){
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+    target=sourceContent(view,host,pages,page);
+  }
+  if(!host.alive())return false;
+  if(target?.visible)return true;
+  if(!target?.first)return false;
+  const cfi=view.getCFI(target.index,target.first);
+  if(typeof cfi!=='string'||!cfi.startsWith('epubcfi(')||cfi.length>4096)return false;
+  await view.goTo(cfi);
+  for(let i=0;i<12&&host.alive();i++){
+    if(sourceContent(view,host,pages,page)?.visible)return true;
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+  }
+  return false;
 }
 async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View>{
   const { makeBook }=await import('foliate-js/view.js');
@@ -242,6 +298,7 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
   let fixedPage=0;
   let initialized=false;
   let preferredSourcePage=host.initialPdfPage?.page;
+  let lastPosition:Position|undefined,suppressPosition=false;
   const fixed=book.rendition?.layout==='pre-paginated';
   view.addEventListener('load',(ev:CustomEvent)=>{
     fixedPage=ev.detail.index;
@@ -268,9 +325,10 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
     if(!fixed){
       const source=sourcePages?.locate(ev.detail.pageItem,ev.detail.section?.current);
       if(epub)host.ebookLocation?.({page:ev.detail.pageItem?.label,chapter:ev.detail.tocItem?.label,source});
-      const anchor=sourceAnchorInRange(ev.detail.range,sourcePages,preferredSourcePage);
-      if(initialized&&preferredSourcePage!==undefined&&anchor?.page!==preferredSourcePage)preferredSourcePage=undefined;
-      host.position({cfi:ev.detail.cfi,fraction:ev.detail.fraction??0,...(anchor?{sourcePage:anchor.page,sourceTotal:anchor.total}:{})});
+      const anchor=sourceAnchorInRange(ev.detail.range,sourcePages,preferredSourcePage,view,host);
+      if(initialized&&!suppressPosition&&preferredSourcePage!==undefined&&anchor?.page!==preferredSourcePage)preferredSourcePage=undefined;
+      lastPosition={cfi:ev.detail.cfi,fraction:ev.detail.fraction??0,...(anchor?{sourcePage:anchor.page,sourceTotal:anchor.total}:{})};
+      if(!suppressPosition)host.position(lastPosition);
     }
   });
   const recolor=()=>{if(!fixed)view.renderer?.setStyles?.(ebookTheme(host.theme()));};
@@ -281,13 +339,38 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
   const sourceHref=requested&&book.metadata?.identifier==='urn:luma:pdf:'+requested.editionId
     ?sourcePages?.href(requested.page):undefined;
   preferredSourcePage=sourceHref?requested?.page:pos.sourcePage;
-  if(requested)host.initialPdfPageResult?.(!!sourceHref);
-  await view.init({lastLocation:sourceHref??(fixed?Math.max(0,(pos.page??1)-1):pos.cfi),showTextStart:true});
-  if(!sourceHref&&!pos.cfi&&pos.page===undefined&&Number.isFinite(pos.fraction)&&pos.fraction!>0){
-    // Existing cross-representation resumes were fraction-only; actually
-    // apply the approximate fallback instead of silently opening page one.
-    if(fixed)await view.goTo(Math.round(clamp(pos.fraction!,0,1)*(book.sections.length-1)));
-    else await view.goToFraction(clamp(pos.fraction!,0,.999999));
+  const localLocation=fixed?Math.max(0,(pos.page??1)-1):pos.cfi;
+  async function restoreLocal(){
+    await view.init({lastLocation:localLocation,showTextStart:true});
+    if(!pos.cfi&&pos.page===undefined&&Number.isFinite(pos.fraction)&&pos.fraction!>0){
+      if(fixed)await view.goTo(Math.round(clamp(pos.fraction!,0,1)*(book.sections.length-1)));
+      else await view.goToFraction(clamp(pos.fraction!,0,.999999));
+    }
+  }
+  function actualTarget(page:number):Position|undefined{
+    if(!sourcePages||!sourceContent(view,host,sourcePages,page)?.visible)return;
+    const cfi=view.lastLocation?.cfi??lastPosition?.cfi;
+    if(typeof cfi!=='string'||!cfi.startsWith('epubcfi(')||cfi.length>4096)return;
+    return {...lastPosition,cfi,fraction:view.lastLocation?.fraction??lastPosition?.fraction??0,
+      sourcePage:page,sourceTotal:sourcePages.total};
+  }
+  if(requested&&sourceHref){
+    suppressPosition=true;
+    try{
+      let accepted:Position|undefined;
+      try{
+        await view.init({lastLocation:sourceHref,showTextStart:true});
+        accepted=await alignSourceContent(view,host,sourcePages,requested.page)?actualTarget(requested.page):undefined;
+      }catch{}
+      if(accepted){lastPosition=accepted;host.initialPdfPageResult?.(true);}
+      else{
+        preferredSourcePage=pos.sourcePage;await restoreLocal();host.initialPdfPageResult?.(false);
+      }
+    }finally{suppressPosition=false;}
+    if(lastPosition&&host.alive())host.position(lastPosition);
+  }else{
+    if(requested)host.initialPdfPageResult?.(false);
+    await restoreLocal();
   }
   syncSpread();
   const spreadObserver=new ResizeObserver(syncSpread);
@@ -298,9 +381,28 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
     return fixed?view.goTo(Math.round(clamp(p,0,1)*(book.sections.length-1))):view.goToFraction(clamp(p,0,.999999));
   },atEnd:()=>!!view.renderer?.atEnd,previewPageFlip:epub?pagePreviewReader(book,fixed,sourcePages):undefined,gotoSourcePage:sourcePages?async n=>{
     const href=sourcePages.href(n);
-    if(!href)return false;
-    preferredSourcePage=n;
-    return !!await view.goTo(href);
+    if(!href||!host.alive())return false;
+    const before=lastPosition,prior=preferredSourcePage;
+    let accepted:Position|undefined;
+    suppressPosition=true;preferredSourcePage=n;
+    try{
+      try{
+        await view.goTo(href);
+        accepted=await alignSourceContent(view,host,sourcePages,n)?actualTarget(n):undefined;
+      }catch{}
+      if(!accepted&&host.alive()){
+        preferredSourcePage=prior;
+        if(before?.cfi){
+          try{
+            if(!await view.goTo(before.cfi))throw Error('Previous location unavailable');
+          }catch{throw Error('Could not return to the previous visible location. Your saved place was kept.');}
+        }
+        lastPosition=before;
+      }
+    }finally{suppressPosition=false;}
+    if(!accepted||!host.alive())return false;
+    lastPosition=accepted;host.position(accepted);
+    return true;
   }:undefined,pages:fixed?book.sections.length:undefined,paginated:true,rtl:book.dir==='rtl',recolor,destroy:()=>{
     spreadObserver.disconnect();zoom.destroy();view.close(); book.destroy?.();
     for(const p of local.values()) p.then(URL.revokeObjectURL).catch(()=>{});
