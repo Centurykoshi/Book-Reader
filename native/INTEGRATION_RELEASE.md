@@ -1,3 +1,5 @@
+**Android warning — hold off on installing this APK.** The x86_64 emulator saved the dictionary entry and reading position but failed to reopen the book after process death when account restoration blocked offline access. Never clear data or uninstall an earlier reader. The Windows ZIP passed its native reopening test.
+
 # Luma native reader • integration preview
 
 This is an offline development preview. It leaves the website and earlier releases in place. Use only the named binary attachments. The automatic GitHub source archives are for developers.
@@ -22,4 +24,3 @@ Verify each download against its SHA-256 before installing. On Windows use `Get-
 * Flutter 3.50.4, pinned framework commit `fd84ba6db81a704a5cc59ea539c3ecc244c930b3`. [Offline web renderer evidence](https://github.com/Centurykoshi/Book-Reader/actions/runs/52307733472) used the same generated HTML as both builds.
 * The Windows client and desktop website both use a pale toolbar, serif reading area, central fold, and bottom progress indicator. Windows adds a conversion status line and source-page count. The screenshots show different synthetic books and viewport sizes.
 
-Android physical-device behavior is unverified. The separate x86_64 emulator check was pending when these notes were prepared. Do not use the preview as the only copy of your library.
