@@ -11,7 +11,8 @@
     "test:local": "node tests/local.mjs",
     "test:ui": "node tests/ui-run.mjs",
     "prebuild": "node scripts/ocr-assets.mjs",
-    "prelocal": "node scripts/ocr-assets.mjs"
+    "prelocal": "node scripts/ocr-assets.mjs",
+    "test:progressive": "node tests/progressive.mjs"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.7.57",
@@ -38,6 +39,7 @@
     "vite": "^7.2.2",
     "prisma": "6.19.3",
     "@types/node": "20.19.39",
-    "@electric-sql/pglite": "0.4.1"
+    "@electric-sql/pglite": "0.4.1",
+    "fake-indexeddb": "6.0.0"
   }
 }

@@ -3,7 +3,7 @@ import {standaloneTechnicalStyle} from './epub-technical-style';
 import {strToU8,zipSync,type Zippable} from 'fflate';
 import type {ReadingBlock} from './pdf-reading-layout';
 import type {GeneratedCover} from './pdf-cover-art';
-export type Part={n:number;blocks?:ReadingBlock[];image?:Uint8Array;folio?:string};
+export type Part={n:number;sectionEnd?:boolean;blocks?:ReadingBlock[];image?:Uint8Array;folio?:string};
 export type Meta={id:string;title:string;creator?:string;language?:string};
 const x=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 type Paragraph=Extract<ReadingBlock,{kind:'paragraph'}>;
@@ -74,6 +74,8 @@ export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
     const chapter=p.blocks?.slice(0,3).some(b=>b.kind==='heading'&&(b.chapter||b.size==='title'));
     if(run.length&&(p.image||chapter||run.length>=12)){groups.push(run);run=[];}
     if(p.image)groups.push([p]);else run.push(p);
+    // Keep section IDs and offsets identical as new chapters arrive.
+    if(p.sectionEnd&&run.length){groups.push(run);run=[];}
   }
   if(run.length)groups.push(run);
   for(const group of groups){

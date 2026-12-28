@@ -2,7 +2,7 @@ import {scoped} from './shelf';
 import type {ShelfSource} from './shelf-model';
 export type PdfRect = {x:number;y:number;w:number;h:number};
 export type Position = {page?:number; cfi?:string; fraction?:number; pdfRects?:PdfRect[]};
-export type Book = { id:string; name:string; ext:string; size:number; added:number; opened:number; pos?:Position; shelfSource?:ShelfSource; shelfProgressAt?:number; pdfSourceKey?:string; pdfConversionRevision?:string; pdfOriginalLibraryId?:string };
+export type Book = { build?:{token:string;ready:number;total:number}; id:string; name:string; ext:string; size:number; added:number; opened:number; pos?:Position; shelfSource?:ShelfSource; shelfProgressAt?:number; pdfSourceKey?:string; pdfConversionRevision?:string; pdfOriginalLibraryId?:string };
 const db = new Promise<IDBDatabase>((ok, no) => {
   const req = indexedDB.open(scoped('book-reader-v1'), 1);
   req.onupgradeneeded = () => {
@@ -72,7 +72,7 @@ export async function bookFile(id:string):Promise<Blob|undefined>{
     };
   });
 }
-export async function saveBook(book:Book,file:Blob,newOnly=false){
+export async function saveBook(book:Book,file:Blob,newOnly=false,options?:{source?:File;advance?:string}){
   const split=book.ext==='epub'&&convertedEpub(book.id)&&file.size>=2*MiB;
   if(split&&file.size>150*MiB)throw new Error('This book is too large for local storage.');
   const parts:ArrayBuffer[]=[];
@@ -82,11 +82,29 @@ export async function saveBook(book:Book,file:Blob,newOnly=false){
   // their reported quota. Each part and the book metadata commit together.
   return change(['library','files'],(tx,fail)=>{
     const files=tx.objectStore('files'),library=tx.objectStore('library');
+    if(options?.advance){
+      const current=library.get(book.id);
+      current.onsuccess=()=>{
+        const row=current.result as Book|undefined;
+        if(!row?.build||row.build.token!==options.advance){
+          fail(new DOMException('This import was removed or replaced.','AbortError'));return;
+        }
+        if(book.build&&book.build.ready<=row.build.ready)return;
+        // Replace only the bytes and conversion metadata. Keep the most recent
+        // position, opened time and shelf state from this same transaction.
+        files.delete(partRange(book.id));
+        for(const [i,bytes] of parts.entries())files.put(bytes,partId(book.id,i));
+        files.put(info??file,book.id);
+        library.put({...row,size:file.size,build:book.build});
+      };
+      return;
+    }
     if(newOnly){
       // Guard the stable copy identity even without Web Locks. A conflict or
       // quota failure rolls the whole transaction back; never overwrite a row.
       library.add(book).onsuccess=()=>{
         try{
+          if(options?.source&&book.pdfSourceKey)files.put(options.source,originalKey(book.pdfSourceKey));
           for(const [i,bytes] of parts.entries())files.add(bytes,partId(book.id,i));
           files.add(info??file,book.id);
         }catch(error){fail(error);}
@@ -115,7 +133,7 @@ export const updateBook=(book:Book)=>isEdition(book.id)?change(['library','files
 }):change(['library'],t=>{
   // A late progress write from another tab must never resurrect a deleted book.
   const library=t.objectStore('library'),row=library.get(book.id);
-  row.onsuccess=()=>{if(row.result&&row.result.opened<=book.opened)library.put(book);};
+  row.onsuccess=()=>{if(row.result&&row.result.opened<=book.opened)library.put({...book,size:row.result.size,build:row.result.build});};
 });
 
 // Keep one original per PDF fingerprint, shared by all of its reading copies.

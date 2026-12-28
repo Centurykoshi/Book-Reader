@@ -123,6 +123,7 @@ export type View={
   destroy:()=>void;
   recolor?:()=>void;
   readLayout?:()=>void;
+  atEnd?:()=>boolean;
   gotoSourcePage?:(n:number)=>Promise<boolean>;
   previewPageFlip?:(value:number,signal:AbortSignal)=>Promise<PagePreview|undefined>;
   reframe?:()=>void;
@@ -252,7 +253,7 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
   return {prev:()=>view.prev(),next:()=>view.next(),seek:p=>{
     if(!initialized)return;
     return fixed?view.goTo(Math.round(clamp(p,0,1)*(book.sections.length-1))):view.goToFraction(clamp(p,0,.999999));
-  },previewPageFlip:epub?pagePreviewReader(book,fixed,sourcePages):undefined,gotoSourcePage:sourcePages?async n=>{
+  },atEnd:()=>!!view.renderer?.atEnd,previewPageFlip:epub?pagePreviewReader(book,fixed,sourcePages):undefined,gotoSourcePage:sourcePages?async n=>{
     const href=sourcePages.href(n);
     return !!href&&!!await view.goTo(href);
   }:undefined,pages:fixed?book.sections.length:undefined,paginated:true,rtl:book.dir==='rtl',recolor,destroy:()=>{

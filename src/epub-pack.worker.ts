@@ -12,7 +12,12 @@ self.onmessage=e=>{
       parts.push({n:m.n,blocks:m.blocks});self.postMessage('ok');
     }else if(m.type==='image'){
       parts.push({n:m.n,image:m.bytes});self.postMessage('ok');
-    }else if(m.type==='finish'){
+    }else if(m.type==='snapshot'||m.type==='finish'){
+      if(m.type==='snapshot'){
+        const tail=parts.find(p=>p.n===m.until);
+        if(!tail||parts.length!==m.until)throw Error('Incomplete reading section.');
+        tail.sectionEnd=true;
+      }
       const bytes=packEpub(m.meta,parts.sort((a,b)=>a.n-b.n),m.cover);
       self.postMessage(bytes,{transfer:[bytes.buffer]});
     }

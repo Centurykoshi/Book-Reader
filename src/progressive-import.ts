@@ -1,0 +1,54 @@
+import {findBook,originalPdfFile,saveBook,type Book} from './store';
+import {validate} from './reader';
+
+const jobs=new Map<string,AbortController>();
+export const isBuilding=(id:string)=>jobs.has(id);
+export const cancelBuild=(id:string)=>jobs.get(id)?.abort();
+export const buildLock=(id:string)=>'luma-epub-import:'+id;
+
+export function progressiveImports(changed:(book:Book)=>void){
+  function track(book:Book,controller:AbortController){
+    jobs.set(book.id,controller);
+    changed(book);
+    return ()=>{
+      if(jobs.get(book.id)!==controller)return;
+      jobs.delete(book.id);
+      changed(book);
+    };
+  }
+  async function advance(book:Book,data:Blob,signal:AbortSignal,ready?:number){
+    signal.throwIfAborted();
+    const previous=book.build;
+    if(!previous||ready!==undefined&&ready<=previous.ready)return;
+    const file=new File([data],book.name,{type:'application/epub+zip'});
+    await validate(file,'epub');
+    signal.throwIfAborted();
+    const build=ready===undefined?undefined:{...previous,ready};
+    const next={...book,size:file.size,build};
+    await saveBook(next,file,false,{advance:previous.token});
+    book.size=file.size;book.build=build;
+    changed(book);
+  }
+  // After a closed tab, rebuild from the retained source without replacing the
+  // readable copy until a longer verified EPUB is available.
+  function resume(book:Book){
+    if(!book.build||jobs.has(book.id)||!book.pdfSourceKey)return;
+    const controller=new AbortController(),signal=controller.signal;
+    const done=track(book,controller);
+    const run=async()=>{
+      const row=await findBook(book.id);
+      if(!row)return;
+      book.size=row.size;book.build=row.build;changed(book);
+      if(!row.build||!row.pdfSourceKey)return;
+      const file=await originalPdfFile(row.pdfSourceKey);
+      if(!file)return;
+      const {makeImportedBook}=await import('./pdf-book-import');
+      const final=await makeImportedBook(file,book.id,signal,undefined,undefined,
+        (part,n)=>advance(book,part,signal,n));
+      await advance(book,final,signal);
+    };
+    const task=navigator.locks?navigator.locks.request(buildLock(book.id),{signal},run):run();
+    void task.catch(()=>{}).finally(done);
+  }
+  return {track,advance,resume};
+}

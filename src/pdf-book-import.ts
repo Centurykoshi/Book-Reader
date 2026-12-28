@@ -14,10 +14,10 @@ export async function importedPdfId(file:Blob,signal:AbortSignal){
   const id=await whileConverting(signal,()=>crypto.subtle.digest('SHA-256',digests));
   return 'pdf-epub-v1:'+Array.from(new Uint8Array(id),n=>n.toString(16).padStart(2,'0')).join('');
 }
-export async function makeImportedBook(file:File,id:string,signal:AbortSignal,report:(n:number,total:number,phase:string)=>void=()=>{},preview?:(doc:import('pdfjs-dist').PDFDocumentProxy)=>void){
+export async function makeImportedBook(file:File,id:string,signal:AbortSignal,report:(n:number,total:number,phase:string)=>void=()=>{},preview?:(doc:import('pdfjs-dist').PDFDocumentProxy)=>void,publish?:import('./pdf-to-epub').PublishSection){
   const {convertOriginal,OriginalOnly}=await whileConverting(signal,()=>import('./pdf-to-epub'));
   try{
-    const {blob}=await whileConverting(signal,()=>convertOriginal(file,id,file.name,signal,report,preview));
+    const {blob}=await whileConverting(signal,()=>convertOriginal(file,id,file.name,signal,report,preview,publish));
     return new File([blob],file.name.replace(/\.pdf$/i,'')+'.epub',{type:'application/epub+zip'});
   }catch(error){
     if(signal.aborted)throw error;

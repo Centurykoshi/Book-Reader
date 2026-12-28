@@ -8,3 +8,4 @@ for(const file of [
   '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz'
 ])await copyFile('node_modules/'+file,path+'/'+file.split('/').pop());
 if(process.env.VERCEL_ENV==='preview')await import('../tests/ocr-smoke.mjs');
+if(process.env.VERCEL_ENV==='preview')await import('../tests/progressive.mjs');
