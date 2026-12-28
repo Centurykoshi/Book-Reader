@@ -320,28 +320,34 @@ class _EpubContentState extends State<_EpubContent>
     }
   }
 
-  // Independent navigation probe for the exact two-chapter synthetic EPUB.
-  // Hosted Windows only. Never serialize the actual CFI, book contents,
-  // metadata, path, account, or token. Android and normal builds remain inert.
+  // Explicit synthetic-only actual navigation probe. Normal builds are inert.
+  // No book text, raw CFI, metadata, path, account, or token is recorded.
   Future<void> _prepareNavigationFixture(DerivedEpubSource? source) async {
-    if (source != null ||
-        !Platform.isWindows ||
-        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
+    final hostedWindows = Platform.isWindows &&
+        Platform.environment['GITHUB_ACTIONS'] == 'true';
+    final debugAndroid = Platform.isAndroid &&
+        kDebugMode &&
+        const bool.fromEnvironment('LUMA_OFFLINE_PREVIEW') &&
+        const String.fromEnvironment('LUMA_ANDROID_EPUB_NAV_SMOKE') == _navRaw;
+    if (source != null || !(hostedWindows || debugAndroid) ||
         widget.book.format != BookFormat.epub ||
         widget.session.book.format != BookFormat.epub ||
-        widget.session.book.id != _navRaw ||
-        widget.book.id != _navRaw ||
-        widget.book.bytes != 1817 ||
-        widget.session.book.bytes != 1817)
+        widget.session.book.id != _navRaw || widget.book.id != _navRaw ||
+        widget.book.bytes != 1817 || widget.session.book.bytes != 1817) {
       return;
-    final phase = Platform.environment['LUMA_NATIVE_EPUB_NAV_SMOKE'];
-    if (phase != 'first' && phase != 'reopen') return;
+    }
     try {
       final raw = File(widget.book.localPath);
       if (!raw.uri.path.endsWith('/$_navRaw.epub') ||
+          (debugAndroid && !raw.uri.path.endsWith('/synthetic-smoke/books/$_navRaw.epub')) ||
           await raw.length() != 1817 ||
-          (await sha256.bind(raw.openRead()).first).toString() != _navRaw)
+          (await sha256.bind(raw.openRead()).first).toString() != _navRaw) {
         return;
+      }
+      final phase = debugAndroid
+          ? ((await File('${raw.parent.parent.path}/expected-cfi').exists()) ? 'reopen' : 'first')
+          : Platform.environment['LUMA_NATIVE_EPUB_NAV_SMOKE'];
+      if (phase != 'first' && phase != 'reopen') return;
       final receipt = File('${raw.path}.nav-$phase.jsonl');
       await receipt.create(exclusive: true);
       _navPhase = phase;

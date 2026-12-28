@@ -152,8 +152,8 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             setPdfMode: c.setPdfMode,
             retry: c.initialize,
             signIn: !c.enableAccount ? null : () => unawaited(c.account.signIn()),
-            signOut: () => unawaited(c.account.signOut()),
-            retrySync: () => unawaited(c.account.retry()),
+            signOut: !c.enableAccount ? null : () => unawaited(c.account.signOut()),
+            retrySync: !c.enableAccount ? null : () => unawaited(c.account.retry()),
             account: !c.enableAccount ? null : () => showDialog<void>(
               context: navigator.currentContext!,
               builder: (_) => AlertDialog(
@@ -167,7 +167,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                 ],
               ),
             ),
-            linkExistingLocal: () => _linkExisting(c),
+            linkExistingLocal: !c.enableAccount ? null : () => _linkExisting(c),
             notes: () {
               final session = c.session,
                   marks = c.session?.marks,

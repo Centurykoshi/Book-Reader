@@ -368,6 +368,12 @@ class NativeReaderController extends ChangeNotifier {
   }
 
   LumaAccountView get _accountView {
+    if (!enableAccount) {
+      return const LumaAccountView(
+        state: LumaAccountState.localOnly,
+        statusMessage: 'Offline preview · Saved on this device',
+      );
+    }
     final session = account.session, engine = account.engine;
     if (account.blocked)
       return LumaAccountView(
