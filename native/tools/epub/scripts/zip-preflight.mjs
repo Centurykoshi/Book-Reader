@@ -1,14 +1,14 @@
 const MiB=1024*1024, MAX_FILE=150*MiB;
 // Central-directory guard retains the web reader's same limits; reject duplicates and alternate path forms.
 // No paths are extracted onto disk; section assets are only in-memory blobs.
-export async function validateEpub(file){
+export async function validateEpub(file,{generatedV6=false}={}){
   if(!file.size||file.size>MAX_FILE) throw Error('Unsupported EPUB file size.');
   const tailStart=Math.max(0,file.size-65557), tail=new DataView(await file.slice(tailStart).arrayBuffer());
   let end=-1;
   for(let i=tail.byteLength-22;i>=0;--i) if(tail.getUint32(i,true)===0x06054b50&&i+22+tail.getUint16(i+20,true)===tail.byteLength){end=i;break;}
   if(end<0||tail.getUint16(end+4,true)||tail.getUint16(end+6,true)) throw Error('Damaged or split EPUB archive.');
   const total=tail.getUint16(end+10,true), length=tail.getUint32(end+12,true), start=tail.getUint32(end+16,true);
-  if(!total||total!==tail.getUint16(end+8,true)||total>4096||length>4*MiB||start+length!==tailStart+end) throw Error('Archive directory outside supported limits.');
+  if(!total||total!==tail.getUint16(end+8,true)||total>(generatedV6?20000:4096)||length>4*MiB||start+length!==tailStart+end) throw Error('Archive directory outside supported limits.');
   const cv=new DataView(await file.slice(start,start+length).arrayBuffer()), names=new Set();
   let at=0, expanded=0;
   for(let i=0;i<total;i++){

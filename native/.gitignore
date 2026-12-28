@@ -9,3 +9,4 @@ android/local.properties
 windows/flutter/ephemeral/
 **/__pycache__/
 *.pyc
+assets/pdf_conversion_v6/

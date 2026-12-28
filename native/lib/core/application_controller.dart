@@ -14,9 +14,11 @@ import '../ui/luma_ui_contract.dart';
 import 'appearance.dart';
 import 'book.dart';
 import 'pdf_conversion_job.dart';
+import 'pdf_conversion_v6_receipts.dart';
 import '../reader/converted_pdf_surface.dart';
 import '../marks/local_marks.dart';
 import '../marks/mark_session.dart';
+import '../reader/progressive_pdf_v6_surface.dart';
 import 'library_repository.dart';
 import 'local_json.dart';
 import 'local_covers.dart';
@@ -73,6 +75,9 @@ class NativeReaderController extends ChangeNotifier {
   int _appearancePending = 0;
   String? activeVariant;
   ConvertedPdfArtifact? convertedPdf;
+  int _v6DisplayedReady = 0;
+  int _v6DisplayedTotal = 0;
+  bool _v6CanPrev = false, _v6CanNext = false;
   ReaderPosition? _lastUserPosition;
   bool _activeLocalOnly = false;
   String? _conversionFallback;
@@ -182,6 +187,10 @@ class NativeReaderController extends ChangeNotifier {
     activeVariant = null;
     _markViewOverride = null;
     convertedPdf = null;
+    _v6DisplayedReady = 0;
+    _v6DisplayedTotal = 0;
+    _v6CanPrev = false;
+    _v6CanNext = false;
     _lastUserPosition = null;
     _conversionFallback = null;
   }
@@ -206,6 +215,114 @@ class NativeReaderController extends ChangeNotifier {
       : pdfMode == LumaPdfMode.original
       ? 'pdf'
       : nativePdfEpubVariant;
+
+  String get v6OwnerScope => _owner == null
+      ? 'guest'
+      : sha256.convert(utf8.encode(_owner!)).toString();
+
+  /// In the isolated preview only, automatic conversion selects v6 for a
+  /// fresh supported PDF or a previously created v6 cache. Keep every
+  /// existing v3 edition/position untouched. No silent re-conversion.
+  String _variantForBook(NativeBook raw, {bool hasOwnerHistory = false}) {
+    final legacy = _variantFor(raw.format);
+    if (!nativePdfV6PreviewEnabled || legacy != nativePdfEpubVariant)
+      return legacy;
+    final cache = conversionCacheRoot;
+    final oldStem = p.join(
+      cache.path,
+      'derived-pdf-v1',
+      '${raw.id}-$nativePdfEpubRevision',
+    );
+    if (File('$oldStem.json').existsSync() ||
+        File('$oldStem.epub').existsSync() ||
+        raw.position?.representation == nativePdfEpubVariant)
+      return legacy;
+    final existingV6 = pdfV6CacheDirectory(
+      root: root,
+      ownerScope: v6OwnerScope,
+      rawId: raw.id,
+    ).existsSync();
+    return existingV6 || (raw.position == null && !hasOwnerHistory)
+        ? nativePdfV6Variant
+        : legacy;
+  }
+
+  bool v6SessionCurrent(ReaderSession source, String scope) =>
+      _scopeCurrent(scope) &&
+      identical(session, source) &&
+      activeVariant == nativePdfV6Variant;
+
+  void reportV6Displayed(
+    ReaderSession source,
+    String scope,
+    int ready,
+    int total,
+  ) {
+    if (!v6SessionCurrent(source, scope) ||
+        ready < 1 ||
+        ready > total ||
+        total > 8000)
+      return;
+    if (_v6DisplayedReady == ready && _v6DisplayedTotal == total) return;
+    _v6DisplayedReady = ready;
+    _v6DisplayedTotal = total;
+    _v6CanPrev = false;
+    _v6CanNext = false;
+    notifyListeners();
+  }
+
+  void reportV6Navigation(
+    ReaderSession source,
+    String scope,
+    bool prev,
+    bool next,
+  ) {
+    if (!v6SessionCurrent(source, scope) ||
+        (_v6CanPrev == prev && _v6CanNext == next))
+      return;
+    _v6CanPrev = prev;
+    _v6CanNext = next;
+    notifyListeners();
+  }
+
+  Future<void> reportV6Position(
+    ReaderSession source,
+    String scope,
+    ReaderPosition pos,
+    bool moved,
+  ) async {
+    if (!v6SessionCurrent(source, scope) ||
+        pos.representation != nativePdfV6Variant ||
+        pos.page == null ||
+        pos.page! < 1 ||
+        pos.page! > _v6DisplayedReady ||
+        pos.pageCount != _v6DisplayedTotal ||
+        pos.cfi == null)
+      return;
+    // The separate v6 position sidecar owns progress during this unshipped
+    // preview. Do not overwrite raw/v3 positions or sync an unverified variant.
+    if (moved) _lastUserPosition = pos;
+    await source.setPosition(pos, persist: false);
+  }
+
+  void v6Fallback(
+    ReaderSession source,
+    String scope,
+    String reason,
+    ReaderPosition? preservedAnchor,
+  ) {
+    if (!v6SessionCurrent(source, scope)) return;
+    if (preservedAnchor?.representation == nativePdfV6Variant &&
+        preservedAnchor!.page != null &&
+        preservedAnchor.pageCount != null &&
+        preservedAnchor.page! <= preservedAnchor.pageCount!) {
+      unawaited(source.setPosition(preservedAnchor, persist: false));
+    }
+    _switchVariant('pdf');
+    error = null;
+    _conversionFallback = reason;
+    notifyListeners();
+  }
 
   Future<void> _registerOwnerBook(NativeBook book, String scope) async {
     final j = account.journal, shelf = account.shelf;
@@ -408,8 +525,8 @@ class NativeReaderController extends ChangeNotifier {
     if (mode == pdfMode) {
       final current = book;
       if (current?.format == BookFormat.pdf &&
-          activeVariant != _variantFor(current!.format)) {
-        _switchVariant(_variantFor(current.format));
+          activeVariant != _variantForBook(current!)) {
+        _switchVariant(_variantForBook(current));
         notifyListeners();
       } else if (hadMarkOverride) {
         notifyListeners();
@@ -419,7 +536,7 @@ class NativeReaderController extends ChangeNotifier {
     pdfMode = mode;
     final current = book;
     if (current?.format == BookFormat.pdf) {
-      final target = _variantFor(current!.format);
+      final target = _variantForBook(current!);
       if (activeVariant != target) _switchVariant(target);
     }
     notifyListeners();
@@ -540,7 +657,7 @@ class NativeReaderController extends ChangeNotifier {
     }
     final next = await repository.openBook(id, ownerId: owner);
     if (!_scopeCurrent(scope)) return;
-    final target = _variantFor(next.format);
+    var target = _variantForBook(next);
     ReaderPosition? initial;
     bool localOnly = false;
     if (j != null && shelf != null) {
@@ -553,17 +670,24 @@ class NativeReaderController extends ChangeNotifier {
       }
       if (row == null)
         throw const FormatException('The account book is not available.');
-      initial = row.positionFor(target);
+      // A remote or local owner position is historical even if a
+      // cross-variant lookup exposes only its portable fraction.
+      final history =
+          row.positionFor(nativePdfEpubVariant) ?? row.positionFor('pdf');
+      target = _variantForBook(next, hasOwnerHistory: history != null);
+      initial = target == nativePdfV6Variant ? null : row.positionFor(target);
       localOnly = row.localOnly;
     } else {
       final old = next.position;
-      initial = positionForRepresentation(
-        old,
-        target,
-        sourceVariant:
-            old?.representation ??
-            (next.format == BookFormat.epub ? 'epub' : 'pdf'),
-      );
+      initial = target == nativePdfV6Variant
+          ? null
+          : positionForRepresentation(
+              old,
+              target,
+              sourceVariant:
+                  old?.representation ??
+                  (next.format == BookFormat.epub ? 'epub' : 'pdf'),
+            );
     }
     _closeReader();
     _selectedRow = j == null ? id : 'local:$id';
@@ -588,6 +712,10 @@ class NativeReaderController extends ChangeNotifier {
     session?.dispose();
     activeVariant = variant;
     convertedPdf = null;
+    _v6DisplayedReady = 0;
+    _v6DisplayedTotal = 0;
+    _v6CanPrev = false;
+    _v6CanNext = false;
     final j = account.journal, shelf = account.shelf;
     final start = positionForRepresentation(
       initial,
@@ -672,11 +800,28 @@ class NativeReaderController extends ChangeNotifier {
     if (!_scopeCurrent(scope)) return;
     _markViewOverride = null;
     final last = _lastUserPosition;
-    final initial = positionForRepresentation(
-      last ?? session?.position,
-      variant,
-      sourceVariant: last?.representation ?? activeVariant,
-    );
+    final currentPosition = activeVariant == nativePdfV6Variant
+        ? session?.position
+        : last ?? session?.position;
+    // Leaving v6 for the original can use the actual source page marker,
+    // rather than guessing from partial EPUB length. Within-page CFI is
+    // preserved independently in the v6 sidecar.
+    final initial = variant == nativePdfV6Variant
+        ? null
+        : variant == 'pdf' &&
+              activeVariant == nativePdfV6Variant &&
+              currentPosition?.page != null
+        ? ReaderPosition(
+            representation: 'pdf',
+            page: currentPosition!.page,
+            pageCount: currentPosition.pageCount,
+            fraction: currentPosition.fraction,
+          )
+        : positionForRepresentation(
+            currentPosition,
+            variant,
+            sourceVariant: last?.representation ?? activeVariant,
+          );
     _conversionFallback = null;
     _installSession(raw, variant, initial, scope, owner, _activeLocalOnly);
   }
@@ -988,7 +1133,9 @@ class NativeReaderController extends ChangeNotifier {
       accountScope: _uiAccountScope,
       readerScope: s,
       title: b?.title,
-      format: convertedPdf != null && activeVariant == nativePdfEpubVariant
+      format:
+          (convertedPdf != null && activeVariant == nativePdfEpubVariant) ||
+              (activeVariant == nativePdfV6Variant && _v6DisplayedReady > 0)
           ? 'epub'
           : b?.format.name ?? '',
       loading: loading,
@@ -997,18 +1144,28 @@ class NativeReaderController extends ChangeNotifier {
       progress: nav ? pos?.fraction : null,
       originalPdfPage: originalPdf ? pos?.page : null,
       originalPdfPageCount: originalPdf ? pos?.pageCount : null,
-      positionLabel: pdf && activeVariant == 'pdf' && pos?.page != null
+      positionLabel: activeVariant == nativePdfV6Variant && pos?.page != null
+          ? 'Source page ${pos!.page} / ${pos.pageCount ?? _v6DisplayedTotal}'
+          : pdf && activeVariant == 'pdf' && pos?.page != null
           ? 'Page ${pos!.page}${pos.pageCount != null ? ' / ${pos.pageCount}' : ''}'
           : (pos?.chapter ??
                 (nav ? '${((pos?.fraction ?? 0) * 100).round()}%' : '')),
       canPrev:
           nav &&
-          (activeVariant == 'pdf' && pos?.page != null && pos?.pageCount != null
+          (activeVariant == nativePdfV6Variant
+              ? _v6CanPrev
+              : activeVariant == 'pdf' &&
+                    pos?.page != null &&
+                    pos?.pageCount != null
               ? pos!.page! > 1
               : (pos?.fraction ?? 0) > 0),
       canNext:
           nav &&
-          (activeVariant == 'pdf' && pos?.page != null && pos?.pageCount != null
+          (activeVariant == nativePdfV6Variant
+              ? _v6CanNext
+              : activeVariant == 'pdf' &&
+                    pos?.page != null &&
+                    pos?.pageCount != null
               ? pos!.page! < pos.pageCount!
               : (pos?.fraction ?? 0) < 1),
       visual: visual,
@@ -1025,14 +1182,18 @@ class NativeReaderController extends ChangeNotifier {
         typography:
             epub ||
             (pdf &&
-                activeVariant == nativePdfEpubVariant &&
-                convertedPdf != null),
+                (activeVariant == nativePdfEpubVariant &&
+                        convertedPdf != null ||
+                    activeVariant == nativePdfV6Variant &&
+                        _v6DisplayedReady > 0)),
         pdfReflow: pdf,
         pageTurnEffects:
             epub ||
             (pdf &&
-                activeVariant == nativePdfEpubVariant &&
-                convertedPdf != null),
+                (activeVariant == nativePdfEpubVariant &&
+                        convertedPdf != null ||
+                    activeVariant == nativePdfV6Variant &&
+                        _v6DisplayedReady > 0)),
         seek: nav,
         pdfOriginal: false,
         pdfZoom: false,

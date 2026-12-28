@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "revision": "english-scan-v7",
+  "parentRevision": "english-scan-v6",
+  "sourceRef": "b42e5202fe7bad0c4623280a54d3b7c5933307fa",
+  "rawBytes": 2397653,
+  "assets": {
+    "converter-v7.html": {
+      "bytes": 2393143,
+      "sha256": "a5bfd36bb6497f0dcaeeae3a9f25152aa2ad40ca899463503a234f8376d2e16d"
+    },
+    "revision-manifest.json": {
+      "bytes": 4510,
+      "sha256": "2512681ac5dfae73ce12dad5b30e1ac631bd2ac3599535ccbcb4287ce800a417"
+    }
+  }
+}

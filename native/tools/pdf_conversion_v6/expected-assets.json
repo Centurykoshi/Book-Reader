@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "revision": "english-scan-v6",
+  "sourceRef": "b42e5202fe7bad0c4623280a54d3b7c5933307fa",
+  "rawBytes": 13423377,
+  "assets": {
+    "NOTICE.txt": {
+      "bytes": 1078,
+      "sha256": "58c44605403cd9eac6af1784435723f56186127a9d51c830c409e137a2058840"
+    },
+    "converter-v6.html": {
+      "bytes": 2384682,
+      "sha256": "60d54d1914ea6624a37a28ef64021b148c04fe8aa7cbf99dd3b5a94fd1f50cb9"
+    },
+    "licenses/bmp-js-LICENSE.txt": {
+      "bytes": 1077,
+      "sha256": "9f165f5bd2b462122cacb8c6dc32028be1abb4d8ad0322e9a332f30b2ebdb833"
+    },
+    "licenses/idb-keyval-LICENSE.txt": {
+      "bytes": 555,
+      "sha256": "20c27d6339619eeb3113cb865d4e98a3f559e52964fc75caea9cb5fa72674565"
+    },
+    "licenses/is-url-LICENSE-MIT.txt": {
+      "bytes": 1036,
+      "sha256": "80957b522b0ea4ce24290953d74d818220c804d1f42cad02b8d7da1c12ce1fc1"
+    },
+    "licenses/manifest.json": {
+      "bytes": 1372,
+      "sha256": "eb0cd0ca0de31af175aa83eba9b669b69582b0e10f6c863358401cc8c873d4b9"
+    },
+    "licenses/regenerator-runtime-LICENSE.txt": {
+      "bytes": 1080,
+      "sha256": "51887a3d47051ac2fce1210562e5b9fe0830a8a8fabeb272c2d586eeb18a05fd"
+    },
+    "licenses/tessdata-LICENSE.txt": {
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "licenses/tessdata-best-LICENSE.txt": {
+      "bytes": 10173,
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    "licenses/tesseract-core-LICENSE.txt": {
+      "bytes": 11358,
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    "licenses/tesseract-js-LICENSE.md": {
+      "bytes": 11357,
+      "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+    },
+    "licenses/wasm-feature-detect-LICENSE.txt": {
+      "bytes": 11341,
+      "sha256": "bcf29b4fd3ec2cb5f9d40a0866da446f6da62170d2ccedf4aeca9cf9406dd20c"
+    },
+    "licenses/zlibjs-LICENSE.txt": {
+      "bytes": 1222,
+      "sha256": "131afe3f7bdce1698beb292fb8de1a968de01bce876122a60ef5db230471c866"
+    },
+    "ocr-manifest.json": {
+      "bytes": 825,
+      "sha256": "7523e72d167cd1eb13f13e000e3cd0ec9c4539a239ab65cd77e1fec5fd28a454"
+    },
+    "ocr-v1/eng.traineddata.gz": {
+      "bytes": 2952873,
+      "sha256": "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91"
+    },
+    "ocr-v1/tesseract-core-lstm.wasm.js": {
+      "bytes": 3954181,
+      "sha256": "775a35df6f2ae100e02609443e6bd5cafcd07983dd6175454ca4a432a7730687"
+    },
+    "ocr-v1/tesseract-core-simd-lstm.wasm.js": {
+      "bytes": 3954569,
+      "sha256": "9d7c43fb206dc9f48475228b46bf35f888fa9e6259da2e67d5a75c77049f2dc7"
+    },
+    "ocr-v1/worker.min.js": {
+      "bytes": 111162,
+      "sha256": "38645599043239c0eb6db08a6504a92dcdc292200535f3e9339cd77c4443b842"
+    },
+    "source-manifest.json": {
+      "bytes": 2079,
+      "sha256": "ad57a3539e52e294d9152109c907c218c8f96659ab4c6b79053cec8a7ee9c6e8"
+    }
+  }
+}

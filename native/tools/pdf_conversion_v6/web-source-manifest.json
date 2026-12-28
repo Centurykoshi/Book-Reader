@@ -1,0 +1,78 @@
+{
+  "revision": "english-scan-v6",
+  "sourceRef": "b42e5202fe7bad0c4623280a54d3b7c5933307fa",
+  "files": [
+    {
+      "path": "src/pdf-to-epub.ts",
+      "sha": "2858c08c7eb774c07a119e40198494f9ef5ed161"
+    },
+    {
+      "path": "src/epub-pack.worker.ts",
+      "sha": "06c9a3938861e2416bd133ba7bf974feae010af3"
+    },
+    {
+      "path": "src/epub-pack.ts",
+      "sha": "c63db07982b365fdf6b1465377a77f5f9a38854a"
+    },
+    {
+      "path": "src/pdf-reading-layout.ts",
+      "sha": "6ae2aa0f6d7acb56c049991c70c0237978220930"
+    },
+    {
+      "path": "src/pdf-reimport.ts",
+      "sha": "a2092df5a648307d4c0c7c4db8cb2c99b8c50de2"
+    },
+    {
+      "path": "src/pdf-local-range.ts",
+      "sha": "273223ab5b105afe0792bca758a5d5cfc93b3198"
+    },
+    {
+      "path": "src/epub-technical-layout.ts",
+      "sha": "6fd3e0287397e028b691f5d22eb423f5a67efac5"
+    },
+    {
+      "path": "src/pdf-technical-tags.ts",
+      "sha": "d0b773ae2b478f0d43be333f039b292cd39dd5f7"
+    },
+    {
+      "path": "src/pdf-page-palette.ts",
+      "sha": "b67cc6258d43434ffa9a6f731bb7b4551244c726"
+    },
+    {
+      "path": "src/pdf-cover-art.ts",
+      "sha": "e8470fbdd424fb7a1f85a62cf9e19a03226aef14"
+    },
+    {
+      "path": "src/pdf-visible-crop.ts",
+      "sha": "f37c9e1f5073c86fde58737ea0d35a864506c677"
+    },
+    {
+      "path": "src/epub-abort.ts",
+      "sha": "ea94d471650fa6c2158ddb41b1723c56907c6831"
+    },
+    {
+      "path": "src/epub-code-highlighter.ts",
+      "sha": "9eaba62daa69d75eb1554fbd0cd02304e8b1fe47"
+    },
+    {
+      "path": "src/epub-prism-bootstrap.ts",
+      "sha": "3855a6643e16be098065c9c9fe41c0c9fc18f682"
+    },
+    {
+      "path": "src/epub-technical-style.ts",
+      "sha": "8c51c724450a9f53b230ad391dc97b9bb5b0640f"
+    },
+    {
+      "path": "src/scan-reader.ts",
+      "sha": "acf0999ee63aa97a2caaaad23e66a493b8d51089"
+    },
+    {
+      "path": "src/scan-prose.mjs",
+      "sha": "bf39b4471b1c55724f781af64f41b6a389ed6bd1"
+    },
+    {
+      "path": "src/image-compression.ts",
+      "sha": "3435fd4dd8c5594d051c473a3304fa6b3856d5de"
+    }
+  ]
+}

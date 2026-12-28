@@ -1,0 +1,29 @@
+{
+  "name": "luma-native-pdf-conversion-v6",
+  "version": "1.0.0",
+  "description": "",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "build": "node prepare.mjs",
+    "test": "node tests/proof.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "idb-keyval": "6.2.1",
+    "pdfjs-dist": "5.7.284",
+    "playwright-core": "1.66.1",
+    "prismjs": "1.30.0",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.0.0",
+    "vite": "7.3.8",
+    "wasm-feature-detect": "1.8.0"
+  },
+  "private": true
+}

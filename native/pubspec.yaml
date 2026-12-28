@@ -31,3 +31,9 @@ flutter:
     - assets/pdf_conversion/licenses/
     - assets/epub/licenses/
     - assets/native-notices/
+    - assets/pdf_conversion_v6/converter-v6.html
+    - assets/pdf_conversion_v6/ocr-manifest.json
+    - assets/pdf_conversion_v6/source-manifest.json
+    - assets/pdf_conversion_v6/NOTICE.txt
+    - assets/pdf_conversion_v6/ocr-v1/
+    - assets/pdf_conversion_v6/licenses/

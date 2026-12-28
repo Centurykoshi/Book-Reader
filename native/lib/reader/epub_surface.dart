@@ -28,11 +28,25 @@ class DerivedEpubSource {
   final File file;
   final int bytes;
   final String sourceId, revision;
+  // Only a verified v6 derived generation supplies these source-page bounds.
+  // Ordinary EPUB and existing v3 PDF-derived EPUB retain their old behavior.
+  final int? sourcePagesReady, sourcePagesTotal;
+  final bool hostedV6Fixture;
+  bool get sourceAnchored =>
+      revision == 'english-scan-v6' &&
+      sourcePagesReady != null &&
+      sourcePagesTotal != null &&
+      sourcePagesReady! >= 1 &&
+      sourcePagesReady! <= sourcePagesTotal! &&
+      sourcePagesTotal! <= 8000;
   const DerivedEpubSource({
     required this.file,
     required this.bytes,
     required this.sourceId,
     required this.revision,
+    this.sourcePagesReady,
+    this.sourcePagesTotal,
+    this.hostedV6Fixture = false,
   });
   bool matchesRawPdf(NativeBook book, NativeBook sessionBook) =>
       book.format == BookFormat.pdf &&
@@ -62,6 +76,10 @@ class NativeEpubSurface extends StatelessWidget {
   final DerivedEpubSource? derivedSource;
   final ReaderPosition? initialPosition;
   final EpubPositionSink? onPosition;
+  final void Function(String reason)? onFailure;
+  final void Function(int page)? onUnavailableSourcePage;
+  final void Function(bool canPrev, bool canNext)? onNavigationAvailability;
+  final void Function(int page, String cfi)? onHostedV6Paint;
 
   /// Optional future annotation adapter: a genuine selected range CFI, not a
   /// page-number approximation. The normal native session receives the text.
@@ -76,6 +94,10 @@ class NativeEpubSurface extends StatelessWidget {
     this.initialPosition,
     this.onPosition,
     this.onSelection,
+    this.onFailure,
+    this.onUnavailableSourcePage,
+    this.onNavigationAvailability,
+    this.onHostedV6Paint,
   });
 
   @override
@@ -96,6 +118,10 @@ class NativeEpubSurface extends StatelessWidget {
     initialPosition: initialPosition,
     onPosition: onPosition,
     onSelection: onSelection,
+    onFailure: onFailure,
+    onUnavailableSourcePage: onUnavailableSourcePage,
+    onNavigationAvailability: onNavigationAvailability,
+    onHostedV6Paint: onHostedV6Paint,
   );
 }
 
@@ -106,6 +132,10 @@ class _EpubContent extends StatefulWidget {
   final DerivedEpubSource? derivedSource;
   final ReaderPosition? initialPosition;
   final EpubPositionSink? onPosition;
+  final void Function(String reason)? onFailure;
+  final void Function(int page)? onUnavailableSourcePage;
+  final void Function(bool canPrev, bool canNext)? onNavigationAvailability;
+  final void Function(int page, String cfi)? onHostedV6Paint;
   final void Function(String, String?)? onSelection;
 
   const _EpubContent({
@@ -117,6 +147,10 @@ class _EpubContent extends StatefulWidget {
     this.initialPosition,
     this.onPosition,
     this.onSelection,
+    this.onFailure,
+    this.onUnavailableSourcePage,
+    this.onNavigationAvailability,
+    this.onHostedV6Paint,
   });
 
   @override
@@ -150,6 +184,7 @@ class _EpubContentState extends State<_EpubContent>
   String? _navPhase;
   File? _navReceipt;
   int _navCount = 0;
+  bool _v6SmokeFixture = false;
   bool _smokeFixture = false;
   bool _smokePosition = false;
   bool _smokePaint = false;
@@ -329,6 +364,32 @@ class _EpubContentState extends State<_EpubContent>
         flush: true,
       );
     } catch (_) {}
+  }
+
+  Future<bool> _isHostedV6Fixture(DerivedEpubSource? source) async {
+    const rawId =
+        '80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff';
+    if (source == null ||
+        !source.hostedV6Fixture ||
+        !source.sourceAnchored ||
+        !Platform.isWindows ||
+        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
+        Platform.environment['LUMA_NATIVE_PDF_V6_SMOKE'] != rawId ||
+        !const bool.fromEnvironment('LUMA_PDF_V6_PREVIEW') ||
+        source.sourceId != rawId ||
+        widget.book.id != rawId ||
+        widget.book.bytes != 20704 ||
+        source.sourcePagesTotal != 31 ||
+        (source.sourcePagesReady != 30 && source.sourcePagesReady != 31) ||
+        !source.matchesRawPdf(widget.book, widget.session.book))
+      return false;
+    try {
+      final raw = File(widget.book.localPath);
+      return await raw.length() == 20704 &&
+          (await sha256.bind(raw.openRead()).first).toString() == rawId;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _recordHostedFixtureReady() async {
@@ -536,6 +597,7 @@ class _EpubContentState extends State<_EpubContent>
       widget.session.marks?.reveal = null;
     widget.session.setError(message);
     setState(() => _message = message);
+    widget.onFailure?.call(message);
   }
 
   void _handle(List<dynamic> args) {
@@ -547,8 +609,15 @@ class _EpubContentState extends State<_EpubContent>
     final type = e['type'];
     switch (type) {
       case 'ready':
-        final sections = _boundedInt(e['sections'], 4096);
+        final anchored = widget.derivedSource?.sourceAnchored == true;
+        final sections = _boundedInt(e['sections'], anchored ? 8000 : 4096);
         if (_ready || sections == null || e['fixed'] is! bool) return;
+        if (anchored && e['sourceAnchors'] != 1) {
+          _setFailure(
+            'This generated reading edition needs the source-page renderer.',
+          );
+          return;
+        }
         // A renderer requiring movement-aware persistence cannot silently
         // use an older bundle that lacks the explicit relocation protocol.
         if (widget.onPosition != null && e['positionIntent'] != 1) {
@@ -584,7 +653,25 @@ class _EpubContentState extends State<_EpubContent>
         final f = e['fraction'];
         if (f is! num || !f.isFinite || f < 0 || f > 1) return;
         final cfi = _safeCfi(e['cfi']);
-        final page = _boundedInt(e['page'], _sections);
+        final derived = widget.derivedSource;
+        final anchored = derived?.sourceAnchored == true;
+        final page = anchored
+            ? _boundedInt(e['sourcePage'], derived!.sourcePagesReady!)
+            : _boundedInt(e['page'], _sections);
+        // Never persist a proportional guess or a CFI missing its actual PDF
+        // page anchor when reading a progressively generated v6 edition.
+        if (anchored &&
+            (page == null ||
+                cfi.isEmpty ||
+                e['canPrev'] is! bool ||
+                e['canNext'] is! bool))
+          return;
+        if (anchored) {
+          widget.onNavigationAvailability?.call(
+            e['canPrev'] == true,
+            e['canNext'] == true,
+          );
+        }
         final chapter = e['chapter'];
         final sink = widget.onPosition;
         if (sink != null && e['userMoved'] is! bool) return;
@@ -593,6 +680,7 @@ class _EpubContentState extends State<_EpubContent>
           cfi: cfi.isEmpty ? null : cfi,
           chapter: chapter is String && chapter.length <= 512 ? chapter : null,
           page: page,
+          pageCount: anchored ? derived!.sourcePagesTotal : null,
         );
         if (_navPhase != null && cfi.isNotEmpty && e['userMoved'] is bool) {
           _recordNav({
@@ -624,6 +712,16 @@ class _EpubContentState extends State<_EpubContent>
           _smokePaint = true;
           _trace('fixture-paint-received');
           unawaited(_recordHostedFixtureReady());
+        }
+        break;
+      case 'fixtureV6Paint':
+        final cfi = _safeCfi(e['cfi']);
+        final page = _boundedInt(
+          e['sourcePage'],
+          widget.derivedSource?.sourcePagesReady ?? 0,
+        );
+        if (_v6SmokeFixture && _ready && page != null && cfi.isNotEmpty) {
+          widget.onHostedV6Paint?.call(page, cfi);
         }
         break;
       case 'fixtureNavigationPaint':
@@ -753,12 +851,14 @@ class _EpubContentState extends State<_EpubContent>
       _trace('book-identity-accepted');
       _smokeFixture = await _hostedFixtureGate;
       await _prepareNavigationFixture(source);
+      _v6SmokeFixture = await _isHostedV6Fixture(source);
       if (!mounted || _failed) return;
       final began = await c.evaluateJavascript(
         source:
             'window.lumaEpub.begin(${jsonEncode(_token)},$length,'
             '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
-            '${jsonEncode(_appearancePayload())},$_smokeFixture,${_navPhase != null})',
+            '${jsonEncode(_appearancePayload())},$_smokeFixture,${_navPhase != null},'
+            '${jsonEncode(source?.sourceAnchored == true ? {'ready': source!.sourcePagesReady, 'total': source.sourcePagesTotal} : null)})',
       );
       if (!_trueResult(began)) {
         _trace('begin-rejected');
@@ -809,6 +909,8 @@ class _EpubContentState extends State<_EpubContent>
     if (!_ready || _failed || !mounted || c == null) return;
     final data = value == null
         ? 'null'
+        : action == 'sourcePage'
+        ? jsonEncode(value.toInt())
         : jsonEncode(value.clamp(0, 1).toDouble());
     try {
       await c.evaluateJavascript(
@@ -824,15 +926,27 @@ class _EpubContentState extends State<_EpubContent>
   @override
   Future<void> next() => _command('next');
   @override
-  Future<void> seek(double fraction) =>
-      fraction.isFinite ? _command('seek', fraction) : Future.value();
+  Future<void> seek(double fraction) {
+    if (!fraction.isFinite) return Future.value();
+    final source = widget.derivedSource;
+    if (source?.sourceAnchored == true) {
+      final page =
+          (fraction.clamp(0, 1) * source!.sourcePagesTotal!).floor() + 1;
+      final bounded = page.clamp(1, source.sourcePagesTotal!).toInt();
+      if (bounded > source.sourcePagesReady!) {
+        widget.onUnavailableSourcePage?.call(bounded);
+        return Future.value();
+      }
+      return _command('sourcePage', bounded.toDouble());
+    }
+    return _command('seek', fraction);
+  }
 
   Map<String, dynamic> _appearancePayload() => {
     ...widget.appearance.toJson(),
     'reduceMotion': _reduceMotion,
-    // Generated PDF EPUB CSS intentionally has no body family. Only that
-    // derived representation gets a consistent book-serif default.
     'derivedPdfDefault': widget.derivedSource != null,
+    'hostedV6Fixture': _v6SmokeFixture,
   };
   void _sendTheme() {
     final c = _controller;

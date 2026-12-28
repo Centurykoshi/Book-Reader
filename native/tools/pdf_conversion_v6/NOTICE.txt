@@ -1,0 +1,17 @@
+Luma Book Reader — local PDF to EPUB conversion, english-scan-v6
+Exact web source revision: Centurykoshi/Book-Reader b42e5202fe7bad0c4623280a54d3b7c5933307fa.
+Uses PDF.js 5.7.284, fflate 0.8.4 and Prism 1.30.0, with their existing
+native converter notices. Local English OCR uses Tesseract.js 6.0.1,
+Tesseract.js-core 6.0.0, @tesseract.js-data/eng 1.0.0 (4.0.0_best_int),
+wasm-feature-detect 1.8.0 and idb-keyval 6.2.1. See included licenses and
+the exact OCR asset manifest. The original English training data is from
+the Apache-2.0 Tesseract/Naptha projects; npm wrapper metadata is MIT.
+Sources: https://github.com/naptha/tesseract.js
+https://github.com/naptha/tesseract.js-core
+https://github.com/naptha/tessdata
+https://github.com/tesseract-ocr/tessdata_best
+https://github.com/GoogleChromeLabs/wasm-feature-detect
+https://github.com/jakearchibald/idb-keyval
+Offline OCR runs in the dedicated local converter only. App runtime
+does not contact OCR servers or upload book content. EPUB book scripts
+remain disabled; the trusted converter separately runs WebAssembly only.
