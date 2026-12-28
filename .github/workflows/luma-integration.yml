@@ -1,0 +1,18 @@
+name: Luma integration
+on:
+  push:
+    branches: [native/reader-integration-20261228]
+permissions:
+  contents: read
+jobs:
+  ancestry:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          git merge-base --is-ancestor dcea8c009faae9b9e81e414ba1ff7d8ab28cfa61 HEAD
+          git cat-file -e c01491cf7cffb6d4593ad66c22691be15332fc21^{commit}
