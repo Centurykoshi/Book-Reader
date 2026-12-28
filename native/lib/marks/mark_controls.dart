@@ -136,16 +136,6 @@ class SelectionMarkTools extends StatelessWidget {
     this.onDictionary,
   });
 
-  Rect? _localAnchor(BuildContext context, Rect anchor) {
-    final box = context.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
-    final local = Rect.fromPoints(
-      box.globalToLocal(anchor.topLeft),
-      box.globalToLocal(anchor.bottomRight),
-    );
-    return local.isFinite && !local.isEmpty ? local : null;
-  }
-
   @override
   Widget build(BuildContext context) {
     final m = marks;
@@ -189,11 +179,8 @@ class SelectionMarkTools extends StatelessWidget {
               return const SizedBox.shrink();
             }
             final selected = marking && m.find(t)?.highlight == true;
-            return CustomSingleChildLayout(
-              delegate: _SelectionToolbarLayout(
-                current?.selectionAnchor,
-                (anchor) => _localAnchor(context, anchor),
-              ),
+            return _SelectionToolbar(
+              anchor: current?.selectionAnchor,
               child: Material(
                 key: const ValueKey('luma-selection-actions'),
                 color: Theme.of(ctx).colorScheme.surface,
@@ -299,13 +286,68 @@ class SelectionMarkTools extends StatelessWidget {
   }
 }
 
+/// Global transforms (including route/fractional translations) may read
+/// ancestor RenderBox sizes. Resolve them only once layout has completed,
+/// never from a child layout delegate.
+class _SelectionToolbar extends StatefulWidget {
+  const _SelectionToolbar({required this.anchor, required this.child});
+  final Rect? anchor;
+  final Widget child;
+  @override
+  State<_SelectionToolbar> createState() => _SelectionToolbarState();
+}
+
+class _SelectionToolbarState extends State<_SelectionToolbar> {
+  Rect? _measuredAnchor, _local;
+  bool _scheduled = false;
+
+  void _scheduleMeasurement() {
+    if (widget.anchor == null || _scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted) return;
+      final anchor = widget.anchor;
+      if (anchor == null) return;
+      final box = context.findRenderObject();
+      Rect? local;
+      if (box is RenderBox && box.attached && box.hasSize) {
+        final transformed = Rect.fromPoints(
+          box.globalToLocal(anchor.topLeft),
+          box.globalToLocal(anchor.bottomRight),
+        );
+        if (transformed.isFinite && !transformed.isEmpty) local = transformed;
+      }
+      if (_measuredAnchor == anchor && _local == local) return;
+      setState(() {
+        _measuredAnchor = anchor;
+        _local = local;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (_, constraints) {
+      // A changed selection or pane constraint triggers another measurement.
+      // Until then keep the safe bottom dock rather than reuse stale geometry.
+      _scheduleMeasurement();
+      return CustomSingleChildLayout(
+        delegate: _SelectionToolbarLayout(
+          widget.anchor == _measuredAnchor ? _local : null,
+        ),
+        child: widget.child,
+      );
+    },
+  );
+}
+
 /// Keep the toolbar entirely inside the actual reader pane. Prefer above
 /// the selected range, then below; large/multiline selection and tiny
 /// screens clamp the small controls to visible space.
 class _SelectionToolbarLayout extends SingleChildLayoutDelegate {
-  const _SelectionToolbarLayout(this.anchor, this.localize);
+  const _SelectionToolbarLayout(this.anchor);
   final Rect? anchor;
-  final Rect? Function(Rect) localize;
   static const double pad = 8, gap = 8;
 
   @override
@@ -328,8 +370,7 @@ class _SelectionToolbarLayout extends SingleChildLayoutDelegate {
         .clamp(pad, double.infinity)
         .toDouble();
     final viewport = Offset.zero & size;
-    final local = anchor == null ? null : localize(anchor!);
-    final target = local?.intersect(viewport);
+    final target = anchor?.intersect(viewport);
     if (target == null || target.isEmpty)
       return Offset(
         ((size.width - childSize.width) / 2).clamp(pad, edgeX).toDouble(),

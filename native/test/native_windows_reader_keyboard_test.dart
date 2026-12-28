@@ -124,11 +124,17 @@ Future<void> mount(WidgetTester t, Harness h) async {
   await t.pumpAndSettle();
 }
 
-void main() {
-  setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
-  tearDown(() => debugDefaultTargetPlatformOverride = null);
+// Flutter testWidgets tears its official platform variant down in the
+// test-body finally block, before binding.postTest verifies debug globals.
+// The ordinary package-level tearDown ran too late for that invariant.
+void windowsWidgetTest(String description, WidgetTesterCallback callback) {
+  testWidgets(description, callback,
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+}
 
-  testWidgets('Windows reader opens with arrow focus and real nested texture Focus bubbles once', (t) async {
+void main() {
+  windowsWidgetTest('Windows reader opens with arrow focus and real nested texture Focus bubbles once', (t) async {
     final h = Harness();
     await mount(t,h);
     // No click into book required after ready.
@@ -150,7 +156,7 @@ void main() {
     expect(h.calls, ['next','previous','next','previous']);
   });
 
-  testWidgets('Windows original PDF uses the same guarded actions and no held/modifier/boundary duplicate', (t) async {
+  windowsWidgetTest('Windows original PDF uses the same guarded actions and no held/modifier/boundary duplicate', (t) async {
     final h = Harness(original: true);
     await mount(t,h);
     await t.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
@@ -169,7 +175,7 @@ void main() {
     expect(h.page,4);
   });
 
-  testWidgets('Windows selected reader text, input and dictionary do not turn pages', (t) async {
+  windowsWidgetTest('Windows selected reader text, input and dictionary do not turn pages', (t) async {
     final h = Harness();
     await mount(t,h);
     h.selected = true;
@@ -201,7 +207,7 @@ void main() {
     expect(h.calls,['next']);
   });
 
-  testWidgets('preview slider arrows change draft only, closing restores actual reader key path', (t) async {
+  windowsWidgetTest('preview slider arrows change draft only, closing restores actual reader key path', (t) async {
     final h = Harness();
     await mount(t,h);
     await t.tap(find.byKey(previewKey));
@@ -222,7 +228,7 @@ void main() {
     expect(h.calls,['next']);
   });
 
-  testWidgets('book opened from shelf restores focus; non-Windows does not add a duplicate route', (t) async {
+  windowsWidgetTest('book opened from shelf restores focus; non-Windows does not add a duplicate route', (t) async {
     final h = Harness(open:false);
     await mount(t,h);
     await t.tap(find.text('A synthetic book').hitTestable());
@@ -238,7 +244,7 @@ void main() {
     expect(h.calls,['next']);
   });
 
-  testWidgets('RTL shell maps physical arrows to corresponding logical footer turns', (t) async {
+  windowsWidgetTest('RTL shell maps physical arrows to corresponding logical footer turns', (t) async {
     final h = Harness(rtl:true);
     await mount(t,h);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);

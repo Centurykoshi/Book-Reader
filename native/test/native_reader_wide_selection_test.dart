@@ -151,14 +151,23 @@ void main() {
         MaterialApp(
           theme: lumaTheme(const LumaAppearance()),
           home: Scaffold(
-            body: SelectionMarkTools(
-              marks: marks,
-              session: session,
-              color: const Color(0xffaabbcc),
-              onDictionary: (text) async {
-                dictionary.add(text);
-              },
-              child: const ColoredBox(color: Colors.white),
+            body: FractionalTranslation(
+              // Route transitions use this ancestor transform. Reading it
+              // from the child-layout delegate used to assert in debug.
+              translation: const Offset(0.015, 0.025),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 36),
+                child: SelectionMarkTools(
+                  key: const ValueKey('actual-reader-pane'),
+                  marks: marks,
+                  session: session,
+                  color: const Color(0xffaabbcc),
+                  onDictionary: (text) async {
+                    dictionary.add(text);
+                  },
+                  child: const ColoredBox(color: Colors.white),
+                ),
+              ),
             ),
           ),
         ),
@@ -169,7 +178,10 @@ void main() {
       const note = ValueKey('luma-selection-note');
       const close = ValueKey('luma-selection-dismiss');
       expect(find.byKey(toolbar), findsNothing);
-      const anchor = Rect.fromLTWH(450, 420, 70, 21);
+      final pane = tester.getRect(
+        find.byKey(const ValueKey('actual-reader-pane')),
+      );
+      final anchor = Rect.fromLTWH(pane.left + 450, pane.top + 420, 70, 21);
       session.setSelection('morning', anchor: anchor, source: nav);
       marks.select(
         MarkTarget.parse('epub', {
@@ -183,8 +195,10 @@ void main() {
       expect(find.byKey(note).hitTestable(), findsOneWidget);
       final menu = tester.getRect(find.byKey(toolbar));
       expect(menu.bottom, lessThanOrEqualTo(anchor.top));
-      expect(menu.left, greaterThanOrEqualTo(8));
-      expect(menu.right, lessThanOrEqualTo(1020));
+      expect(menu.left, greaterThanOrEqualTo(pane.left + 8));
+      expect(menu.right, lessThanOrEqualTo(pane.right - 8));
+      expect(menu.center.dx, closeTo(anchor.center.dx, 1));
+      expect(tester.takeException(), isNull);
       await tester.tap(find.byKey(dict));
       await tester.pumpAndSettle();
       expect(dictionary, ['morning']);
@@ -195,11 +209,17 @@ void main() {
       expect(marks.edits.single['highlight'], isTrue);
 
       tester.view.physicalSize = const Size(320, 440);
-      session.setSelection(
-        'quiet garden',
-        anchor: const Rect.fromLTWH(10, 12, 170, 45),
-        source: nav,
+      await tester.pumpAndSettle();
+      final resizedPane = tester.getRect(
+        find.byKey(const ValueKey('actual-reader-pane')),
       );
+      final resizedAnchor = Rect.fromLTWH(
+        resizedPane.left + 10,
+        resizedPane.top + 12,
+        170,
+        45,
+      );
+      session.setSelection('quiet garden', anchor: resizedAnchor, source: nav);
       marks.select(
         MarkTarget.parse('epub', {
           'kind': 'epub',
@@ -210,10 +230,14 @@ void main() {
       expect(find.byKey(dict).hitTestable(), findsOneWidget);
       expect(find.byKey(highlight).hitTestable(), findsOneWidget);
       final compact = tester.getRect(find.byKey(toolbar));
-      expect(compact.left, greaterThanOrEqualTo(8));
-      expect(compact.right, lessThanOrEqualTo(312));
-      expect(compact.top, greaterThanOrEqualTo(8));
-      expect(compact.bottom, lessThanOrEqualTo(432));
+      expect(compact.left, greaterThanOrEqualTo(resizedPane.left + 8 - 0.01));
+      expect(compact.right, lessThanOrEqualTo(resizedPane.right - 8 + 0.01));
+      expect(
+        compact.top,
+        greaterThanOrEqualTo(resizedAnchor.bottom + 8 - 0.01),
+      );
+      expect(compact.bottom, lessThanOrEqualTo(resizedPane.bottom - 8 + 0.01));
+      expect(tester.takeException(), isNull);
       await tester.tap(find.byKey(dict));
       await tester.pumpAndSettle();
       expect(dictionary, ['morning', 'quiet garden']);
