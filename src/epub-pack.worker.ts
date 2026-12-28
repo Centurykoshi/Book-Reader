@@ -15,7 +15,7 @@ self.onmessage=e=>{
     }else if(m.type==='scan'){
       parts.push({n:m.n,blocks:m.blocks});self.postMessage('ok');
     }else if(m.type==='image'){
-      parts.push({n:m.n,image:m.bytes});self.postMessage('ok');
+      parts.push({n:m.n,image:m.bytes,chapterHint:typeof m.chapterHint==='string'&&m.chapterHint.length<=132?m.chapterHint:undefined});self.postMessage('ok');
     }else if(m.type==='snapshot'||m.type==='finish'){
       parts.sort((a,b)=>a.n-b.n);
       if(!parts.length||parts.some((p,i)=>p.n!==saved.ready+i+1)||

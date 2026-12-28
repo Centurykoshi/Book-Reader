@@ -1,25 +1,30 @@
 type Struct={role?:string;type?:string;id?:string;children?:Struct[]};
-type Mark={type?:string;id?:string;str?:string;role?:string};
+type Semantics={role?:string;paragraphTag?:string;emphasis?:boolean;strong?:boolean};
+type Mark={type?:string;id?:string;str?:string}&Semantics;
 export function taggedItems<T extends Mark>(items:T[],tree:Struct|null){
-  const ids=new Map<string,string>();
+  const ids=new Map<string,Semantics>();
   if(tree){
     let count=0;
-    const explore=(node:Struct,context:string|undefined,depth:number)=>{
+    const explore=(node:Struct,context:Semantics,depth:number)=>{
       if(++count>18000||depth>48)return;
       const role=node.role?.toLowerCase().replace(/[ _-]/g,'');
       const native=/^h[1-6]$/.test(role??'')?'heading'+role![1]:
         role==='blockquote'?'quote':role==='code'?'code':undefined;
-      const value=native??context;
-      if(value&&node.id)ids.set(node.id,value);
+      const value={...context};
+      if(native)value.role=native;
+      if(role==='p'&&(!value.role||value.role==='quote'))value.paragraphTag='p'+count;
+      if(role==='em')value.emphasis=true;
+      if(role==='strong')value.strong=true;
+      if(node.id&&Object.keys(value).length)ids.set(node.id,value);
       for(const child of node.children??[])explore(child,value,depth+1);
     };
-    explore(tree,undefined,0);
+    explore(tree,{},0);
   }
-  const tags:Array<string|undefined>=[],out:T[]=[];
+  const tags:Array<Semantics|undefined>=[],out:T[]=[];
   for(const item of items){
     if(item.type==='beginMarkedContentProps'||item.type==='beginMarkedContent')tags.push((item.id?ids.get(item.id):undefined)??tags.at(-1));
     else if(item.type==='endMarkedContent')tags.pop();
-    else if(typeof item.str==='string')out.push(tags.at(-1)?{...item,role:tags.at(-1)}:item);
+    else if(typeof item.str==='string')out.push(tags.at(-1)?{...item,...tags.at(-1)}:item);
   }
   return out;
 }

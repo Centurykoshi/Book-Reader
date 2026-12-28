@@ -2,20 +2,20 @@ import {recoverCode,technicalLanguage,type TechnicalLanguage} from './epub-techn
 /** Conservative one-page reflow for horizontal, selectable PDF prose.
  * PDF item order is a paint order, not a reading order. Use visual geometry,
  * but leave page layouts we can't safely linearize in the original viewer. */
-type Item={str?:string;transform?:number[];width?:number;height?:number;dir?:string;fontName?:string;role?:string};
+type Item={str?:string;transform?:number[];width?:number;height?:number;dir?:string;fontName?:string;role?:string;paragraphTag?:string;emphasis?:boolean;strong?:boolean};
 type Font={bold?:boolean;mono?:boolean;italic?:boolean};
 type Geometry={box?:readonly number[];rotation?:number;technical?:boolean;confirmedCropBody?:boolean;fonts?:ReadonlyMap<string,Font>};
-type Segment={text:string;raw:string;role?:string;x:number;y:number;right:number;size:number;font:string;lead:boolean;trail:boolean};
+type Segment={text:string;raw:string;role?:string;paragraphTag?:string;emphasis?:boolean;strong?:boolean;x:number;y:number;right:number;size:number;font:string;lead:boolean;trail:boolean};
 type Row={y:number;size:number;segments:Segment[]};
 type InkRun={text:string;em?:boolean;strong?:boolean};
-type Line={text:string;ink:InkRun[];role?:string;x:number;y:number;right:number;size:number;bold:boolean;mono:boolean;italic:boolean;unclear:boolean;gaps:number[];parts:Segment[]};
-type Entry={marker:string;text:string;depth:number;ordered:boolean};
+type Line={text:string;ink:InkRun[];role?:string;paragraphTag?:string;x:number;y:number;right:number;size:number;bold:boolean;mono:boolean;italic:boolean;unclear:boolean;gaps:number[];parts:Segment[]};
+type Entry={marker:string;text:string;depth:number;ordered:boolean;ink?:InkRun[]};
 type Prose={kind:'paragraph';text:string;indent:number;italic?:boolean;strong?:boolean;ink?:InkRun[]};
 export type ReadingBlock=
   |Prose
   |{kind:'code';text:string;language?:TechnicalLanguage}
   |{kind:'quote';paragraphs:Prose[]}
-  |{kind:'heading';text:string;size:'title'|'section'|'kicker';centered:boolean;chapter?:boolean}
+  |{kind:'heading';text:string;size:'title'|'section'|'kicker';centered:boolean;chapter?:boolean;ink?:InkRun[]}
   |{kind:'list';ordered:boolean;entries:Entry[]};
 export type ReadingLayout={
   blocks:ReadingBlock[];format:'prose'|'uncertain'|'image';sampledLines:number;
@@ -29,7 +29,35 @@ const mid=(values:number[],fallback:number)=>{
 const limit=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,n));
 const medal=/^(?:([•‣◦▪●*–—-])|((?:\d{1,3}|[a-z]|[ivx]{1,6})[.)]|\((?:\d{1,3}|[a-z]|[ivx]{1,6})\)))\s+(\S.*)$/iu;
 const hierarchy=/^(?:chapter|part|section|article|appendix)\s+(?:\d+|[IVXLCDM]+\b|[A-Z]\b)/iu;
-const chapterKicker=/^chapter\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\.?$/iu;
+const chapterNumber=String.raw`(?:\d{1,4}|[ivxlcdm]{1,10}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)`;
+const chapterKicker=new RegExp(String.raw`^chapter\s+${chapterNumber}\.?$`,'iu');
+const chapterTitle=new RegExp(String.raw`^(?:chapter|part|appendix)\s+${chapterNumber}(?:[.:]|\s*[:–—-]\s+\S.{0,108})?$`,'iu');
+
+// Navigation hint only for a fixed-layout page: an actual selectable,
+// unambiguous top-of-page chapter marker. It never reorders text or changes
+// the original page image and is intentionally unavailable for OCR guesses.
+export function fixedChapterHint(items:Item[],box:readonly number[],rotation=0){
+  if(items.length>10000||Math.abs(rotation)%360||box.length!==4||!box.every(Number.isFinite))return;
+  const [left,bottom,right,top]=box,span=right-left,height=top-bottom;
+  if(span<=0||height<=0)return;
+  const runs:Segment[]=[];
+  for(const item of items){
+    if(typeof item.str!=='string')continue;
+    const text=item.str.trim().normalize('NFKC'),t=item.transform,size=Math.abs(item.height||t?.[3]||0);
+    if(!text||!t||t.length<6||!t.every(Number.isFinite)||t[0]<=0||t[3]<=0||
+      Math.abs(t[1])>Math.abs(t[0])*.13||!Number.isFinite(item.width)||size<5||
+      item.dir==='rtl'||item.dir==='ttb')continue;
+    const [x,y]=t.slice(4),end=x+Math.max(0,item.width!);
+    if(y<top-height*.28||y>top||x<left||end>right||end-x<1)continue;
+    runs.push({text,raw:item.str,x,y,right:end,size,font:item.fontName??'',lead:/^\s/u.test(item.str),trail:/\s$/u.test(item.str)});
+    if(runs.length>512)return;
+  }
+  runs.sort((a,b)=>b.y-a.y||a.x-b.x);
+  const rows:Row[]=[];
+  for(const run of runs){const last=rows.at(-1);if(last&&last.y-run.y<=limit(Math.min(last.size,run.size)*.23,.8,4.5))last.segments.push(run);else rows.push({y:run.y,size:run.size,segments:[run]});}
+  const eligible=rows.map(row=>lineFrom(row)).filter(line=>!line.unclear&&!line.gaps.length&&line.text.length<=132&&chapterTitle.test(line.text));
+  return eligible.length===1?eligible[0].text:undefined;
+}
 
 function textBetween(a:Segment,b:Segment){
   const gap=b.x-a.right,em=Math.min(a.size,b.size);
@@ -45,7 +73,7 @@ function lineFrom(row:Row,fonts?:Geometry['fonts']):Line{
     const prior=ink.at(-1);
     if(prior&&prior.em===part.em&&prior.strong===part.strong)prior.text+=part.text;else ink.push(part);
   };
-  const roles=new Map<string,number>();
+  const roles=new Map<string,number>(),paragraphTags=new Map<string,number>();
   for(const segment of row.segments.sort((a,b)=>a.x-b.x||b.right-a.right)){
     const last=parts.at(-1);
     if(last&&last.text===segment.text&&Math.abs(last.x-segment.x)<segment.size*.07&&
@@ -61,17 +89,20 @@ function lineFrom(row:Row,fonts?:Geometry['fonts']):Line{
     }
     const weight=segment.text.length;
     total+=weight;if(segment.role)roles.set(segment.role,(roles.get(segment.role)??0)+weight);
-    if(fonts?.get(segment.font)?.bold)bold+=weight;
-    if(fonts?.get(segment.font)?.mono)mono+=weight;
-    if(fonts?.get(segment.font)?.italic)italic+=weight;
+    if(segment.paragraphTag)paragraphTags.set(segment.paragraphTag,(paragraphTags.get(segment.paragraphTag)??0)+weight);
+    const face=fonts?.get(segment.font),strong=!!(segment.strong||face?.bold),emphasis=!!(segment.emphasis||face?.italic);
+    if(strong)bold+=weight;
+    if(face?.mono)mono+=weight;
+    if(emphasis)italic+=weight;
     sizes.push(...Array.from({length:limit(weight,1,20)},()=>segment.size));
-    text+=segment.text;pushInk({text:segment.text,em:fonts?.get(segment.font)?.italic,strong:fonts?.get(segment.font)?.bold});
+    text+=segment.text;pushInk({text:segment.text,em:emphasis,strong:strong});
     parts.push(segment);right=Math.max(right,segment.right);
   }
   // Large gaps before a one-word sidebar/number are still useful to detect a
   // stable table column, but an isolated running header never triggers it.
   return {text,ink,x:parts[0].x,y:row.y,right,size:mid(sizes,row.size),bold:bold>=total*.68,
-    mono:mono>=total*.75,italic:italic>=total*.96,role:[...roles].find(([,weight])=>weight>=total*.88)?.[0],unclear,gaps,parts};
+    mono:mono>=total*.75,italic:italic>=total*.96,role:[...roles].find(([,weight])=>weight>=total*.88)?.[0],
+    paragraphTag:[...paragraphTags].find(([,weight])=>weight>=total*.88)?.[0],unclear,gaps,parts};
 }
 
 function separateColumns(lines:Line[],em:number,span:number){
@@ -85,16 +116,22 @@ function separateColumns(lines:Line[],em:number,span:number){
   if(splits.filter(l=>l.text.length>=28).length>=Math.max(4,lines.length*.25))return true;
   // Staggered columns may have no matching baselines at all. Reject two
   // persistent lanes with disjoint x ranges and overlapping vertical extents.
-  const body=lines.filter(l=>l.text.length>=25&&l.size<=em*1.12);
-  for(const lane of body){
-    const divider=lane.x;
-    const left=body.filter(l=>l.right<divider-em*1.1&&divider-l.x>Math.max(em*8,span*.19));
-    if(left.length<3)continue;
-    const right=body.filter(l=>l.x>=divider-em*.55&&Math.abs(l.x-divider)<em*1.3&&l.right-l.x>em*5);
-    if(right.length<3)continue;
-    const overlap=Math.min(left[0].y,right[0].y)-Math.max(left.at(-1)!.y,right.at(-1)!.y);
-    if(overlap>em*2.8)return true;
-  }
+  const staggered=(body:Line[],margin:number,minRight:number)=>{
+    for(const lane of body){
+      const divider=lane.x;
+      const left=body.filter(l=>l.right<divider-margin&&divider-l.x>Math.max(em*8,span*.19));
+      if(left.length<3)continue;
+      const right=body.filter(l=>l.x>=divider-em*.55&&Math.abs(l.x-divider)<em*1.3&&l.right-l.x>minRight);
+      if(right.length<3)continue;
+      const overlap=Math.min(left[0].y,right[0].y)-Math.max(left.at(-1)!.y,right.at(-1)!.y);
+      if(overlap>em*2.8)return true;
+    }
+    return false;
+  };
+  if(staggered(lines.filter(l=>l.text.length>=25&&l.size<=em*1.12),em*1.1,em*5))return true;
+  // A layout made of short sentences is just as unsafe to alternate.
+  // Require persistent disjoint lanes and actual overlapping vertical ranges.
+  if(staggered(lines.filter(l=>l.text.length>=9&&/\p{L}{3}/u.test(l.text)&&l.size>=em*.8&&l.size<=em*1.12&&l.right-l.x>em*3&&!l.role?.startsWith('heading')),Math.max(em*1.8,span*.035),em*3))return true;
   return false;
 }
 function joined(a:string,b:string){
@@ -107,12 +144,27 @@ function joined(a:string,b:string){
 function lineInk(line:Line){
   return line.ink.some(run=>run.em||run.strong)?line.ink.map(run=>({...run})):undefined;
 }
+function sliceInk(runs:InkRun[],start:number){
+  const out:InkRun[]=[];let offset=0;
+  for(const run of runs){const end=offset+run.text.length;if(end>start)out.push({...run,text:run.text.slice(Math.max(0,start-offset))});offset=end;}
+  return out.some(run=>run.em||run.strong)?out:undefined;
+}
+function appendInline(block:{text:string;ink?:InkRun[]},line:Line){
+  const previous=block.text,next=joined(previous,line.text),ink=lineInk(line);
+  if(block.ink||ink){
+    const prior=block.ink??[{text:previous}];
+    if(previous.endsWith('\u00ad')){const last=prior.at(-1);if(last)last.text=last.text.slice(0,-1);}
+    else if(next===previous+' '+line.text)prior.push({text:' '});
+    prior.push(...(ink??[{text:line.text}]));block.ink=prior;
+  }
+  block.text=next;
+}
 function extendProse(paragraph:Prose,line:Line,technical:boolean){
   const previous=paragraph.text,next=joined(previous,line.text);
   if(technical){
     const ink=lineInk(line);
     if(paragraph.ink||ink){
-      const prior=paragraph.ink??[{text:previous}];
+      const prior=paragraph.ink??[{text:previous,em:paragraph.italic,strong:paragraph.strong}];
       if(previous.endsWith('\u00ad')){const last=prior.at(-1);if(last)last.text=last.text.slice(0,-1);}
       else if(next===previous+' '+line.text)prior.push({text:' '});
       prior.push(...(ink??[{text:line.text}]));paragraph.ink=prior;
@@ -159,7 +211,7 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
       unsupported+=text.length;continue;
     }
     const [x,y]=t.slice(4);
-    runs.push({text,raw:item.str,role:item.role,x,y,right:x+Math.max(0,item.width!),size,font:item.fontName??'',
+    runs.push({text,raw:item.str,role:item.role,paragraphTag:item.paragraphTag,emphasis:item.emphasis,strong:item.strong,x,y,right:x+Math.max(0,item.width!),size,font:item.fontName??'',
       lead:/^\s/.test(item.str),trail:/\s$/.test(item.str)});
   }
   if(chars<45)return noReflow('image');
@@ -232,19 +284,24 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
     const after=i+1<count?l.y-lines[i+1].y:0;
     const separated=before>pitch*1.25||after>pitch*1.3;
     const centered=l.x-left>em*.65&&Math.abs((l.x+l.right)*.5-center)<Math.max(em*1.15,span*.024)&&l.right-l.x<span*.88;
+    // Tagged body paragraphs are intentional body, not accidental headings.
+    if(l.paragraphTag)return;
+    if(chapterTitle.test(l.text)&&(i<=3||before>pitch*1.22||after>pitch*1.24)&&
+      (centered||l.x-left<em*3.6||ratio>=1.2))return {centered,size:'title' as const,chapter:true};
     const plainHeading=!/[!?](?:["”])?$/u.test(l.text)&&
       (centered||l.x-left<em*3.6||ratio>=1.30);
     // Bold is resolved from the actual loaded font when available. It is a
     // signal, not a license to turn emphasized prose or every list into a heading.
+    const sentenceEnd=/[.!?…][”’»"')\]]?$/u.test(l.text);
     if(!plainHeading||!(ratio>=1.20&&separated||ratio>=1.33||
-      (l.bold||hierarchy.test(l.text))&&ratio>=.94&&separated&&l.text.length<=82||
-      centered&&ratio>=1.02&&before>pitch*1.45&&after>pitch*1.33))return;
+      !sentenceEnd&&(l.bold||hierarchy.test(l.text))&&ratio>=.94&&separated&&l.text.length<=82||
+      !sentenceEnd&&centered&&ratio>=1.02&&before>pitch*1.45&&after>pitch*1.33))return;
     return {centered,size:ratio>=1.45?'title' as const:'section' as const};
   });
   for(let i=0;i<count-1;i++){
     const a=lines[i],b=lines[i+1],title=headings[i+1];
     const centered=a.x-left>em*.65&&Math.abs((a.x+a.right)*.5-center)<Math.max(em*1.15,span*.024);
-    if(centered&&title?.centered&&title.size==='title'&&chapterKicker.test(a.text)&&b.size>a.size*1.17&&
+    if(!a.paragraphTag&&centered&&title?.centered&&title.size==='title'&&chapterKicker.test(a.text)&&b.size>a.size*1.17&&
       a.y-b.y>em*1.15&&a.y-b.y<em*6){
       headings[i]={centered:true,size:'kicker'};
       title.chapter=true;
@@ -272,11 +329,13 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
       const quoteSignal=/^[“«‘] *\p{L}/u.test(first.text)&&/[”»’][.!?]?\s*$/u.test(group.at(-1)!.text)||
         group.every(l=>l.italic);
       if(tagged||group.length>=2&&group.length<=8&&bothMargins&&proseShape&&clearlyBounded&&quoteSignal){
-        const paragraphs:Prose[]=[];
+        const paragraphs:Prose[]=[];let priorTag:string|undefined;
         for(const [j,l] of group.entries()){
           const last=paragraphs.at(-1), gap=j?group[j-1].y-l.y:Infinity;
-          if(!last||gap>pitch*1.48)paragraphs.push({kind:'paragraph',text:l.text,indent:0,italic:l.italic,strong:l.bold,ink:lineInk(l)});
+          const changedTag=!!(l.paragraphTag&&l.paragraphTag!==priorTag),sameTag=!!(l.paragraphTag&&l.paragraphTag===priorTag);
+          if(!last||changedTag||!sameTag&&gap>pitch*1.48)paragraphs.push({kind:'paragraph',text:l.text,indent:0,italic:l.italic,strong:l.bold,ink:lineInk(l)});
           else extendProse(last,l,true);
+          priorTag=l.paragraphTag;
         }
         quotes.set(start,{end:endI,paragraphs});start=endI-1;
       }
@@ -285,7 +344,7 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
   const blocks:ReadingBlock[]=[];
   let paragraph:Extract<ReadingBlock,{kind:'paragraph'}>|undefined;
   let list:Extract<ReadingBlock,{kind:'list'}>|undefined;
-  let itemLeft=0,listLeft=0,lastBodyLeft=left,openingItalic=false;
+  let itemLeft=0,listLeft=0,lastBodyLeft=left,openingItalic=false,paragraphTag:string|undefined;
   for(let i=0;i<count;i++){
     const a=lines[i-1],b=lines[i],heading=headings[i],gap=a?a.y-b.y:Infinity;
     const code=codes.get(i),quote=quotes.get(i);
@@ -295,9 +354,9 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
       const previous=blocks.at(-1);
       if(headings[i-1]&&previous?.kind==='heading'&&previous.centered===heading.centered&&
         heading.size===previous.size&&Math.abs(a.size-b.size)<em*.12&&gap<Math.max(pitch*1.45,b.size*1.37)&&
-        !hierarchy.test(b.text)&&!/^\d+\./u.test(b.text)&&heading.size!=='kicker'){
-        previous.text=joined(previous.text,b.text);
-      }else blocks.push({kind:'heading',...heading,text:b.text});
+        !hierarchy.test(b.text)&&!heading.chapter&&!/^\d+\./u.test(b.text)&&heading.size!=='kicker'){
+        appendInline(previous,b);
+      }else blocks.push({kind:'heading',...heading,text:b.text,ink:lineInk(b)});
       paragraph=undefined;list=undefined;continue;
     }
     const marker=markers[i];
@@ -322,12 +381,12 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
       const first=b.parts[0];
       itemLeft=first.text===label&&b.parts[1]?b.parts[1].x:b.x+Math.max(em*.6,(label.length+.5)*em*.46);
       const depth=limit(Math.round((b.x-listLeft)/(em*1.05)),0,(list.entries.at(-1)?.depth??-1)+1);
-      list.entries.push({marker:label,text:marker[3],depth,ordered});
+      list.entries.push({marker:label,text:marker[3],depth,ordered,ink:sliceInk(b.ink,b.text.length-marker[3].length)});
       continue;
     }
     if(list&&gap<pitch*1.42&&b.x>=itemLeft-em*.38&&b.x-itemLeft<em*1.45){
       const entry=list.entries.at(-1)!;
-      entry.text=joined(entry.text,b.text);continue;
+      appendInline(entry,b);continue;
     }
     list=undefined;
     const returnsToMargin=paragraph&&a&&paragraph.indent>0&&Math.abs(b.x-left)<em*.6&&gap<pitch*1.24;
@@ -337,11 +396,19 @@ export function readingLayout(items:Item[],geometry:Geometry={}):ReadingLayout{
     const newSpeech=geometry.technical&&a&&end-a.right>em*1.25&&
       /[.!?…][”’»」"']?$/u.test(a.text)&&/^[“‘«「"']\s*\p{L}/u.test(b.text);
     const emphasisBreak=a?.bold&&!b.bold&&gap>pitch*1.10;
-    if(!paragraph||gap>pitch*1.39||indentChange||newSpeech||emphasisBreak||shortEnd&&(gap>pitch*1.10||geometry.technical&&/^\p{Lu}/u.test(b.text)&&a.text.length>25)){
-      paragraph={kind:'paragraph',text:b.text,indent:limit(Math.round((b.x-left)/em),0,4),
+    const taggedNew=!!(b.paragraphTag&&b.paragraphTag!==paragraphTag);
+    const taggedSame=!!(b.paragraphTag&&b.paragraphTag===paragraphTag);
+    // A modest first-line indent after a completed sentence is an ordinary
+    // paragraph boundary even when the typesetter uses unchanged line pitch.
+    const inset=b.x-left;
+    const smallIndentStart=!!(a&&inset>=em*.43&&inset<=em*3.6&&Math.abs(a.x-left)<em*.35&&
+      /[.!?…][”’»\x22')\]]?$/u.test(a.text)&&gap>=pitch*.9&&inset-(a.x-left)>em*.4);
+    if(!paragraph||taggedNew||(!taggedSame&&(gap>pitch*1.39||indentChange||smallIndentStart||newSpeech||emphasisBreak||shortEnd&&(gap>pitch*1.10||geometry.technical&&/^\p{Lu}/u.test(b.text)&&a.text.length>25)))){
+      paragraph={kind:'paragraph',text:b.text,indent:limit(Math.max(smallIndentStart?1:0,Math.round(inset/em)),0,4),
         ...(geometry.technical?{italic:b.italic,strong:b.bold,ink:lineInk(b)}:{})};
       blocks.push(paragraph);
     }else extendProse(paragraph,b,!!geometry.technical);
+    paragraphTag=b.paragraphTag;
     lastBodyLeft=b.x;
   }
   return {format:'prose',sampledLines:count,blocks};

@@ -6,6 +6,8 @@ import {palettePlan} from './pdf-page-palette';
 import {coverThumb,frontCoverPages,isCoverCanvas,maxSharedCoverBytes,type GeneratedCover} from './pdf-cover-art';
 import {outsideCropBitmapPaints,separateVisibleFolio,visibleCropText} from './pdf-visible-crop';
 import {assertConverting,conversionCancelled,whileConverting} from './epub-abort';
+import {recoverPdfFontHints} from './pdf-font-recovery';
+import {fixedChapterHint} from './pdf-reading-layout';
 export type SavedSection={ready:number;total:number;file:Blob};
 export type PublishSection=(file:Blob,ready:number,total:number)=>Promise<void>;
 type Update=(n:number,total:number,phase:'Converted'|'Reading'|'Recognizing'|'Preserving'|'Finishing')=>void;
@@ -67,7 +69,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     }
     for(let first=completed+1;first<=total;){
       const until=publish?Math.min(total,Math.ceil(first/30)*30):total;
-      const fixed:number[]=[],candidates=new Set<number>();
+      const fixed:number[]=[],candidates=new Set<number>(),chapterHints=new Map<number,string>();
       const ops=lib.OPS;
       for(let n=first;n<=until;n++){
         if(n%16===0)await pause(signal);else assertConverting(signal);
@@ -78,6 +80,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           try{
             const tc=await whileConverting(signal,()=>page.getTextContent({includeMarkedContent:true,disableNormalization:true}));assertConverting(signal);
             const items=tc.items.filter(i=>'str' in i);
+            const hint=fixedChapterHint(items,page.view,page.rotate);if(hint)chapterHints.set(n,hint);
             itemCount=items.length;
             count=items.reduce((sum,i)=>sum+(i.str?.length??0),0);
             // After the text budget is exhausted, retain remaining pages visually.
@@ -106,11 +109,9 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
                 if(!thinClip&&smaller>6&&!((paint===ops.fill||paint===ops.eoFill)&&(fill==='#ffffff'||isPaperDecoration(fill,args?.[1]?.[0],box,page.view))))art=true;
               }
               if(plan.kind==='text'&&!art){
-                const fonts=Object.keys(tc.styles).map(id=>{
-                  const f=page.commonObjs.has(id)?page.commonObjs.get(id):null;
-                  const s=f?.name??'';
-                  return [id,{bold:f?.bold||/bold|demi|heavy/i.test(s),mono:f?.monospace||/mono|courier/i.test(s)||tc.styles[id]?.fontFamily==='monospace',italic:f?.italic||/italic|oblique/i.test(s)}] as const;
-                });
+                const declaredFonts=new Set<string>();
+                for(let j=0;j<fnArray.length;j++)if(fnArray[j]===ops.setFont&&typeof argsArray[j]?.[0]==='string')declaredFonts.add(argsArray[j][0]);
+                const fonts=await recoverPdfFontHints(page.commonObjs,tc.styles,declaredFonts,signal);
                 const tree=tc.items.some(i=>'type' in i)?await whileConverting(signal,()=>page.getStructTree().catch(()=>null)):null;
                 const monoFonts=new Map(fonts);
                 const tagged=taggedItems(tc.items,tree).filter(i=>'str' in i).map(i=>monoFonts.get(i.fontName)?.mono?i:{...i,str:i.str.normalize('NFKC')});
@@ -196,7 +197,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           imageBytes+=image.size;
           if(imageBytes>138*1024*1024)throw new OriginalOnly('The illustrations exceed the local conversion budget. The original is available.');
           const bytes=new Uint8Array(await whileConverting(signal,()=>image.arrayBuffer()));
-          await rpc({type:'image',n,bytes},[bytes.buffer]);
+          await rpc({type:'image',n,bytes,chapterHint:chapterHints.get(n)},[bytes.buffer]);
           report(++completed,total,'Converted');
         }finally{canvas.width=canvas.height=1;}
       }

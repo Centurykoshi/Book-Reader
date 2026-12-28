@@ -3,7 +3,7 @@ import {standaloneTechnicalStyle} from './epub-technical-style';
 import {strToU8,strFromU8,unzipSync,zipSync,type Zippable} from 'fflate';
 import type {ReadingBlock} from './pdf-reading-layout';
 import type {GeneratedCover} from './pdf-cover-art';
-export type Part={n:number;sectionEnd?:boolean;blocks?:ReadingBlock[];image?:Uint8Array;folio?:string};
+export type Part={n:number;sectionEnd?:boolean;blocks?:ReadingBlock[];image?:Uint8Array;folio?:string;chapterHint?:string};
 export type Meta={id:string;title:string;creator?:string;language?:string};
 const x=(s:string)=>s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 type Paragraph=Extract<ReadingBlock,{kind:'paragraph'}>;
@@ -11,7 +11,7 @@ type Paragraph=Extract<ReadingBlock,{kind:'paragraph'}>;
 // cannot split a quoted passage. Keep punctuation in the source text.
 const speech=/(?<![\p{L}\p{N}])(?:“[^“”\n]+”|«[^«»\n]+»|「[^「」\n]+」|"[^"\n]+"|‘(?:[^‘’\n]|’(?=\p{L}))+’|'(?:[^'\n]|'(?=\p{L}))+')(?![\p{L}\p{N}])/gu;
 function proseMarkup(b:Paragraph,inQuote=false){
-  const runs=b.ink??[{text:b.text,em:b.italic,strong:b.strong}];
+  const runs=b.ink&&b.ink.map(r=>r.text).join('')===b.text?b.ink:[{text:b.text,em:b.italic,strong:b.strong}];
   const text=runs.map(r=>r.text).join('');
   let pos=0,index=0,offset=0,html='';
   function emit(end:number){
@@ -39,16 +39,20 @@ function proseMarkup(b:Paragraph,inQuote=false){
   if(standalone&&!inQuote)return '<blockquote class="luma-quote"><p>'+html+'</p></blockquote>';
   return '<p'+(b.indent?' class="indented"':'')+'>'+html+'</p>';
 }
+function inlineInk(text:string,ink?:{text:string;strong?:boolean;em?:boolean}[]){
+  if(!ink||ink.map(r=>r.text).join('')!==text)return x(text);
+  return ink.map(run=>{let piece=x(run.text);if(run.strong)piece='<strong>'+piece+'</strong>';if(run.em)piece='<em>'+piece+'</em>';return piece;}).join('');
+}
 function markup(b:ReadingBlock){
   if(b.kind==='heading'){
     const tag=b.size==='kicker'?'p':b.size==='title'?'h1':'h2';
-    return '<'+tag+' class="'+(b.centered?'center ':'')+(b.size==='kicker'?'kicker':'heading')+'">'+x(b.text)+'</'+tag+'>';
+    return '<'+tag+' class="'+(b.centered?'center ':'')+(b.size==='kicker'?'kicker':'heading')+'">'+inlineInk(b.text,b.ink)+'</'+tag+'>';
   }
   if(b.kind==='paragraph')return proseMarkup(b);
   if(b.kind==='code')return '<pre class="luma-code" tabindex="0"><code'+(b.language?' class="language-'+b.language+'"':'')+'>'+codeMarkup(b.text,b.language,x)+'</code></pre>';
   if(b.kind==='quote')return '<blockquote class="luma-quote">'+b.paragraphs.map(p=>proseMarkup(p,true)).join('')+'</blockquote>';
   const tag=b.ordered?'ol':'ul';
-  return '<'+tag+' class="markers">'+b.entries.map(e=>'<li class="depth'+Math.min(3,e.depth)+'">'+x(e.marker)+' '+x(e.text)+'</li>').join('')+'</'+tag+'>';
+  return '<'+tag+' class="markers">'+b.entries.map(e=>'<li class="depth'+Math.min(3,e.depth)+'">'+x(e.marker)+' '+inlineInk(e.text,e.ink)+'</li>').join('')+'</'+tag+'>';
 }
 export type PackedPages={ready:number;entries:Zippable;manifest:string;spine:string;toc:string;pages:string};
 export function emptyPages():PackedPages{
@@ -125,6 +129,13 @@ export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover,prior?:Pac
       const printLabel=p.folio?' data-luma-printed-folio="'+x(p.folio)+'"':'';
       body+='<span id="page-'+p.n+'" epub:type="pagebreak" role="doc-pagebreak" aria-label="Page '+p.n+'"'+printLabel+'></span>';
       if(p.image){
+        // A real chapter caption remains navigable even if its complex page
+        // must stay a facsimile. Duplicate running labels are not repeated.
+        if(p.chapterHint){
+          const named=x(p.chapterHint);
+          if(p.n===first)label=named;
+          if(!toc.toLowerCase().includes('>'+named.toLowerCase()+'</a>'))toc+='<li><a href="'+link+'">'+named+'</a></li>';
+        }
         const jpeg=p.image[0]===255&&p.image[1]===216;
         const asset='i'+p.n+(jpeg?'.jpg':'.png');
         body+='<figure class="luma-facsimile"><img alt="Original page '+p.n+'" src="'+asset+'"/><figcaption>Original page image. Text lookup isn’t available on this page.</figcaption></figure>';
@@ -139,7 +150,7 @@ export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover,prior?:Pac
           }else body+=markup(b);
         }
       }
-      if(p.n===1&&!h)toc+='<li><a href="'+link+'">Start</a></li>';
+      if(p.n===1&&!h&&!p.chapterHint)toc+='<li><a href="'+link+'">Start</a></li>';
       pages+='<li><a href="'+link+'">'+p.n+'</a></li>';
     }
     add('EPUB/'+file,doc(label,'<section>'+body+'</section>'));
