@@ -12,6 +12,7 @@ $conversionGate=$false
 $smokeAppData=$null
 $receiptPath=$null
 $readerReadyPath=$null
+$readerStagePath=$null
 $epubPath=$null
 $rawPath=$null
 $cache=$null
@@ -29,6 +30,40 @@ function Get-ConversionStage {
         epubPresent=($null -ne $epubPath -and (Test-Path -LiteralPath $epubPath -PathType Leaf))
         workingStages=0
         partBytes=0
+        readerStages=@()
+    }
+    # Synthetic CI receipt only: allowlisted fixed phase labels and bounded elapsed integers.
+    # Ignore partial/malformed lines, paths, extra fields, reparse points, and oversized receipts.
+    if($null -ne $readerStagePath -and (Test-Path -LiteralPath $readerStagePath -PathType Leaf)){
+        try{
+            $traceInfo=Get-Item -LiteralPath $readerStagePath -ErrorAction Stop
+            if(($traceInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and $traceInfo.Length -le 16384){
+                $labels=@(
+                    'content-init','controller-created','asset-load-requested','asset-load-dispatched','asset-load-failed',
+                    'stale-controller-rejected','untrusted-load-stop-rejected','trusted-load-stop','bridge-ready','bridge-timeout',
+                    'book-identity-accepted','begin-rejected','begin-accepted','transfer-complete','finish-rejected','finish-accepted',
+                    'native-failure','ready-received','fixture-position-received','fixture-paint-received','reader-ready-marker-written',
+                    'js-begin-accepted','js-zip-preflight-start','js-zip-preflight-pass','js-makeBook-start','js-makeBook-pass',
+                    'js-section-loader-start','js-section-loader-returned','js-section-blob-fetch','js-section-blob-read',
+                    'js-section-sanitized-blob-created','js-actual-chapter-document-loaded','js-chapter-document-unavailable',
+                    'js-view-open-start','js-view-open-pass','js-theme-applied','js-initial-location-start','js-initial-location-pass',
+                    'js-initial-fallback-start','js-initial-fallback-pass','js-ready-emitting','js-initial-position-emitting',
+                    'js-failure','js-csp-block'
+                )
+                foreach($line in @(Get-Content -LiteralPath $readerStagePath -Encoding UTF8 -TotalCount 64 -ErrorAction Stop)){
+                    if([string]::IsNullOrWhiteSpace($line) -or $line.Length -gt 256){continue}
+                    try{
+                        $record=$line | ConvertFrom-Json -ErrorAction Stop
+                        if($null -eq $record -or $record -isnot [PSCustomObject]){continue}
+                        $keys=@($record.PSObject.Properties.Name)
+                        if($keys.Count -ne 2 -or $keys -cnotcontains 'stage' -or $keys -cnotcontains 'elapsedMs'){continue}
+                        if($record.stage -isnot [string] -or $labels -cnotcontains $record.stage){continue}
+                        if(($record.elapsedMs -isnot [int] -and $record.elapsedMs -isnot [long]) -or $record.elapsedMs -lt 0 -or $record.elapsedMs -gt 300000){continue}
+                        $d.readerStages+=@([ordered]@{stage=$record.stage;elapsedMs=[long]$record.elapsedMs})
+                    }catch{continue}
+                }
+            }
+        }catch{}
     }
     if($null -ne $cache -and (Test-Path -LiteralPath $cache -PathType Container)){
         $work=@(Get-ChildItem -LiteralPath $cache -Directory -Filter 'convert-*' -ErrorAction SilentlyContinue |
@@ -119,8 +154,9 @@ try {
         $receiptPath=Join-Path $cache "$raw-prose-dialogue-v3.json"
         $epubPath=Join-Path $cache "$raw-prose-dialogue-v3.epub"
         $readerReadyPath=Join-Path $cache "$raw-prose-dialogue-v3.reader-ready.json"
+        $readerStagePath=Join-Path $cache "$raw-prose-dialogue-v3.reader-stage.jsonl"
         $rawPath=Join-Path $smokeAppData "books/$raw.pdf"
-        if((Test-Path -LiteralPath $receiptPath) -or (Test-Path -LiteralPath $epubPath) -or (Test-Path -LiteralPath $rawPath) -or (Test-Path -LiteralPath $readerReadyPath)){
+        if((Test-Path -LiteralPath $receiptPath) -or (Test-Path -LiteralPath $epubPath) -or (Test-Path -LiteralPath $rawPath) -or (Test-Path -LiteralPath $readerReadyPath) -or (Test-Path -LiteralPath $readerStagePath)){
             throw 'Synthetic source or receipt already exists; use a fresh hosted runner, never delete prior files.'
         }
     }
@@ -155,7 +191,7 @@ try {
             $process.Refresh()
             if($process.HasExited -or !$process.Responding){throw 'Native application stopped before PDF conversion receipt.'}
             if($sw.ElapsedMilliseconds-$lastDiagnostic -ge 5000){
-                try{ Write-Output ((Get-ConversionStage) | ConvertTo-Json -Compress) }catch{}
+                try{ Write-Output ((Get-ConversionStage) | ConvertTo-Json -Compress -Depth 5) }catch{}
                 $lastDiagnostic=$sw.ElapsedMilliseconds
             }
             if(Test-Path -LiteralPath $receiptPath){break}
@@ -175,7 +211,7 @@ try {
             $process.Refresh()
             if($process.HasExited -or !$process.Responding){throw 'Native reader stopped before actual EPUB display.'}
             if($readerWait.ElapsedMilliseconds-$readerLastDiagnostic -ge 5000){
-                try{ Write-Output ((Get-ConversionStage) | ConvertTo-Json -Compress) }catch{}
+                try{ Write-Output ((Get-ConversionStage) | ConvertTo-Json -Compress -Depth 5) }catch{}
                 $readerLastDiagnostic=$readerWait.ElapsedMilliseconds
             }
             if(Test-Path -LiteralPath $readerReadyPath){break}
@@ -210,7 +246,7 @@ try {
             # Error text stays in the ordinary job log; diagnostic artifact
             # contains no raw engine/browser logs, paths, URLs or credentials.
             $state['result']='failed'
-            $state | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $diagnosticsDir 'conversion-state.json') -Encoding utf8
+            $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $diagnosticsDir 'conversion-state.json') -Encoding utf8
         }catch{Write-Warning 'Could not save scoped diagnostic state.'}
         try{
             if($null -ne $process -and !$process.HasExited -and $process.Responding -and $process.MainWindowTitle -eq 'Luma Book Reader'){

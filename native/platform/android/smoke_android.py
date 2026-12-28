@@ -185,6 +185,11 @@ def launch():
     shell("am", "start", "-W", "-n", f"{APP}/{ACTIVITY}")
     wait_node(lambda s: norm(s) == "import books", "Luma library")
 
+def no_default_network():
+    active = re.search(r"^\s*Active default network:\s*(none|null)\s*$",
+                       shell("dumpsys", "connectivity"), re.MULTILINE | re.IGNORECASE)
+    return bool(active)
+
 def offline():
     shell("cmd", "connectivity", "airplane-mode", "enable")
     shell("svc", "wifi", "disable")
@@ -192,6 +197,7 @@ def offline():
     require(shell("settings", "get", "global", "airplane_mode_on") == "1",
             "Could not establish airplane-mode test")
     require(shell("settings", "get", "global", "wifi_on") == "0", "Wi-Fi still enabled")
+    wait("no active default network", no_default_network, 35)
 
 def return_library():
     # The compact Flutter reader owns back-navigation.
@@ -204,7 +210,7 @@ def open_saved_book(title):
 
 def dictionary_check():
     click_label("Dictionary")
-    wait_node(lambda s: norm(s) == "look up a word", "dictionary input")
+    tap_node(wait_node(lambda s: norm(s) == "look up a word", "dictionary input"))
     shell("input", "text", "serene")
     # Search via real dialog action; if keyboard covers results, it may be
     # dismissed by Android Back, never by a hidden app bridge.
@@ -263,6 +269,7 @@ def main():
         visible_words("luminous white lamp", "android-epub-reopen.png", 80)
         require(shell("settings", "get", "global", "airplane_mode_on") == "1", "Airplane mode changed")
         require(shell("settings", "get", "global", "wifi_on") == "0", "Wi-Fi changed")
+        require(no_default_network(), "Default network returned during offline test")
         result["offlineReopen"] = True
         return_library()
         open_saved_book("prose")

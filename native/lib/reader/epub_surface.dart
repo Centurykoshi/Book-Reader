@@ -5,12 +5,22 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/appearance.dart';
 import '../core/book.dart';
 import '../core/reader_session.dart';
+
+/// Windows InAppWebView 0.6.0 creates separate public controller wrappers
+/// for onWebViewCreated and onLoadStop. Only their underlying platform
+/// controller identity identifies this trusted WebView (not a reused view ID).
+@visibleForTesting
+bool sameNativeEpubController(
+  InAppWebViewController callback,
+  InAppWebViewController? registered,
+) => registered != null && identical(callback.platform, registered.platform);
 
 /// A derived EPUB is a renderer input, never a second library book.
 class DerivedEpubSource {
@@ -138,6 +148,84 @@ class _EpubContentState extends State<_EpubContent>
   bool _smokePosition = false;
   bool _smokePaint = false;
   bool _smokeWriting = false;
+  late final Future<bool> _hostedFixtureGate;
+  Future<File?>? _smokeTraceFile;
+  Future<void> _traceTail = Future<void>.value();
+  final _traceClock = Stopwatch()..start();
+  int _traceCount = 0;
+
+  // Only fixed stage labels are persisted, and only for the exact synthetic
+  // fixture in the hosted Windows or deliberately flagged Android debug smoke.
+  static const _jsTraceStages = {
+    'begin-accepted',
+    'zip-preflight-start',
+    'zip-preflight-pass',
+    'makeBook-start',
+    'makeBook-pass',
+    'section-loader-start',
+    'section-loader-returned',
+    'section-blob-fetch',
+    'section-blob-read',
+    'section-sanitized-blob-created',
+    'actual-chapter-document-loaded',
+    'chapter-document-unavailable',
+    'view-open-start',
+    'view-open-pass',
+    'theme-applied',
+    'initial-location-start',
+    'initial-location-pass',
+    'initial-fallback-start',
+    'initial-fallback-pass',
+    'ready-emitting',
+    'initial-position-emitting',
+  };
+
+  void _trace(String stage) {
+    final traceFile = _smokeTraceFile;
+    if (traceFile == null || _traceCount >= 64) return;
+    _traceCount++;
+    final elapsedMs = _traceClock.elapsedMilliseconds;
+    _traceTail = _traceTail
+        .then((_) async {
+          final file = await traceFile;
+          if (file == null) return;
+          await file.writeAsString(
+            '${jsonEncode({'stage': stage, 'elapsedMs': elapsedMs})}\n',
+            mode: FileMode.append,
+            flush: true,
+          );
+        })
+        .catchError((Object _) {
+          // Smoke diagnostics must not affect the reader.
+        });
+  }
+
+  void _traceJavascript(String message) {
+    const prefix = 'LUMA_EPUB_TRACE ';
+    if (_smokeTraceFile == null || !message.startsWith(prefix)) return;
+    final phase = message.substring(prefix.length);
+    if (_jsTraceStages.contains(phase)) {
+      _trace('js-$phase');
+    } else if (phase.startsWith('failure-after ')) {
+      _trace('js-failure'); // Never record dynamic exception details.
+    } else if (phase.startsWith('CSP ')) {
+      _trace('js-csp-block'); // Never record URI or diagnostic text.
+    }
+  }
+
+  Future<File?> _prepareHostedTrace(DerivedEpubSource source) async {
+    try {
+      if (!await _hostedFixtureGate) return null;
+      final f = File(
+        '${source.file.path.substring(0, source.file.path.length - 5)}.reader-stage.jsonl',
+      );
+      // Never append to or overwrite an existing trace.
+      await f.create(exclusive: true);
+      return f;
+    } catch (_) {
+      return null;
+    }
+  }
 
   int? _boundedInt(Object? x, int max) =>
       x is num && x.isFinite && x >= 1 && x <= max && x == x.roundToDouble()
@@ -147,26 +235,45 @@ class _EpubContentState extends State<_EpubContent>
   @override
   void initState() {
     super.initState();
+    final source = widget.derivedSource;
+    _hostedFixtureGate = _isHostedFixture(source);
+    if (source != null && _fixtureCandidate(source)) {
+      _smokeTraceFile = _prepareHostedTrace(source);
+      _trace('content-init');
+    }
     // Includes platform-view creation as well as actual content startup.
     _deadline = Timer(const Duration(seconds: 120), () {
       if (!_ready) _setFailure('The local EPUB renderer did not become ready.');
     });
   }
 
+  bool _fixtureCandidate(DerivedEpubSource source) {
+    final hostedWindows =
+        Platform.isWindows &&
+        Platform.environment['GITHUB_ACTIONS'] == 'true' &&
+        Platform.environment['LUMA_NATIVE_EPUB_SMOKE'] == _smokeRaw;
+    final debugAndroid =
+        Platform.isAndroid &&
+        kDebugMode &&
+        const String.fromEnvironment('LUMA_ANDROID_EPUB_SMOKE') == _smokeRaw;
+    return (hostedWindows || debugAndroid) &&
+        source.sourceId == _smokeRaw &&
+        source.revision == _smokeRevision &&
+        widget.book.id == _smokeRaw &&
+        widget.book.bytes == 1042 &&
+        source.matchesRawPdf(widget.book, widget.session.book) &&
+        source.file.uri.path.endsWith('/$_smokeRaw-$_smokeRevision.epub');
+  }
+
   Future<bool> _isHostedFixture(DerivedEpubSource? source) async {
-    if (!Platform.isWindows ||
-        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
-        Platform.environment['LUMA_NATIVE_EPUB_SMOKE'] != _smokeRaw ||
-        source == null ||
-        source.sourceId != _smokeRaw ||
-        source.revision != _smokeRevision ||
-        widget.book.id != _smokeRaw ||
-        widget.book.bytes != 1042 ||
-        !source.file.uri.path.endsWith('/$_smokeRaw-$_smokeRevision.epub'))
+    if (source == null || !_fixtureCandidate(source)) return false;
+    try {
+      final raw = File(widget.book.localPath);
+      if (await raw.length() != 1042) return false;
+      return (await sha256.bind(raw.openRead()).first).toString() == _smokeRaw;
+    } catch (_) {
       return false;
-    final raw = File(widget.book.localPath);
-    if (await raw.length() != 1042) return false;
-    return (await sha256.bind(raw.openRead()).first).toString() == _smokeRaw;
+    }
   }
 
   Future<void> _recordHostedFixtureReady() async {
@@ -211,6 +318,7 @@ class _EpubContentState extends State<_EpubContent>
       );
       if (!mounted || _failed || !_ready || await marker.exists()) return;
       await part.rename(marker.path);
+      _trace('reader-ready-marker-written');
       debugPrint('LUMA_EPUB_STAGE Hosted fixture painted and relocated');
     } catch (_) {
       // Diagnostics never alter the reader or expose private errors.
@@ -241,6 +349,7 @@ class _EpubContentState extends State<_EpubContent>
 
   void _setFailure(String message) {
     if (!mounted || _failed) return;
+    _trace('native-failure');
     _failed = true;
     _ready = false;
     _deadline?.cancel();
@@ -267,6 +376,7 @@ class _EpubContentState extends State<_EpubContent>
           _setFailure('The EPUB reading-position renderer needs updating.');
           return;
         }
+        _trace('ready-received');
         _sections = sections;
         _deadline?.cancel();
         _ready = true;
@@ -291,6 +401,7 @@ class _EpubContentState extends State<_EpubContent>
         );
         if (_smokeFixture && cfi.isNotEmpty && e['userMoved'] == false) {
           _smokePosition = true;
+          _trace('fixture-position-received');
           unawaited(_recordHostedFixtureReady());
         }
         unawaited(
@@ -309,6 +420,7 @@ class _EpubContentState extends State<_EpubContent>
       case 'fixturePaint':
         if (_smokeFixture && e['visible'] == true) {
           _smokePaint = true;
+          _trace('fixture-paint-received');
           unawaited(_recordHostedFixtureReady());
         }
         break;
@@ -331,13 +443,16 @@ class _EpubContentState extends State<_EpubContent>
   }
 
   Future<void> _start(InAppWebViewController c, WebUri? url) async {
-    if (_starting ||
-        _started ||
-        _failed ||
-        !mounted ||
-        c != _controller ||
-        !_assetUrl(url))
+    if (_starting || _started || _failed || !mounted) return;
+    if (!sameNativeEpubController(c, _controller)) {
+      _trace('stale-controller-rejected');
       return;
+    }
+    if (!_assetUrl(url)) {
+      _trace('untrusted-load-stop-rejected');
+      return;
+    }
+    _trace('trusted-load-stop');
     _starting = true;
     _localUrl = url.toString();
     try {
@@ -359,7 +474,11 @@ class _EpubContentState extends State<_EpubContent>
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
       if (!mounted || _failed) return;
-      if (!bridgeReady) throw const FormatException('Book engine unavailable.');
+      if (!bridgeReady) {
+        _trace('bridge-timeout');
+        throw const FormatException('Book engine unavailable.');
+      }
+      _trace('bridge-ready');
       _started = true;
       debugPrint('LUMA_EPUB_STAGE Trusted local reader and bridge ready');
       final source = widget.derivedSource;
@@ -377,7 +496,8 @@ class _EpubContentState extends State<_EpubContent>
           length != (source?.bytes ?? widget.book.bytes)) {
         throw const FormatException('Invalid local book size.');
       }
-      _smokeFixture = await _isHostedFixture(source);
+      _trace('book-identity-accepted');
+      _smokeFixture = await _hostedFixtureGate;
       if (!mounted || _failed) return;
       final began = await c.evaluateJavascript(
         source:
@@ -385,8 +505,11 @@ class _EpubContentState extends State<_EpubContent>
             '${jsonEncode((widget.initialPosition ?? widget.session.position).toJson())},'
             '${jsonEncode(_appearancePayload())},$_smokeFixture)',
       );
-      if (!_trueResult(began))
+      if (!_trueResult(began)) {
+        _trace('begin-rejected');
         throw const FormatException('Book engine unavailable.');
+      }
+      _trace('begin-accepted');
       var received = 0;
       final input = await file.open(mode: FileMode.read);
       try {
@@ -409,12 +532,16 @@ class _EpubContentState extends State<_EpubContent>
       } finally {
         await input.close();
       }
+      _trace('transfer-complete');
       debugPrint('LUMA_EPUB_STAGE Local book transfer completed');
       final ended = await c.evaluateJavascript(
         source: 'window.lumaEpub.finish()',
       );
-      if (!_trueResult(ended))
+      if (!_trueResult(ended)) {
+        _trace('finish-rejected');
         throw const FormatException('Book engine unavailable.');
+      }
+      _trace('finish-accepted');
     } catch (_) {
       _setFailure(
         'Could not load this local EPUB. Please reopen a valid DRM-free file.',
@@ -520,6 +647,7 @@ class _EpubContentState extends State<_EpubContent>
           useHybridComposition: true,
         ),
         onWebViewCreated: (controller) {
+          _trace('controller-created');
           _controller = controller;
           controller.addJavaScriptHandler(
             handlerName: 'lumaEpubEvent',
@@ -530,10 +658,17 @@ class _EpubContentState extends State<_EpubContent>
           );
           // Install the handler before the only trusted local navigation.
           // The same ordering is required by the working native converter.
+          _trace('asset-load-requested');
           unawaited(
-            controller.loadFile(assetFilePath: _asset).catchError((Object _) {
-              _setFailure('Could not start the local EPUB renderer.');
-            }),
+            controller
+                .loadFile(assetFilePath: _asset)
+                .then<void>((_) {
+                  _trace('asset-load-dispatched');
+                })
+                .catchError((Object _) {
+                  _trace('asset-load-failed');
+                  _setFailure('Could not start the local EPUB renderer.');
+                }),
           );
         },
         shouldOverrideUrlLoading: (controller, nav) async {
@@ -582,6 +717,7 @@ class _EpubContentState extends State<_EpubContent>
           );
         },
         onLoadStop: (controller, url) => _start(controller, url),
+        onConsoleMessage: (_, message) => _traceJavascript(message.message),
         onReceivedError: (controller, request, error) {
           if (request.isForMainFrame == true) {
             _setFailure('Could not start the local EPUB renderer.');
