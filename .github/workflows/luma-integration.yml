@@ -1,87 +1,20 @@
-# Isolated native dual-edition correction. No deployment, Android build or user content.
-name: Luma native Windows dual-edition reader proof
+# Package exact dual source-tested offline-only preview. No emulator or live deployment.
+name: Luma dual-edition offline Android ARM64 source-tested preview
 on:
   push:
-    branches: [native/windows-reader-controls-20261228]
+    branches: [native/android-dual-offline-20261228]
     paths: ['native/**','.github/workflows/luma-integration.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: luma-windows-reader-controls
+  group: luma-dual-offline-package-20261228
   cancel-in-progress: true
 jobs:
-  converter-proof:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-reader-controls-20261228' && github.event.repository.private == false
+  arm64-preview:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/android-dual-offline-20261228' && github.event.repository.private == false && github.event.before == '95d6277933bfc05365a44d318aded2230c7705f7'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          fetch-depth: 6
-      - name: Verify exact isolated source ancestry
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c3039337933876655a25137e1eab91518254e843
-          test "$(git rev-parse HEAD^^)" = a41801556f0f116d80f4df81cdce5da011883108
-          test "$(git rev-parse HEAD^^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
-      - name: Rebuild combined reader from locked dependencies
-        run: |
-          npm ci --ignore-scripts
-          node native/tools/epub/scripts/build-epub.mjs
-          git diff --exit-code -- native/assets/epub/reader.html native/assets/epub/build-receipt.json
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
-        with:
-          name: combined-reader
-          path: |
-            native/assets/epub/reader.html
-            native/assets/epub/build-receipt.json
-          retention-days: 1
-      - name: Generate exact packaged offline conversion assets
-        working-directory: native/tools/pdf_conversion_v6
-        run: |
-          npm ci --ignore-scripts
-          npm run build
-          node ../pdf_conversion_hybrid1/prepare.mjs
-      - name: Generate exact synthetic fixtures for native host
-        working-directory: native/tools/pdf_conversion_v6
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/luma-v6-test-venv"
-          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==13.0.0' 'PyMuPDF==1.26.6'
-          test -f /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf
-          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" tests/fixtures.py
-          test "$(wc -c < tests/fixtures/long31.pdf)" -eq 20704
-          test "$(sha256sum tests/fixtures/long31.pdf | cut -d ' ' -f1)" = 80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff
-          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" ../pdf_conversion_hybrid1/tests/create-fixtures.py ../pdf_conversion_hybrid1/tests/host-fixture
-          test -x /usr/bin/google-chrome
-      - name: Upload only exact original synthetic fixture for fresh native host proof
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: Luma-V6-Synthetic-Long31-Fixture
-          path: native/tools/pdf_conversion_v6/tests/fixtures/long31.pdf
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
-      - name: Upload only exact authored hybrid fixture for native proof
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
-        with:
-          name: Luma-Hybrid1-Synthetic-Five-Fixture
-          path: native/tools/pdf_conversion_hybrid1/tests/host-fixture/authored-readable-and-footer.pdf
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
-  windows-v6:
-    needs: converter-proof
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/windows-reader-controls-20261228' && github.event.repository.private == false
-    runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 40
     env:
       FLUTTER_SUPPRESS_ANALYTICS: 'true'
       CI: 'true'
@@ -89,127 +22,107 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 6
-      - name: Fetch exact version-pinned Flutter SDK
-        shell: pwsh
+          fetch-depth: 2
+      - name: Verify exact Windows source suite and package-only change
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference='Stop'
-          $sdk=Join-Path $env:RUNNER_TEMP 'luma-flutter'
-          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git $sdk
-          if ($LASTEXITCODE -ne 0) { throw 'Flutter checkout failed' }
-          if ((git -C $sdk rev-parse HEAD).Trim() -ne 'fd84ba6db81a704a5cc59ea539c3ecc244c930b3') { throw 'Unexpected Flutter revision' }
-          "$sdk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Generate exact same offline v6 assets on Windows
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '95d6277933bfc05365a44d318aded2230c7705f7'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/luma-integration.yml native/platform/android/offline_preview.py)"
+          test "$(gh run view 52341633113 --repo Centurykoshi/Book-Reader --json headSha --jq .headSha)" = '95d6277933bfc05365a44d318aded2230c7705f7'
+          test "$(gh run view 52341633113 --repo Centurykoshi/Book-Reader --json conclusion --jq .conclusion)" = success
+          test "$(gh run view 52341633113 --repo Centurykoshi/Book-Reader --json jobs --jq '.jobs[] | select(.name=="windows-v6") | .conclusion')" = success
+      - name: Build pinned converter
         working-directory: native/tools/pdf_conversion_v6
-        shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'
           npm ci --ignore-scripts
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ../pdf_conversion_hybrid1/prepare.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Retrieve only the exact synthetic long31 source
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: Luma-V6-Synthetic-Long31-Fixture
-          path: native/tools/pdf_conversion_v6/tests/host-fixture
-      - name: Retrieve only the exact synthetic hybrid five-page source
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          name: Luma-Hybrid1-Synthetic-Five-Fixture
-          path: native/tools/pdf_conversion_hybrid1/tests/host-fixture
-      - name: Analyze and test native sources
+      - name: Fetch exact official Flutter SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${RUNNER_TEMP}/luma-flutter"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch 3.50.4 --single-branch https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          printf '%s\n' "$sdk/bin" >> "$GITHUB_PATH"
+          test -d "$JAVA_HOME_17_X64"
+          printf '%s\n' "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Test isolated preview identity and generate fresh runner
         working-directory: native
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference='Stop'
-          flutter config --enable-windows-desktop --no-analytics
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          set -euo pipefail
+          flutter config --no-analytics
+          python3 -B -m unittest discover -s platform/android -p 'test_*.py'
+          python3 -B platform/android/offline_preview.py test
+          test ! -e android
+          stage="$RUNNER_TEMP/luma-offline-runner"
+          test ! -e "$stage"
+          flutter create --no-pub --platforms=android --org com.centurykoshi --project-name luma_book_reader_native "$stage"
+          python3 platform/android/configure_runner.py "$stage/android"
+          # Deliberately do not attach the shared OAuth callback to this test.
+          python3 platform/android/offline_preview.py configure "$stage/android"
+          cp -R "$stage/android" android
           flutter pub get --enforce-lockfile
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 platform/android/patch_webview_gradle.py "$PWD"
+      - name: Analyze and test exact dual native source on pinned SDK
+        working-directory: native
+        shell: bash
+        run: |
+          set -euo pipefail
           flutter analyze --no-pub --no-fatal-infos
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dart test/native_v6_portable_sync_smoke.dart
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter test --no-pub --reporter expanded
           flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true test/native_pdf_hybrid_policy_test.dart test/native_pdf_hybrid_bridge_test.dart
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s platform/windows -p "test_*.py"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build dual preview and verify exact package assets
-        shell: pwsh
+      - name: Assemble and verify offline preview
+        working-directory: native
         run: |
-          $ErrorActionPreference='Stop'
-          & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native -V6Preview -HybridPreview
-          python ./native/tools/verify_reader_assets.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python ./native/tools/pdf_conversion_v6/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python ./native/tools/pdf_conversion_hybrid1/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Preserve exact already-built dual verification package for isolated runtime reuse (not a release)
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
-        with:
-          name: Luma-Windows-Dual-Edition-Build-Unreleased
-          path: |
-            native/dist/windows/Luma-Book-Reader-Windows-x64.zip
-            native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-      - name: Actual historical-page native buttons, preview and 30 to 31 lifecycle proof
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          & ./native/platform/windows/smoke_v6_host.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip -Fixture ./native/tools/pdf_conversion_v6/tests/host-fixture/long31.pdf
-          foreach ($name in @('Luma-Windows-V6-Actual-Final-Reader.png','Luma-Windows-V6-Actual-Page-Preview.png','Luma-Windows-V6-Host-Proof.json')) {
-            $file=Join-Path 'native/dist/windows' $name
-            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual synthetic host proof: $name" }
-          }
-      - name: Actual fresh hybrid text and original artwork in the same native binary
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          & ./native/platform/windows/smoke_hybrid1_host.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip -Fixture ./native/tools/pdf_conversion_hybrid1/tests/host-fixture/authored-readable-and-footer.pdf
-          foreach ($name in @('Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png','Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png','Luma-Windows-Hybrid-Actual-Proof.json')) {
-            $file=Join-Path 'native/dist/windows' $name
-            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual hybrid synthetic host proof: $name" }
-          }
-      - name: Upload scoped synthetic host failure diagnostics
-        if: failure()
+          set -euo pipefail
+          flutter build apk --dart-define=LUMA_OFFLINE_PREVIEW=true --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true --no-pub --release --target-platform android-arm64 --split-per-abi
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          test -s "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$aapt" && test -x "$signer"
+          python3 platform/android/offline_preview.py verify "$apk" --aapt "$aapt"
+          python3 tools/verify_reader_assets.py "$apk" --android
+          python3 tools/pdf_conversion_v6/verify_bundle.py "$apk" --android
+          python3 tools/pdf_conversion_hybrid1/verify_bundle.py "$apk" --android
+          python3 - "$apk" "$aapt" <<'PY'
+          import sys,zipfile,struct,re,subprocess
+          badging=subprocess.check_output([sys.argv[2],'dump','badging',sys.argv[1]],text=True)
+          native=[line for line in badging.splitlines() if line.startswith('native-code:')]
+          assert len(native)==1 and re.findall(r"'([^']+)'",native[0])==['arm64-v8a']
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              libs=[n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')]
+              assert libs and all(n.startswith('lib/arm64-v8a/') for n in libs)
+              for n in libs:
+                  with z.open(n) as f: h=f.read(20)
+                  assert h[:4]==bytes((127,69,76,70)) and h[4:6]==bytes((2,1)) and struct.unpack_from('<H',h,18)[0]==183
+          PY
+          "$signer" verify --verbose --print-certs "$apk"
+          mkdir -p dist/android
+          cp "$apk" dist/android/Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk
+          cd dist/android
+          sha256sum Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk > Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk.sha256
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          apk=pathlib.Path('Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk')
+          receipt=dict(sourceCommit='95d6277933bfc05365a44d318aded2230c7705f7',windowsFullSourceSuiteRun=52341633113,windowsSourceTestsPassed=131,hostedLinuxSourceTestsRunId=int(__import__('os').environ['GITHUB_RUN_ID']),hostedLinuxSourceSuitePassed=True,syntheticX86_64EmulatorColdRestartVerified=False,androidRuntimeGate='not run for this package; previous managed emulator retained actual connected WiFi/default route before app launch',buildCommit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),packageId='com.centurykoshi.lumareader.offlinedual20261228',abi='arm64-v8a',mode='release AOT, ephemeral test signing',offlineReadingTest=True,signInSupported=False,physicalDeviceRuntimeVerified=False,hybridConverterIncluded=True,bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
+          pathlib.Path('Luma-Android-Dual-Offline-Preview-Provenance.json').write_text(json.dumps(receipt,indent=2)+'\n')
+          print(json.dumps(receipt))
+          PY
+      - name: Upload only APK, digest and preview provenance
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: Luma-Windows-Dual-Host-Failure-Diagnostics
+          name: Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview
           path: |
-            native/dist/windows/Luma-Windows-V6-Host-Failure.png
-            native/dist/windows/Luma-Windows-V6-Actual-Final-Reader.png
-            native/dist/windows/Luma-Windows-V6-Actual-Page-Preview.png
-            native/dist/windows/Luma-Windows-V6-Actual-Conversion-Loading.png
-            native/dist/windows/Luma-Windows-V6-Host-Proof.json
-            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png
-            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png
-            native/dist/windows/Luma-Windows-Hybrid-Actual-Proof.json
-          if-no-files-found: ignore
-          retention-days: 1
-          compression-level: 0
-      - name: Upload isolated dual preview with exact actual host evidence
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: Luma-Windows-Dual-Edition-Preview
-          path: |
-            native/dist/windows/Luma-Book-Reader-Windows-x64.zip
-            native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
-            native/dist/windows/Luma-Windows-V6-Actual-Final-Reader.png
-            native/dist/windows/Luma-Windows-V6-Actual-Page-Preview.png
-            native/dist/windows/Luma-Windows-V6-Actual-Conversion-Loading.png
-            native/dist/windows/Luma-Windows-V6-Host-Proof.json
-            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png
-            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png
-            native/dist/windows/Luma-Windows-Hybrid-Actual-Proof.json
+            native/dist/android/Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk
+            native/dist/android/Luma-Book-Reader-Android-ARM64-Dual-Offline-Preview.apk.sha256
+            native/dist/android/Luma-Android-Dual-Offline-Preview-Provenance.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
           compression-level: 0
 
