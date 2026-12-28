@@ -1,3 +1,4 @@
+import {scanReader} from './scan-reader';
 import {pageCompressor,imageTarget,losslessPage,shouldCompress} from './image-compression';
 import {localPdfRange} from './pdf-local-range';
 import {taggedItems,isPaperDecoration} from './pdf-technical-tags';
@@ -5,7 +6,7 @@ import {palettePlan} from './pdf-page-palette';
 import {coverThumb,frontCoverPages,isCoverCanvas,maxSharedCoverBytes,type GeneratedCover} from './pdf-cover-art';
 import {outsideCropBitmapPaints,separateVisibleFolio,visibleCropText} from './pdf-visible-crop';
 import {assertConverting,conversionCancelled,whileConverting} from './epub-abort';
-type Update=(n:number,total:number,phase:'Reading'|'Preserving'|'Finishing')=>void;
+type Update=(n:number,total:number,phase:'Reading'|'Recognizing'|'Preserving'|'Finishing')=>void;
 export class OriginalOnly extends Error{}
 export const pause=(signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
   if(signal.aborted){reject(conversionCancelled());return;}
@@ -22,10 +23,11 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
   assertConverting(signal);lib.GlobalWorkerOptions.workerSrc=url;
   let task:ReturnType<typeof lib.getDocument>|undefined;
   let worker:Worker|undefined, disposed=false,workerFailed=false;
+  const scans=scanReader(signal);
   const rng=localPdfRange(lib.PDFDataRangeTransport,file,()=>dispose());
   function dispose(){
     if(disposed)return;
-    disposed=true;rng.abort();worker?.terminate();
+    disposed=true;scans.close();rng.abort();worker?.terminate();
     // Fire cleanup once, but never make the queue wait for a shut-down PDF worker.
     try{void task?.destroy().catch(()=>{});}catch{}
   }
@@ -50,7 +52,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     const tag=(s:string)=>{const v=meta?.metadata?.get(s);return typeof v==='string'?v:Array.isArray(v)?v[0]:undefined;};
     const title=String(info.Title||tag('dc:title')||name.replace(/\.pdf$/i,'')).slice(0,500), creator=String(info.Author||tag('dc:creator')||'').slice(0,500);
     const language=String(tag('dc:language')||'und');
-    const fixed:number[]=[];let chars=0;
+    const fixed:number[]=[],candidates=new Set<number>();let chars=0;
     let endOfCoverSearch=frontCoverPages,leadReflowText=0;
     const ops=lib.OPS;
     for(let n=1;n<=total;n++){
@@ -117,7 +119,10 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
             // turn art in the book proper into an invented jacket.
             if((count>=270&&itemCount>=5)||leadReflowText>=420)endOfCoverSearch=n-1;
           }
-        }else fixed.push(n);
+        }else{
+          fixed.push(n);
+          if(count<45)candidates.add(n);
+        }
       }finally{page.cleanup();}
     }
     const compactPage=pageCompressor();
@@ -125,7 +130,8 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     for(const [i,n] of fixed.entries()){
       // Rendering, canvas encoding and the worker round trip already yield on each page.
       assertConverting(signal);
-      report(n,total,'Preserving');
+      const scan=candidates.has(n);
+      report(n,total,scan?'Recognizing':'Preserving');
       const page=await whileConverting(signal,()=>doc.getPage(n)),canvas=document.createElement('canvas');
       try{
         const base=page.getViewport({scale:1});
@@ -135,6 +141,13 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
         const paint=page.render({canvas,viewport,background:'white'});
         const kill=()=>{try{paint.cancel();}catch{}};signal.addEventListener('abort',kill,{once:true});
         try{await whileConverting(signal,()=>paint.promise);}finally{signal.removeEventListener('abort',kill);}
+        if(scan){
+          const blocks=await scans.read(canvas);
+          if(blocks){
+            await rpc({type:'scan',n,blocks});
+            continue;
+          }
+        }
         const budget=Math.max(20000,Math.floor((imageTarget-imageBytes)/(fixed.length-i)));
         const image=await whileConverting(signal,()=>shouldCompress(file)?compactPage(canvas,budget,signal):losslessPage(canvas));
         if(!cover&&n<=endOfCoverSearch){

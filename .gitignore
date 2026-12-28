@@ -2,3 +2,4 @@ node_modules/
 dist/
 .env*
 .openai/
+/public/ocr-v1/

@@ -9,7 +9,9 @@
     "local": "vite --host localhost",
     "test:backup": "node --test tests/backup.test.mjs",
     "test:local": "node tests/local.mjs",
-    "test:ui": "node tests/ui-run.mjs"
+    "test:ui": "node tests/ui-run.mjs",
+    "prebuild": "node scripts/ocr-assets.mjs",
+    "prelocal": "node scripts/ocr-assets.mjs"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.7.57",
@@ -26,7 +28,9 @@
     "@trpc/client": "11.4.4",
     "@trpc/server": "11.4.4",
     "zod": "4.3.6",
-    "@prisma/adapter-pg": "6.19.3"
+    "@prisma/adapter-pg": "6.19.3",
+    "@tesseract.js-data/eng": "1.0.0",
+    "tesseract.js": "6.0.1"
   },
   "devDependencies": {
     "playwright-core": "^1.56.1",
