@@ -1,5 +1,5 @@
 import type {PagePreview} from './epub-page-preview';
-type Config={total?:number;value:number;title:string;preview?:(value:number,signal:AbortSignal)=>Promise<PagePreview|undefined>;select:(value:number)=>void};
+type Config={availability?:(n:number)=>string;loaded?:number;total?:number;value:number;title:string;preview?:(value:number,signal:AbortSignal)=>Promise<PagePreview|undefined>;select:(value:number)=>void};
 export function bindEpubPageFlip(panel:HTMLElement,trigger:HTMLElement,onOutside:()=>void){
   const range=panel.querySelector<HTMLInputElement>('input[type=range]')!;
   const card=panel.querySelector<HTMLElement>('.epub-flip-card')!;
@@ -38,6 +38,13 @@ export function bindEpubPageFlip(panel:HTMLElement,trigger:HTMLElement,onOutside
     previewJump.setAttribute('aria-label',state.total?'Go to previewed page '+range.value+' of '+state.total:
       'Go to previewed position, '+range.value+' percent');
   }
+  function status(message:string){
+    discard();
+    const note=document.createElement('p');
+    note.className='epub-flip-unavailable';note.setAttribute('role','status');note.textContent=message;
+    sheet.replaceChildren(note);sheet.dataset.mode='unavailable';
+    card.setAttribute('aria-busy','false');previewJump.disabled=true;
+  }
   function update(){
     if(!config)return;
     const state=config,n=range.valueAsNumber, max=state.total??100,min=state.total?1:0;
@@ -46,6 +53,9 @@ export function bindEpubPageFlip(panel:HTMLElement,trigger:HTMLElement,onOutside
     fraction.textContent=label;
     range.setAttribute('aria-valuetext',state.total?'Page '+n+' of '+state.total:n+' percent');
     range.style.setProperty('--epub-flip-fill',100*(n-min)/Math.max(1,max-min)+'%');
+    const waiting=state.availability?.(n);
+    if(waiting){status(waiting);return;}
+    if(state.loaded&&n>state.loaded){status('Page '+n+' is ready. Select Go to page to read it.');return;}
     card.setAttribute('aria-busy','true');
     // While the previous page is fading out, it must not commit the new
     // thumb target. The separately labeled Go control is always available.
@@ -66,6 +76,8 @@ export function bindEpubPageFlip(panel:HTMLElement,trigger:HTMLElement,onOutside
     const state=config;if(!state)return;
     const value=range.valueAsNumber;
     if(!Number.isFinite(value))return;
+    const waiting=state.availability?.(value);
+    if(waiting){status(waiting);return;}
     close();
     if(value!==state.value)state.select(value);
   }
@@ -96,5 +108,8 @@ export function bindEpubPageFlip(panel:HTMLElement,trigger:HTMLElement,onOutside
     if(!config||event.key!=='Escape')return;
     event.preventDefault();close();
   },true);
-  return {open,close,isOpen:()=>!panel.hidden};
+  function refreshAvailability(){
+    if(config?.loaded&&range.valueAsNumber>config.loaded)update();
+  }
+  return {open,close,refreshAvailability,isOpen:()=>!panel.hidden};
 }

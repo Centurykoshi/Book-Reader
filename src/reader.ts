@@ -208,7 +208,10 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
   }
   check(host);
   const view=document.createElement('foliate-view') as any;
-  host.surface.className='surface mode-book'; host.surface.replaceChildren(view);
+  host.surface.className='surface mode-book';
+  // Preserve the decoded outgoing sheet until the next batch is positioned.
+  const bridge=host.surface.querySelector(':scope > [data-section-bridge]');
+  if(bridge)host.surface.insertBefore(view,bridge);else host.surface.replaceChildren(view);
   view.addEventListener('external-link',(ev:Event)=>ev.preventDefault());
   let fixedPage=0;
   let initialized=false;

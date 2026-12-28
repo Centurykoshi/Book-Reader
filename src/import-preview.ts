@@ -10,6 +10,16 @@ export function importPreview(doc:PDFDocumentProxy,host:HTMLElement,signal:Abort
   const input=panel.querySelector('input')!;
   const [prev,next]=panel.querySelectorAll('button');
   input.max=String(doc.numPages);
+  const notice=document.createElement('span');
+  notice.setAttribute('role','status');
+  notice.style.fontSize='.85rem';
+  const nav=panel.querySelector('nav')!;
+  nav.style.flexWrap='wrap';nav.append(notice);
+  let processed=0,requested=0;
+  function progress(n:number){
+    processed=n;
+    if(requested)notice.textContent='Page '+requested+' is being prepared. '+processed+' of '+doc.numPages+' processed.';
+  }
   let displayed=1,wanted=1,revision=0,task:RenderTask|undefined,closed=false;
   function controls(n:number){
     input.value=String(n);prev.disabled=n===1;next.disabled=n===doc.numPages;
@@ -17,6 +27,10 @@ export function importPreview(doc:PDFDocumentProxy,host:HTMLElement,signal:Abort
   async function show(n:number){
     if(closed||signal.aborted)return;
     wanted=Math.max(1,Math.min(doc.numPages,Math.round(n)||displayed));
+    // The cover is visible immediately, but a jump must not bypass the EPUB queue.
+    if(wanted>1){
+      requested=wanted;wanted=displayed;controls(displayed);progress(processed);return;
+    }
     controls(wanted);
     const id=++revision;
     task?.cancel();
@@ -58,5 +72,5 @@ export function importPreview(doc:PDFDocumentProxy,host:HTMLElement,signal:Abort
   window.addEventListener('keydown',keys,true);
   signal.addEventListener('abort',close,{once:true});
   void show(1);
-  return {close,get page(){return displayed;}};
+  return {close,progress,get page(){return displayed;}};
 }

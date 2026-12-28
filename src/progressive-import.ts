@@ -1,4 +1,4 @@
-import {findBook,originalPdfFile,saveBook,type Book} from './store';
+import {bookFile,findBook,originalPdfFile,saveBook,type Book} from './store';
 import {validate} from './reader';
 
 const jobs=new Map<string,AbortController>();
@@ -7,12 +7,20 @@ export const cancelBuild=(id:string)=>jobs.get(id)?.abort();
 export const buildLock=(id:string)=>'luma-epub-import:'+id;
 
 export function progressiveImports(changed:(book:Book)=>void){
+  const counts=new Map<string,number>();
+  function progress(book:Book,n:number){
+    if(!book.build||!jobs.has(book.id))return;
+    counts.set(book.id,n);changed(book);
+  }
+  function processed(book:Book){
+    return Math.max(book.build?.ready??0,counts.get(book.id)??0);
+  }
   function track(book:Book,controller:AbortController){
     jobs.set(book.id,controller);
     changed(book);
     return ()=>{
       if(jobs.get(book.id)!==controller)return;
-      jobs.delete(book.id);
+      jobs.delete(book.id);counts.delete(book.id);
       changed(book);
     };
   }
@@ -29,8 +37,7 @@ export function progressiveImports(changed:(book:Book)=>void){
     book.size=file.size;book.build=build;
     changed(book);
   }
-  // After a closed tab, rebuild from the retained source without replacing the
-  // readable copy until a longer verified EPUB is available.
+  // Continue from the last committed EPUB, including its original page anchors.
   function resume(book:Book){
     if(!book.build||jobs.has(book.id)||!book.pdfSourceKey)return;
     const controller=new AbortController(),signal=controller.signal;
@@ -40,15 +47,17 @@ export function progressiveImports(changed:(book:Book)=>void){
       if(!row)return;
       book.size=row.size;book.build=row.build;changed(book);
       if(!row.build||!row.pdfSourceKey)return;
-      const file=await originalPdfFile(row.pdfSourceKey);
-      if(!file)return;
+      const [file,partial]=await Promise.all([originalPdfFile(row.pdfSourceKey),bookFile(row.id)]);
+      if(!file||!partial)return;
+      await validate(new File([partial],row.name,{type:'application/epub+zip'}),'epub');
       const {makeImportedBook}=await import('./pdf-book-import');
-      const final=await makeImportedBook(file,book.id,signal,undefined,undefined,
-        (part,n)=>advance(book,part,signal,n));
+      const final=await makeImportedBook(file,book.id,signal,
+        (n,_total,phase)=>{if(phase==='Converted')progress(book,n);},undefined,
+        (part,n)=>advance(book,part,signal,n),{file:partial,ready:row.build.ready,total:row.build.total});
       await advance(book,final,signal);
     };
     const task=navigator.locks?navigator.locks.request(buildLock(book.id),{signal},run):run();
     void task.catch(()=>{}).finally(done);
   }
-  return {track,advance,resume};
+  return {track,advance,resume,progress,processed};
 }

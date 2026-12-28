@@ -95,9 +95,17 @@ let appearanceIdentity='light', originalPdf=false;
 try{originalPdf=localStorage.getItem(originalKey)==='true';}catch{}
 let books:Book[]=[];
 let mountedPart:Book['build'];
+function pendingPage(book:Book,n:number){
+  const part=book.build;
+  if(!part||n<=part.ready)return '';
+  const done=sections.processed(book);
+  if(!isBuilding(book.id))return 'Conversion paused. Reopen this book to continue. Pages 1–'+part.ready+' are ready.';
+  return 'Page '+n+' is being prepared. '+done+' of '+part.total+' processed · Pages 1–'+part.ready+' ready.';
+}
 function sectionStatus(book:Book){
   const part=book.build;
-  return part?(isBuilding(book.id)?'EPUB · ':'Paused · ')+part.ready+' of '+part.total+' pages ready':'EPUB · '+shortBytes(book.size);
+  if(!part)return 'EPUB · '+shortBytes(book.size);
+  return isBuilding(book.id)?sections.processed(book)+' / '+part.total+' processed · '+part.ready+' ready':'Paused · '+part.ready+' of '+part.total+' ready';
 }
 const sections=progressiveImports(book=>{
   const saved=books.find(b=>b.id===book.id);
@@ -106,6 +114,7 @@ const sections=progressiveImports(book=>{
     if(current?.id===book.id&&current.added===book.added){
       current.size=book.size;current.build=book.build;
       $('filetype').textContent=book.build?sectionStatus(book):'EPUB';
+      epubJump.refreshAvailability();
     }
     const meta=library.querySelector<HTMLElement>('[data-section-id="'+CSS.escape(book.id)+'"]');
     if(meta){
@@ -324,16 +333,29 @@ async function continueReading(active:View,target?:number){
   const latest=await findBook(book.id);
   if(!latest||view!==active||current!==book)return;
   book.build=latest.build;book.size=latest.size;
-  if(latest.build&&latest.build.ready<=part.ready){
+  const destination=target??part.ready+1;
+  if(latest.build&&destination>latest.build.ready){
     if(!isBuilding(book.id))sections.resume(book);
-    flash('Preparing the next pages. Your place is saved.');
+    flash(pendingPage(book,destination));
     return;
   }
   const bytes=await bookFile(book.id);
   if(!bytes||view!==active||current!==book)return;
-  if(await open(book,new File([bytes],book.name,{type:bytes.type}),true)){
-    await view?.gotoSourcePage?.(target??part.ready+1);
+  const outgoing=target===undefined&&!motion.matches?takeWarm():undefined;
+  if(outgoing?.ready()){
+    outgoing.root.dataset.sectionBridge='true';
+    outgoing.root.classList.remove('epub-corner-staging');
+    outgoing.sheet.classList.add('epub-outgoing-visible');
   }
+  let used=false;
+  try{
+    if(await open(book,new File([bytes],book.name,{type:bytes.type}),true)){
+      const incoming=view;
+      if(await incoming?.gotoSourcePage?.(destination)&&incoming===view&&target===undefined){
+        turn('next',incoming,outgoing);used=true;
+      }
+    }
+  }finally{if(!used)outgoing?.dispose();}
 }
 function request(command:Command){
   const active=view;
@@ -570,10 +592,13 @@ function openPageFlip(){
   if(current?.ext!=='epub'||!mounted||controls.hidden||epubJump.isOpen())return;
   discardSideTap();stopTurn();progress.open=false;appearance.open=false;highlightUI.close();dict.reset();
   const source=epubLabel.source&&mounted.gotoSourcePage?epubLabel.source:undefined;
-  const total=source&&mountedPart?(current?.build?.ready??mountedPart.total):source?.total??mounted.pages;
+  const book=current,part=mountedPart;
+  const total=part?.total??source?.total??mounted.pages;
   epubJump.open({total,value:source?.page??position.page??Math.round((position.fraction??0)*100),
+    availability:part?(n:number)=>pendingPage(book,n):undefined,
+    loaded:part?.ready,
     title:epubLabel.chapter||$('booktitle').textContent||'Book position',preview:mounted.previewPageFlip,
-    select:n=>{if(view===mounted)request(source?{sourcePage:n}:{fraction:total?(total>1?(n-1)/(total-1):0):n/100});}});
+    select:n=>{if(view===mounted)request(source||part?{sourcePage:n}:{fraction:total?(total>1?(n-1)/(total-1):0):n/100});}});
 }
 footerTrigger.onclick=event=>{
   if(current?.ext!=='epub')return;event.preventDefault();
@@ -719,7 +744,9 @@ function close(){
   dict.reset();marks.clear();$('reading-notes').hidden=true;
   flushPosition();
   visitingPassage=false;$('passage-status').hidden=true;
-  view?.destroy();view=undefined; persisted=false; surface.replaceChildren();content.scrollTop=0;
+  view?.destroy();view=undefined; persisted=false;
+  for(const child of Array.from(surface.children))if(!child.hasAttribute('data-section-bridge'))child.remove();
+  content.scrollTop=0;
 }
 const libraryToggle=$<HTMLButtonElement>('library-toggle');
 function setLibraryExpanded(expanded:boolean){
@@ -1027,7 +1054,13 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       };
       try{
         const converted=await makeImportedBook(file,plan.id,signal,(page,total,phase)=>{
-          if(handedOff||signal.aborted)return;
+          if(signal.aborted)return;
+          if(phase==='Converted'){
+            if(draft)sections.progress(draft,page);
+            else preview?.progress(page);
+            return;
+          }
+          if(handedOff)return;
           $('pdf-import-label').textContent=phase==='Finishing'?'Building EPUB…':
             (phase==='Recognizing'?'Reading scanned text':phase==='Preserving'?'Preparing images':'Reading PDF')+' · page '+page+' of '+total;
         },doc=>{if(!signal.aborted)preview=importPreview(doc,$('pdf-import-loading'),signal);},publish);

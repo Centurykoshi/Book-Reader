@@ -1,6 +1,6 @@
 import {codeMarkup} from './epub-code-highlighter';
 import {standaloneTechnicalStyle} from './epub-technical-style';
-import {strToU8,zipSync,type Zippable} from 'fflate';
+import {strToU8,strFromU8,unzipSync,zipSync,type Zippable} from 'fflate';
 import type {ReadingBlock} from './pdf-reading-layout';
 import type {GeneratedCover} from './pdf-cover-art';
 export type Part={n:number;sectionEnd?:boolean;blocks?:ReadingBlock[];image?:Uint8Array;folio?:string};
@@ -50,7 +50,40 @@ function markup(b:ReadingBlock){
   const tag=b.ordered?'ol':'ul';
   return '<'+tag+' class="markers">'+b.entries.map(e=>'<li class="depth'+Math.min(3,e.depth)+'">'+x(e.marker)+' '+x(e.text)+'</li>').join('')+'</'+tag+'>';
 }
-export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
+export type PackedPages={ready:number;entries:Zippable;manifest:string;spine:string;toc:string;pages:string};
+export function emptyPages():PackedPages{
+  return {ready:0,entries:{},manifest:'',spine:'',toc:'',pages:''};
+}
+
+// Only resume our own locally generated EPUB, never a user-supplied archive.
+export function restorePages(bytes:Uint8Array,ready:number,id:string){
+  const state=emptyPages();
+  const files=unzipSync(bytes);
+  const opf=strFromU8(files['EPUB/book.opf']),nav=strFromU8(files['EPUB/nav.xhtml']);
+  const extract=(text:string,pattern:RegExp)=>{
+    const match=text.match(pattern);
+    if(!match)throw Error('Incomplete saved EPUB.');
+    return match[1];
+  };
+  if(!opf.includes('<dc:identifier id="uid">urn:luma:pdf:'+x(id)+'</dc:identifier>'))throw Error('Wrong saved EPUB.');
+  state.manifest=extract(opf,/<manifest>(.*?)<\/manifest>/s);
+  state.spine=extract(opf,/<spine>(.*?)<\/spine>/s);
+  state.toc=extract(nav,/<nav epub:type="toc">.*?<ol>(.*?)<\/ol>/s);
+  state.pages=extract(nav,/<nav epub:type="page-list">.*?<ol>(.*?)<\/ol>/s);
+  const anchors=Array.from(state.pages.matchAll(/#page-(\d+)"/g));
+  if(anchors.length!==ready||anchors.some((m,i)=>Number(m[1])!==i+1))throw Error('Incomplete saved page list.');
+  let imageBytes=0;
+  for(const [path,body] of Object.entries(files)){
+    if(/^EPUB\/p\d+\.xhtml$/.test(path))state.entries[path]=body;
+    if(/^EPUB\/(?:i\d+|jacket)\.(?:jpg|png)$/.test(path)){
+      state.entries[path]=[body,{level:0}];imageBytes+=body.length;
+    }
+  }
+  state.ready=ready;
+  return {state,imageBytes};
+}
+
+export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover,prior?:PackedPages){
   if(!parts.length||parts.some(p=>!p.blocks?.length&&!p.image?.length))throw Error('No readable pages to convert.');
   const lang=/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/i.test(meta.language??'')?meta.language!:'und';
   const title=x(meta.title||'Imported book'), ns='xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"';
@@ -61,6 +94,10 @@ export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
   const css='body{line-height:1.55;margin:0 5%}p{margin:.65em 0;widows:2;orphans:2;overflow-wrap:break-word}h1,h2,.kicker{break-after:avoid;text-wrap:balance}h1+p,h2+p,.indented:first-child{text-indent:0}.indented{text-indent:1.35em}.center{text-align:center}.kicker{font-size:.9em;font-variant:small-caps}h1,h2{line-height:1.18;margin:1.1em 0 .6em}img{max-width:100%;height:auto}figure{margin:0}figcaption{font-size:.8em;margin:.35em 0;text-align:center}.luma-facsimile figcaption{user-select:none}.luma-facsimile-enlarge{display:inline-block;min-height:44px;padding:.25em .45em;border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;cursor:pointer}.markers{list-style:none;padding-inline-start:1em}.depth1{margin-inline-start:1em}.depth2{margin-inline-start:2em}.depth3{margin-inline-start:3em}';
   add('EPUB/book.css',css+standaloneTechnicalStyle);
   let manifest='<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="book.css" media-type="text/css"/>',spine='',toc='',pages='';
+  if(prior?.ready){
+    Object.assign(z,prior.entries);
+    ({manifest,spine,toc,pages}=prior);
+  }
   const coverImage=cover&&parts.find(p=>p.n===cover.page&&p.image?.length);
   const thumb=coverImage&&cover?.thumb&&cover.thumb.byteLength>0?cover.thumb:undefined;
   if(thumb){
@@ -108,6 +145,15 @@ export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
     add('EPUB/'+file,doc(label,'<section>'+body+'</section>'));
     manifest+='<item id="'+id+'" href="'+file+'" media-type="application/xhtml+xml"/>';
     spine+='<itemref idref="'+id+'"/>';
+  }
+  // Keep completed chapters and images unchanged. Only the new batch needs
+  // layout and markup. Navigation and the ZIP directory span the whole book.
+  if(prior){
+    prior.ready=parts[parts.length-1].n;
+    prior.manifest=manifest;prior.spine=spine;prior.toc=toc;prior.pages=pages;
+    for(const [path,body] of Object.entries(z)){
+      if(/^EPUB\/(?:p\d+\.xhtml|i\d+\.(?:jpg|png)|jacket\.png)$/.test(path))prior.entries[path]=body;
+    }
   }
   add('EPUB/nav.xhtml',doc('Contents','<nav epub:type="toc"><h1>Contents</h1><ol>'+toc+'</ol></nav><nav epub:type="page-list"><h2>Source pages</h2><ol>'+pages+'</ol></nav>'));
   add('EPUB/book.opf','<?xml version="1.0" encoding="utf-8"?><package version="3.0" xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" xml:lang="'+lang+'"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">urn:luma:pdf:'+x(meta.id)+'</dc:identifier><dc:title>'+title+'</dc:title><dc:language>'+lang+'</dc:language>'+(meta.creator?'<dc:creator>'+x(meta.creator)+'</dc:creator>':'')+'<meta property="dcterms:modified">'+new Date().toISOString().replace(/\.\d{3}Z$/,'Z')+'</meta></metadata><manifest>'+manifest+'</manifest><spine>'+spine+'</spine></package>');

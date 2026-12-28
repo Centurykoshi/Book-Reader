@@ -6,8 +6,9 @@ import {palettePlan} from './pdf-page-palette';
 import {coverThumb,frontCoverPages,isCoverCanvas,maxSharedCoverBytes,type GeneratedCover} from './pdf-cover-art';
 import {outsideCropBitmapPaints,separateVisibleFolio,visibleCropText} from './pdf-visible-crop';
 import {assertConverting,conversionCancelled,whileConverting} from './epub-abort';
+export type SavedSection={ready:number;total:number;file:Blob};
 export type PublishSection=(file:Blob,ready:number,total:number)=>Promise<void>;
-type Update=(n:number,total:number,phase:'Reading'|'Recognizing'|'Preserving'|'Finishing')=>void;
+type Update=(n:number,total:number,phase:'Converted'|'Reading'|'Recognizing'|'Preserving'|'Finishing')=>void;
 export class OriginalOnly extends Error{}
 export const pause=(signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
   if(signal.aborted){reject(conversionCancelled());return;}
@@ -18,7 +19,7 @@ export const pause=(signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
   const h=w.requestIdleCallback?w.requestIdleCallback(end,{timeout:150}):setTimeout(end,18);
   signal.addEventListener('abort',cancel,{once:true});
 });
-export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,preview?:(doc:import('pdfjs-dist').PDFDocumentProxy)=>void,publish?:PublishSection){
+export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,preview?:(doc:import('pdfjs-dist').PDFDocumentProxy)=>void,publish?:PublishSection,resume?:SavedSection){
   await pause(signal);
   const [lib,{default:url}]=await whileConverting(signal,()=>Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]));
   assertConverting(signal);lib.GlobalWorkerOptions.workerSrc=url;
@@ -57,12 +58,16 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     const compactPage=pageCompressor();
     let recognized=0,imageBytes=0,cover:GeneratedCover|undefined,chars=0,images=0;
     let endOfCoverSearch=frontCoverPages,leadReflowText=0;
-    const firstCount=Math.min(30,Math.ceil(total/10));
-    const ends=publish&&total>=10
-      ?[...new Set([firstCount,...[.25,.5,.75,1].map(f=>Math.ceil(f*total))])]
-      :[total];
-    let first=1;
-    for(const until of ends){
+    let completed=0;
+    if(resume){
+      if(resume.total!==total||resume.ready<1||resume.ready>=total)throw Error('Invalid saved page count.');
+      const bytes=new Uint8Array(await whileConverting(signal,()=>resume.file.arrayBuffer()));
+      imageBytes=await rpc({type:'restore',bytes,ready:resume.ready,id},[bytes.buffer]);
+      completed=resume.ready;
+      endOfCoverSearch=0;
+    }
+    for(let first=completed+1;first<=total;){
+      const until=publish?Math.min(total,Math.ceil(first/30)*30):total;
       const fixed:number[]=[],candidates=new Set<number>();
       const ops=lib.OPS;
       for(let n=first;n<=until;n++){
@@ -124,6 +129,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
             accepted=false;
           }
           if(accepted){
+            report(++completed,total,'Converted');
             if(n<=endOfCoverSearch){
               leadReflowText+=count;
               // Short plain entries can be title/imprint pages, but do not
@@ -172,6 +178,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           if(blocks){
             await rpc({type:'scan',n,blocks});
             recognized++;
+            report(++completed,total,'Converted');
             continue;
           }
           const budget=Math.max(20000,Math.floor((imageTarget-imageBytes)/(fixed.length-i+Math.ceil((total-until)*fixed.length/(until-first+1)))));
@@ -191,6 +198,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           if(imageBytes>138*1024*1024)throw new OriginalOnly('The illustrations exceed the local conversion budget. The original is available.');
           const bytes=new Uint8Array(await whileConverting(signal,()=>image.arrayBuffer()));
           await rpc({type:'image',n,bytes},[bytes.buffer]);
+          report(++completed,total,'Converted');
         }finally{canvas.width=canvas.height=1;}
       }
       images+=fixed.length;
@@ -205,7 +213,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     }
     report(total,total,'Finishing');
     const transfer=cover?.thumb?[cover.thumb.buffer as ArrayBuffer]:[];
-    const data=await rpc({type:'finish',meta:{id,title,creator,language},cover},transfer);
+    const data=await rpc({type:'finish',until:total,meta:{id,title,creator,language},cover},transfer);
     assertConverting(signal);return {blob:new Blob([data],{type:'application/epub+zip'}),fixed:images-recognized,recognized,pages:total};
   }finally{signal.removeEventListener('abort',dispose);dispose();}
 }
