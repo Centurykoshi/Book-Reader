@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'luma_appearance_sheet.dart';
 import 'luma_theme.dart';
@@ -33,7 +34,10 @@ class LumaShell extends StatefulWidget {
 
 class _LumaShellState extends State<LumaShell> {
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _searchKey = GlobalKey();
   final _libraryScroll = ScrollController();
+  final _shortLibraryScroll = ScrollController();
   final _readerKey = GlobalKey();
   bool _sidebar = true, _mobileReader = false;
   // The real allocated layout can differ from the window MediaQuery (for
@@ -60,6 +64,11 @@ class _LumaShellState extends State<LumaShell> {
     _observedSignedIn = initial.signedIn;
     _observedBook = initial.selectedBookId;
     widget.changes.addListener(_observeExternalReader);
+    _searchFocus.addListener(_searchFocusChanged);
+  }
+
+  void _searchFocusChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -97,6 +106,7 @@ class _LumaShellState extends State<LumaShell> {
   }
 
   void _readerOpened(int sidebarIntent) {
+    _searchFocus.unfocus();
     setState(() {
       if (_compactLayout) _mobileReader = true;
       if (_sidebarIntent == sidebarIntent) _sidebar = false;
@@ -108,8 +118,11 @@ class _LumaShellState extends State<LumaShell> {
   @override
   void dispose() {
     widget.changes.removeListener(_observeExternalReader);
+    _searchFocus.removeListener(_searchFocusChanged);
+    _searchFocus.dispose();
     _search.dispose();
     _libraryScroll.dispose();
+    _shortLibraryScroll.dispose();
     super.dispose();
   }
 
@@ -898,181 +911,218 @@ class _LumaShellState extends State<LumaShell> {
               compact ? 16 : 22,
               18,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const SizedBox(
-                      width: 42,
-                      height: 42,
-                      child: CustomPaint(painter: _LumaMark()),
-                    ),
-                    const SizedBox(width: 13),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Luma Book Reader',
-                            style: TextStyle(
-                              fontFamily: 'Georgia',
-                              fontSize: 24.8,
-                              color: p.shellInk,
-                              height: 1.1,
-                              fontWeight: FontWeight.normal,
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final header = <Widget>[
+                  Row(
+                    children: [
+                      const SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: CustomPaint(painter: _LumaMark()),
+                      ),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Luma Book Reader',
+                              style: TextStyle(
+                                fontFamily: 'Georgia',
+                                fontSize: 24.8,
+                                color: p.shellInk,
+                                height: 1.1,
+                                fontWeight: FontWeight.normal,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'PERSONAL LIBRARY',
-                            style: TextStyle(
-                              fontSize: 11,
-                              letterSpacing: 1.7,
-                              color: p.muted,
-                              fontWeight: FontWeight.w800,
+                            const SizedBox(height: 3),
+                            Text(
+                              'PERSONAL LIBRARY',
+                              style: TextStyle(
+                                fontSize: 11,
+                                letterSpacing: 1.7,
+                                color: p.muted,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compact ? 17 : 22),
+                  FilledButton.icon(
+                    onPressed:
+                        s.capabilities.importBook &&
+                            widget.actions.importBook != null &&
+                            !_opening
+                        ? () => _import(s)
+                        : null,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 13,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
                       ),
                     ),
-                  ],
-                ),
-                SizedBox(height: compact ? 17 : 22),
-                FilledButton.icon(
-                  onPressed:
-                      s.capabilities.importBook &&
-                          widget.actions.importBook != null &&
-                          !_opening
-                      ? () => _import(s)
-                      : null,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 15,
-                      vertical: 13,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                    icon: const Icon(Icons.add, size: 20),
+                    label: const Text(
+                      'Import books',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
                     ),
                   ),
-                  icon: const Icon(Icons.add, size: 20),
-                  label: const Text(
-                    'Import books',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  SizedBox(height: compact ? 17 : 22),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Your books',
+                          style: TextStyle(
+                            color: p.shellInk,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${s.books.length}',
+                        style: TextStyle(color: p.muted, fontSize: 14),
+                      ),
+                    ],
                   ),
-                ),
-                SizedBox(height: compact ? 17 : 22),
-                Row(
-                  children: [
-                    Expanded(
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: _searchKey,
+                    controller: _search,
+                    focusNode: _searchFocus,
+                    onChanged: (_) => setState(() {}),
+                    style: TextStyle(color: p.shellInk, fontSize: 15),
+                    decoration: InputDecoration(
+                      hintText: 'Find a book…',
+                      hintStyle: TextStyle(color: p.muted),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 11,
+                      ),
+                      filled: true,
+                      fillColor: Color.lerp(p.shell, p.shellInk, .06),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(color: p.muted.withAlpha(90)),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: compact ? 17 : 22),
+                  if (_localError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        'Your books',
-                        style: TextStyle(
-                          color: p.shellInk,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
+                        _localError!,
+                        style: TextStyle(color: p.shellInk, fontSize: 12),
+                      ),
+                    ),
+                ];
+                final shelves = <Widget>[
+                  if (recentIds.isNotEmpty) ...[
+                    Text(
+                      'Recent',
+                      style: TextStyle(
+                        color: p.shellInk,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _shelf(recent.take(3).toList(), s, p, compact),
+                    const SizedBox(height: 12),
+                    Divider(color: p.muted.withAlpha(65)),
+                    const SizedBox(height: 8),
+                  ],
+                  if (list.isEmpty)
+                    Text(
+                      q.isEmpty
+                          ? 'No books imported yet.'
+                          : 'No books match your search.',
+                      style: TextStyle(color: p.muted, fontSize: 13),
+                    ),
+                  if (owned.isNotEmpty) _shelf(owned, s, p, compact),
+                ];
+                final footer = <Widget>[
+                  SizedBox(height: compact ? 17 : 22),
+                  OutlinedButton(
+                    onPressed: s.capabilities.dictionary
+                        ? widget.actions.dictionary
+                        : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.shellInk,
+                      side: BorderSide(color: p.muted.withAlpha(95)),
+                      alignment: Alignment.centerLeft,
+                      minimumSize: const Size(0, 39),
+                      padding: const EdgeInsets.all(8),
+                    ),
+                    child: const Text(
+                      'Dictionary',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: compact ? 17 : 22),
+                  Divider(height: 1, color: p.muted.withAlpha(65)),
+                  const SizedBox(height: 10),
+                  _account(s, p),
+                  if (compact && s.selectedBookId != null)
+                    TextButton(
+                      onPressed: () => setState(() => _mobileReader = true),
+                      child: Text(
+                        'Return to book',
+                        style: TextStyle(color: p.accent),
+                      ),
+                    ),
+                ];
+                // Keep normal web-like fixed chrome. For an inline IME or a
+                // short/high-text-scale window, scroll the whole shelf instead
+                // of giving its fixed header and footer an impossible height.
+                final short =
+                    compact && _searchFocus.hasFocus ||
+                    bounds.maxHeight <
+                        500 * MediaQuery.textScalerOf(context).scale(1);
+                if (short)
+                  return Scrollbar(
+                    controller: _shortLibraryScroll,
+                    child: ListView(
+                      key: const ValueKey('library-short-scroll'),
+                      controller: _shortLibraryScroll,
+                      primary: false,
+                      children: [...header, ...shelves, ...footer],
+                    ),
+                  );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...header,
+                    Expanded(
+                      child: Scrollbar(
+                        controller: _libraryScroll,
+                        child: ListView(
+                          controller: _libraryScroll,
+                          primary: false,
+                          children: shelves,
                         ),
                       ),
                     ),
-                    Text(
-                      '${s.books.length}',
-                      style: TextStyle(color: p.muted, fontSize: 14),
-                    ),
+                    ...footer,
                   ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _search,
-                  onChanged: (_) => setState(() {}),
-                  style: TextStyle(color: p.shellInk, fontSize: 15),
-                  decoration: InputDecoration(
-                    hintText: 'Find a book…',
-                    hintStyle: TextStyle(color: p.muted),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 11,
-                    ),
-                    filled: true,
-                    fillColor: Color.lerp(p.shell, p.shellInk, .06),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: p.muted.withAlpha(90)),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                  ),
-                ),
-                SizedBox(height: compact ? 17 : 22),
-                if (_localError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      _localError!,
-                      style: TextStyle(color: p.shellInk, fontSize: 12),
-                    ),
-                  ),
-                Expanded(
-                  child: Scrollbar(
-                    controller: _libraryScroll,
-                    child: ListView(
-                      controller: _libraryScroll,
-                      children: [
-                        if (recentIds.isNotEmpty) ...[
-                          Text(
-                            'Recent',
-                            style: TextStyle(
-                              color: p.shellInk,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _shelf(recent.take(3).toList(), s, p, compact),
-                          const SizedBox(height: 12),
-                          Divider(color: p.muted.withAlpha(65)),
-                          const SizedBox(height: 8),
-                        ],
-                        if (list.isEmpty)
-                          Text(
-                            q.isEmpty
-                                ? 'No books imported yet.'
-                                : 'No books match your search.',
-                            style: TextStyle(color: p.muted, fontSize: 13),
-                          ),
-                        if (owned.isNotEmpty) _shelf(owned, s, p, compact),
-                      ],
-                    ),
-                  ),
-                ),
-                SizedBox(height: compact ? 17 : 22),
-                OutlinedButton(
-                  onPressed: s.capabilities.dictionary
-                      ? widget.actions.dictionary
-                      : null,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: p.shellInk,
-                    side: BorderSide(color: p.muted.withAlpha(95)),
-                    alignment: Alignment.centerLeft,
-                    minimumSize: const Size(0, 39),
-                    padding: const EdgeInsets.all(8),
-                  ),
-                  child: const Text(
-                    'Dictionary',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                  ),
-                ),
-                SizedBox(height: compact ? 17 : 22),
-                Divider(height: 1, color: p.muted.withAlpha(65)),
-                const SizedBox(height: 10),
-                _account(s, p),
-                if (compact && s.selectedBookId != null)
-                  TextButton(
-                    onPressed: () => setState(() => _mobileReader = true),
-                    child: Text(
-                      'Return to book',
-                      style: TextStyle(color: p.accent),
-                    ),
-                  ),
-              ],
+                );
+              },
             ),
           ),
         ),
@@ -1551,7 +1601,10 @@ class _LumaShellState extends State<LumaShell> {
         data: lumaTheme(s.visual),
         child: Builder(
           builder: (context) => Scaffold(
-            resizeToAvoidBottomInset: true,
+            // The dictionary and other modal routes already avoid the IME.
+            // Do not additionally shrink the underlying offstage library and
+            // reading viewport when their search field does not own focus.
+            resizeToAvoidBottomInset: _searchFocus.hasFocus,
             body: LayoutBuilder(
               builder: (context, size) {
                 final compact = size.maxWidth <= 760;
@@ -1561,15 +1614,29 @@ class _LumaShellState extends State<LumaShell> {
                 final reader = _reader(context, s, p, compact, readerWidth);
                 if (compact) {
                   final showReader = _mobileReader && s.selectedBookId != null;
-                  return PopScope<Object?>(
-                    canPop: !showReader,
-                    onPopInvokedWithResult: (didPop, result) {
-                      if (!didPop && showReader && mounted)
-                        setState(() => _mobileReader = false);
-                    },
-                    child: IndexedStack(
-                      index: showReader ? 1 : 0,
-                      children: [_library(context, s, p, true), reader],
+                  final statusBackground = showReader ? p.footer : p.shell;
+                  final darkStatus =
+                      lumaBestText(statusBackground) == const Color(0xffffffff);
+                  return AnnotatedRegion<SystemUiOverlayStyle>(
+                    value: SystemUiOverlayStyle(
+                      statusBarColor: Colors.transparent,
+                      statusBarIconBrightness: darkStatus
+                          ? Brightness.light
+                          : Brightness.dark,
+                      statusBarBrightness: darkStatus
+                          ? Brightness.dark
+                          : Brightness.light,
+                    ),
+                    child: PopScope<Object?>(
+                      canPop: !showReader,
+                      onPopInvokedWithResult: (didPop, result) {
+                        if (!didPop && showReader && mounted)
+                          setState(() => _mobileReader = false);
+                      },
+                      child: IndexedStack(
+                        index: showReader ? 1 : 0,
+                        children: [_library(context, s, p, true), reader],
+                      ),
                     ),
                   );
                 }
