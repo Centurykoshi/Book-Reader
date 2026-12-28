@@ -1,8 +1,8 @@
 import {scoped} from './shelf';
 import type {ShelfSource} from './shelf-model';
 export type PdfRect = {x:number;y:number;w:number;h:number};
-export type Position = {page?:number; cfi?:string; fraction?:number; pdfRects?:PdfRect[]};
-export type Book = { build?:{token:string;ready:number;total:number}; id:string; name:string; ext:string; size:number; added:number; opened:number; pos?:Position; shelfSource?:ShelfSource; shelfProgressAt?:number; pdfSourceKey?:string; pdfConversionRevision?:string; pdfOriginalLibraryId?:string };
+export type Position = {page?:number; cfi?:string; fraction?:number; sourcePage?:number; sourceTotal?:number; pdfRects?:PdfRect[]};
+export type Book = { build?:{token:string;ready:number;total:number}; id:string; name:string; ext:string; size:number; added:number; opened:number; pos?:Position; shelfSource?:ShelfSource; shelfProgressAt?:number; pendingPdfPage?:{page:number;at:number}; pdfSourceKey?:string; pdfConversionRevision?:string; pdfOriginalLibraryId?:string };
 const db = new Promise<IDBDatabase>((ok, no) => {
   const req = indexedDB.open(scoped('book-reader-v1'), 1);
   req.onupgradeneeded = () => {

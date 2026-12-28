@@ -94,6 +94,7 @@ let appearanceIdentity='light', originalPdf=false;
 try{originalPdf=localStorage.getItem(originalKey)==='true';}catch{}
 let books:Book[]=[];
 let mountedPart:Book['build'];
+let portableOpening=false;
 function pendingPage(book:Book,n:number){
   const part=book.build;
   if(!part||n<=part.ready)return '';
@@ -114,6 +115,12 @@ const sections=progressiveImports(book=>{
       current.size=book.size;current.build=book.build;
       $('filetype').textContent=book.build?sectionStatus(book):'EPUB';
       epubJump.refreshAvailability();
+      const target=current.pendingPdfPage?.page,active=view;
+      if(target&&active&&mountedPart&&target>mountedPart.ready&&
+        (!book.build||target<=book.build.ready)&&!portableOpening&&!controls.hidden&&!visitingPassage){
+        portableOpening=true;
+        void continueReading(active,target).catch(e=>flash(shortError(e))).finally(()=>{portableOpening=false;});
+      }
     }
     const meta=library.querySelector<HTMLElement>('[data-section-id="'+CSS.escape(book.id)+'"]');
     if(meta){
@@ -139,7 +146,7 @@ function rememberReader(book?:Book){
 function flushPosition(){
   if(!storeTimer)return;
   clearTimeout(storeTimer);storeTimer=0;
-  if(persisted&&current&&!visitingPassage){
+  if(persisted&&current&&!visitingPassage&&!current.pendingPdfPage){
     const book=current;
     if(book.shelfSource){
       const place=shelfPositionKey(book);
@@ -214,9 +221,10 @@ function flash(text:string){
   toastTimer=window.setTimeout(()=>toast.hidden=true,6500);
 }
 function readPosition(pos:Position){
+  if(pos.sourcePage&&mountedPart)pos={...pos,sourceTotal:mountedPart.total};
   position=pos;dict.refresh();marks.positionChanged();
   scheduleWarm();
-  if(current&&!visitingPassage) current.pos=pos;
+  if(current&&!visitingPassage&&!current.pendingPdfPage) current.pos=pos;
   if(document.activeElement!==seek) seek.value=String(Math.round((pos.fraction??0)*100));
   if(current?.ext==='epub'){
     const label=mountedPart&&epubLabel.source
@@ -235,7 +243,7 @@ function readPosition(pos:Position){
   if(document.activeElement!==pageNumber)pageNumber.value=String(pos.page??1);
   previous.disabled=(pos.page??0)===1 || (pos.page===undefined&&(pos.fraction??0)<.0001);
   next.disabled=mountedPart?false:view?.pages?pos.page===view.pages:pos.page===undefined&&(pos.fraction??0)>=.99998;
-  if(persisted && current && !visitingPassage){
+  if(persisted && current && !visitingPassage && !current.pendingPdfPage){
     clearTimeout(storeTimer);
     storeTimer=window.setTimeout(flushPosition,180);
   }
@@ -356,6 +364,21 @@ async function continueReading(active:View,target?:number){
     }
   }finally{if(!used)outgoing?.dispose();}
 }
+function finishPendingNavigation(book:Book|undefined,before:Position){
+  const pending=book?.pendingPdfPage;
+  if(!book||!pending||current!==book||visitingPassage||!didMove(before,position))return;
+  const actual=book.ext==='pdf'?position.page:position.sourcePage;
+  if(!actual)return;
+  delete book.pendingPdfPage;
+  book.pos=position;
+  book.shelfProgressAt=Math.max(book.shelfProgressAt??0,pending.at);
+  if(actual===pending.page){
+    // Reaching the waiting page adopts the existing remote timestamp, not
+    // a new local movement that could overwrite another device's progress.
+    shelfPositionAtOpen=shelfPositionKey(book);
+  }
+  readPosition(position);
+}
 function request(command:Command){
   const active=view;
   if(!active||controls.hidden)return;
@@ -367,20 +390,20 @@ function request(command:Command){
   void (async()=>{
     try{
       while(view===active&&navigation.length){
-        const job=navigation.shift()!;
+        const job=navigation.shift()!,bookBefore=current,before=position;
         stopTurn();
-        if('fraction' in job){await active.seek(job.fraction);continue;}
+        if('fraction' in job){await active.seek(job.fraction);finishPendingNavigation(bookBefore,before);continue;}
         if('sourcePage' in job){
-          if(mountedPart&&job.sourcePage>mountedPart.ready){await continueReading(active,job.sourcePage);break;}
+          if(mountedPart&&job.sourcePage>mountedPart.ready){await continueReading(active,job.sourcePage);finishPendingNavigation(bookBefore,before);break;}
           if(!await active.gotoSourcePage?.(job.sourcePage))flash('Could not open that page. Your place is unchanged.');
+          else finishPendingNavigation(bookBefore,before);
           continue;
         }
         const button=job.direction==='prev'?previous:next;
         if(button.disabled)continue;
         if(job.direction==='next'&&mountedPart&&active.atEnd?.()){
-          await continueReading(active);break;
+          await continueReading(active);finishPendingNavigation(bookBefore,before);break;
         }
-        const before=position;
         const outgoing=current?.ext==='epub'&&!motion.matches?takeWarm():undefined;
         if(!outgoing&&current?.ext==='epub')clearWarm();
         committedEpub=outgoing;
@@ -395,10 +418,11 @@ function request(command:Command){
         try{await active[job.direction]();}
         catch(error){outgoing?.dispose();throw error;}
         finally{if(committedEpub===outgoing)committedEpub=undefined;}
+        if(view===active)finishPendingNavigation(bookBefore,before);
         if(view===active&&navigation.length===0&&didMove(before,position))turn(job.direction,active,outgoing);
         else outgoing?.dispose();
         if(view===active&&job.direction==='next'&&mountedPart&&!didMove(before,position)&&epubLabel.source?.page===mountedPart.ready){
-          await continueReading(active);break;
+          await continueReading(active);finishPendingNavigation(bookBefore,before);break;
         }
         if(view===active)scheduleWarm();
       }
@@ -793,6 +817,9 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
   if(job)assertConverting(job.controller.signal);
   const token=++opening;
   close();mountedPart=book.build;current=book;visitingPassage=!!place;position=place??book.pos??{};void marks.activate(book);
+  const pending=!place?book.pendingPdfPage:undefined;
+  const requested=pending&&(!book.build||pending.page<=book.build.ready)?pending:undefined;
+  let initialSourceAccepted=false;
   configureEpubFooter(book.ext==='epub');
   if(book.ext==='epub'){rustle.preload();if(!motion.matches)preloadStPageFlip();}
   libraryToggle.hidden=false;
@@ -803,9 +830,23 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
   try{
     const mounted=await mount(file,book.ext,position,{
       surface,viewport:content,position:pos=>{if(token===opening)readPosition(pos);},ebookLocation:label=>{if(token===opening)epubLabel=label;},alive:()=>token===opening,theme:()=>activeReaderTheme,originalPdf:()=>originalPdf,readingView:()=>readingViewOn,fit:()=>({fit,zoom}),onSource:bindSource,
+      initialPdfPage:requested?{page:requested.page,editionId:book.id}:undefined,
+      initialPdfPageResult:accepted=>{if(token===opening)initialSourceAccepted=accepted;},
     });
     if(token!==opening||job?.controller.signal.aborted){mounted.destroy();return false;}
     view=mounted;
+    if(requested&&book.pendingPdfPage===requested){
+      const actual=book.ext==='pdf'?position.page:position.sourcePage;
+      if(initialSourceAccepted&&actual===requested.page){
+        delete book.pendingPdfPage;book.pos=position;book.shelfProgressAt=requested.at;
+      }else if(!initialSourceAccepted){
+        // Invalid physical page or wrong marker identity: don't paint it as
+        // successfully restored and don't overwrite the local exact position.
+        flash('The synced page is unavailable in this reading copy. Your previous place is kept.');
+      }else flash('The synced page has not opened yet. Your previous place is kept.');
+    }else if(pending&&book.build&&pending.page>book.build.ready){
+      flash(pendingPage(book,pending.page));
+    }
     $('pdf-appearance').hidden=book.ext!=='pdf';
     if(!visitingPassage)book.opened=Date.now();
     if(!isStored){
@@ -840,7 +881,12 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
     shelfPositionAtOpen=shelfPositionKey(book);
     if(persisted&&!visitingPassage){
       rememberReader(book);
-      if(book.shelfSource)metadataShelf.queue(book.shelfSource,book);
+      if(book.shelfSource){
+        // Opening alone must not publish a different representation or
+        // rewrite a remote exact CFI. New progress is queued on actual movement.
+        const remote=metadataShelf.get(book.shelfSource.key);
+        metadataShelf.queue(book.shelfSource,remote?.progress||book.pendingPdfPage?undefined:book);
+      }
     }
     readPosition(position);list();
     if(persisted&&book.ext==='pdf'&&!book.pdfSourceKey&&!job?.preserveExistingEdition)void ensureEdition(book).catch(()=>{});
@@ -1035,7 +1081,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
           build:{token:crypto.randomUUID(),ready,total}};
         if(source&&!plan.improved){
           book.shelfSource=source;
-          // Do not apply a synced location that is beyond this first portion.
+          adoptShelfLocation(book,remote,true);
         }
         assertConverting(signal);job.saving=true;$('pdf-import-cancel').hidden=true;
         try{

@@ -10,21 +10,62 @@ export function pdfShelfSource(file:File,sourceId:string):ShelfSource{
   return {key:'pdf:'+sourceId.split(':').pop(),ext:'pdf',size:file.size,name:safeShelfName(file.name,'pdf')};
 }
 const noteFor=(book:Book)=>book.pdfConversionRevision?'reflow-'+book.pdfConversionRevision:book.ext;
+export const portablePdfVariant='pdf-source-page-v1';
+const positivePage=(n:unknown):n is number=>Number.isInteger(n)&&Number(n)>0&&Number(n)<=1_000_000;
+function hasSamePdfSource(book:Book,remote?:ShelfSource){
+  const source=book.shelfSource;
+  if(!source||source.ext!=='pdf'||!/^pdf:[0-9a-f]{64}$/.test(source.key))return false;
+  if(remote&&(remote.ext!=='pdf'||remote.key!==source.key||remote.size!==source.size))return false;
+  // The derived edition's exact raw fingerprint, not its title or EPUB bytes,
+  // determines whether its explicit PDF source-page anchors can be shared.
+  return book.ext==='pdf'||(book.ext==='epub'&&book.pdfSourceKey==='pdf-epub-v1:'+source.key.slice(4));
+}
 export function shelfLocation(book:Book){
   const p=book.pos;
-  if(!p)return null;
+  if(!p||book.pendingPdfPage)return null;
+  if(hasSamePdfSource(book)){
+    const page=book.ext==='pdf'?p.page:p.sourcePage;
+    const total=p.sourceTotal;
+    if(positivePage(page)){
+      const fraction=positivePage(total)&&page<=total?(total===1?1:(page-1)/(total-1)):p.fraction;
+      const pos={variant:portablePdfVariant,page,fraction};
+      return shelfPosition.safeParse({...pos,at:1}).success?pos:null;
+    }
+    // No physical marker available: a portable fraction is only approximate.
+    const pos={variant:portablePdfVariant,fraction:p.fraction};
+    return shelfPosition.safeParse({...pos,at:1}).success?pos:null;
+  }
   const cfi=p.cfi&&/^epubcfi\([^\r\n]+\)$/.test(p.cfi)&&p.cfi.length<=1800?p.cfi:undefined;
   const pos={variant:noteFor(book),page:p.page,fraction:p.fraction,cfi};
   return shelfPosition.safeParse({...pos,at:1}).success?pos:null;
 }
 export function adoptShelfLocation(book:Book,remote:ShelfRecord|undefined,explicit=false){
-  const progress=remote?.progress;
-  if(!progress||(!explicit&&progress.at<=(book.shelfProgressAt??(book.pos?book.opened:0))))return;
-  // A converted EPUB can only use an exact CFI from the same conversion
-  // revision. For a different representation use the portable fraction.
+  const progress=remote?.progress,source=book.shelfSource;
+  if(!progress||!source||remote.key!==source.key||remote.ext!==source.ext||remote.size!==source.size)return;
+  const localAt=Math.max(book.pendingPdfPage?.at??0,book.shelfProgressAt??(book.pos?book.opened:0));
+  if((!explicit||localAt>0)&&progress.at<=localAt)return;
   const {page,cfi,fraction,variant,at}=progress;
+  if(variant===portablePdfVariant){
+    if(!hasSamePdfSource(book,remote))return;
+    if(page!==undefined){
+      if(!positivePage(page)||book.build&&page>book.build.total)return;
+      const localPage=book.ext==='pdf'?book.pos?.page:book.pos?.sourcePage;
+      if(localPage===page){
+        // Same physical page: retain the local exact CFI and within-page place.
+        delete book.pendingPdfPage;book.shelfProgressAt=at;return;
+      }
+      // Keep the old local edition location until this page really mounts.
+      // A progressive checkpoint may not contain it yet.
+      book.pendingPdfPage={page,at};return;
+    }
+    if(fraction===undefined)return;
+    delete book.pendingPdfPage;book.pos={fraction};book.shelfProgressAt=at;return;
+  }
+  // Legacy exact CFI remains compatible only with the same conversion revision.
+  // A different representation may resume approximately by its fraction.
   const pos:Position=variant===noteFor(book)?{page,cfi,fraction}:{fraction};
   if(pos.page===undefined&&!pos.cfi&&pos.fraction===undefined)return;
+  delete book.pendingPdfPage;
   book.pos=pos;book.shelfProgressAt=at;
 }
 

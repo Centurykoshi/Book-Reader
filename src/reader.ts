@@ -114,6 +114,8 @@ export type Host={
   readingView:()=>boolean;
   fit:()=>{fit:'page'|'width';zoom:number};
   ebookLocation?:(label:EpubLabel)=>void;
+  initialPdfPage?:{page:number;editionId:string};
+  initialPdfPageResult?:(accepted:boolean)=>void;
   onSource?:(doc:Document, frame?:Element, getRangePlace?:(r:Range)=>Position,resolveMark?:RangeResolver)=>void;
 };
 export type View={
@@ -173,6 +175,30 @@ function bindCodeKeyboardPan(doc:Document){
     code.scrollBy({left:e.key==='ArrowLeft'?-32:32,behavior:'instant'});
   },{capture:true});
 }
+// A Foliate spread can contain several PDF source pages. Its public
+// pageItem may label the trailing page, so don't treat that as a proven
+// source anchor for synchronization. Use the visible DOM Range's actual
+// markers; a requested page is retained only if the marker is in range or
+// is the nearest preceding page (the viewport starts partway down it).
+function sourceAnchorInRange(range:Range|undefined,pages:ReturnType<typeof sourcePageMap>,preferred?:number){
+  if(!range||!pages)return undefined;
+  try{
+    const doc=range.startContainer.ownerDocument;
+    if(!doc)return undefined;
+    let before:number|undefined;
+    const visible:number[]=[];
+    for(const node of doc.querySelectorAll('[id^="page-"]')){
+      const match=/^page-([1-9][0-9]*)$/.exec(node.id),page=match?Number(match[1]):0;
+      if(!pages.href(page))continue;
+      const side=range.comparePoint(node,0);
+      if(side<0)before=page;
+      else if(side===0)visible.push(page);
+    }
+    const page=preferred!==undefined&&(preferred===before||visible.includes(preferred))
+      ?preferred:before??visible[0];
+    return page===undefined?undefined:{page,total:pages.total};
+  }catch{return undefined;}
+}
 async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View>{
   const { makeBook }=await import('foliate-js/view.js');
   const book=await makeBook(file);
@@ -215,6 +241,7 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
   view.addEventListener('external-link',(ev:Event)=>ev.preventDefault());
   let fixedPage=0;
   let initialized=false;
+  let preferredSourcePage=host.initialPdfPage?.page;
   const fixed=book.rendition?.layout==='pre-paginated';
   view.addEventListener('load',(ev:CustomEvent)=>{
     fixedPage=ev.detail.index;
@@ -239,16 +266,29 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
   view.addEventListener('relocate',(ev:CustomEvent)=>{
     syncSpread();
     if(!fixed){
-      if(epub)host.ebookLocation?.({page:ev.detail.pageItem?.label,chapter:ev.detail.tocItem?.label,
-        source:sourcePages?.locate(ev.detail.pageItem,ev.detail.section?.current)});
-      host.position({cfi:ev.detail.cfi,fraction:ev.detail.fraction??0});
+      const source=sourcePages?.locate(ev.detail.pageItem,ev.detail.section?.current);
+      if(epub)host.ebookLocation?.({page:ev.detail.pageItem?.label,chapter:ev.detail.tocItem?.label,source});
+      const anchor=sourceAnchorInRange(ev.detail.range,sourcePages,preferredSourcePage);
+      if(initialized&&preferredSourcePage!==undefined&&anchor?.page!==preferredSourcePage)preferredSourcePage=undefined;
+      host.position({cfi:ev.detail.cfi,fraction:ev.detail.fraction??0,...(anchor?{sourcePage:anchor.page,sourceTotal:anchor.total}:{})});
     }
   });
   const recolor=()=>{if(!fixed)view.renderer?.setStyles?.(ebookTheme(host.theme()));};
   await view.open(book);
   if(epub&&!fixed)view.renderer?.setAttribute('data-luma-epub-turn','');
   recolor();
-  await view.init({lastLocation:fixed?Math.max(0,(pos.page??1)-1):pos.cfi,showTextStart:true});
+  const requested=host.initialPdfPage;
+  const sourceHref=requested&&book.metadata?.identifier==='urn:luma:pdf:'+requested.editionId
+    ?sourcePages?.href(requested.page):undefined;
+  preferredSourcePage=sourceHref?requested?.page:pos.sourcePage;
+  if(requested)host.initialPdfPageResult?.(!!sourceHref);
+  await view.init({lastLocation:sourceHref??(fixed?Math.max(0,(pos.page??1)-1):pos.cfi),showTextStart:true});
+  if(!sourceHref&&!pos.cfi&&pos.page===undefined&&Number.isFinite(pos.fraction)&&pos.fraction!>0){
+    // Existing cross-representation resumes were fraction-only; actually
+    // apply the approximate fallback instead of silently opening page one.
+    if(fixed)await view.goTo(Math.round(clamp(pos.fraction!,0,1)*(book.sections.length-1)));
+    else await view.goToFraction(clamp(pos.fraction!,0,.999999));
+  }
   syncSpread();
   const spreadObserver=new ResizeObserver(syncSpread);
   spreadObserver.observe(view);
@@ -258,7 +298,9 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
     return fixed?view.goTo(Math.round(clamp(p,0,1)*(book.sections.length-1))):view.goToFraction(clamp(p,0,.999999));
   },atEnd:()=>!!view.renderer?.atEnd,previewPageFlip:epub?pagePreviewReader(book,fixed,sourcePages):undefined,gotoSourcePage:sourcePages?async n=>{
     const href=sourcePages.href(n);
-    return !!href&&!!await view.goTo(href);
+    if(!href)return false;
+    preferredSourcePage=n;
+    return !!await view.goTo(href);
   }:undefined,pages:fixed?book.sections.length:undefined,paginated:true,rtl:book.dir==='rtl',recolor,destroy:()=>{
     spreadObserver.disconnect();zoom.destroy();view.close(); book.destroy?.();
     for(const p of local.values()) p.then(URL.revokeObjectURL).catch(()=>{});
@@ -341,7 +383,11 @@ async function pdf(file:File,pos:Position,host:Host):Promise<View>{
     wasmUrl:new URL('/pdf-codecs/',window.location.origin).href};
   const loader=getDocument(pdfOptions);
   const doc=await loader.promise.catch(e=>{if(e?.name==='PasswordException') fail('Password-protected PDFs are not supported.'); throw e;});
-  let number=clamp(pos.page??1,1,doc.numPages), wanted=number, revision=0;
+  const requested=host.initialPdfPage?.page;
+  const accepted=requested!==undefined&&Number.isInteger(requested)&&requested>=1&&requested<=doc.numPages;
+  if(requested!==undefined)host.initialPdfPageResult?.(accepted);
+  const fallback=pos.page??(Number.isFinite(pos.fraction)?1+Math.round(clamp(pos.fraction!,0,1)*(doc.numPages-1)):1);
+  let number=accepted?requested!:clamp(fallback,1,doc.numPages), wanted=number, revision=0;
   let renderJob:any,textJob:any,paletteJob:any;
   let timer=0,renderWidth=0,renderHeight=0,rendering=false;
   check(host); host.surface.className='surface mode-pdf';
