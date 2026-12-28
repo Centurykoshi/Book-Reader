@@ -257,16 +257,71 @@ void main() {
       expect(find.text('Second title'), findsNothing);
       await t.enterText(search, '');
       await t.pumpAndSettle();
-      final dict = find.widgetWithText(OutlinedButton, 'Dictionary').last;
-      final hButton = find.widgetWithText(TextButton, 'H');
-      final notes = find.byTooltip('Notes & highlights').last;
-      final appearance = find.widgetWithText(TextButton, 'Appearance');
+      final toolbar = find.byKey(const ValueKey('reader-toolbar'));
+      expect(toolbar, findsOneWidget);
+      // Scope all measurements to the reader toolbar: the shelf also has
+      // a Dictionary button, which must never be used for the 14px assertion.
+      Finder tool(Finder matching) =>
+          find.descendant(of: toolbar, matching: matching);
+      final dict = tool(find.widgetWithText(OutlinedButton, 'Dictionary'));
+      final hButton = tool(find.widgetWithText(TextButton, 'H'));
+      final notes = tool(
+        find.byWidgetPredicate(
+          (w) => w is IconButton && w.tooltip == 'Notes & highlights',
+        ),
+      );
+      final appearance = tool(find.widgetWithText(TextButton, 'Appearance'));
+      expect(dict, findsOneWidget);
+      expect(hButton, findsOneWidget);
+      expect(notes, findsOneWidget);
+      expect(appearance, findsOneWidget);
       expect(t.getRect(hButton).left - t.getRect(dict).right, closeTo(14, 1));
       expect(t.getRect(notes).left, greaterThan(t.getRect(hButton).right));
       expect(t.getRect(appearance).left, greaterThan(t.getRect(notes).right));
       await t.binding.setSurfaceSize(const Size(780, 800));
       await t.pumpAndSettle();
       expect(find.text('Luma Book Reader'), findsOneWidget);
+      expect(
+        tool(find.widgetWithText(OutlinedButton, 'Dictionary')),
+        findsNothing,
+      );
+      expect(
+        tool(
+          find.byWidgetPredicate(
+            (w) => w is IconButton && w.tooltip == 'Dictionary',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'async open follows actual pane constraints when resized desktop to phone',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final h = Harness();
+      addTearDown(h.dispose);
+      final opened = Completer<void>();
+      h.onOpen = (id) async {
+        await opened.future;
+        h.value = state(selected: id, reader: Object());
+      };
+      await t.pumpWidget(h.app());
+      await t.pumpAndSettle();
+      await t.tap(find.text('First title'));
+      await t.pump();
+      await t.binding.setSurfaceSize(const Size(390, 740));
+      await t.pump();
+      opened.complete();
+      await t.pumpAndSettle();
+      expect(find.text('Fixture renderer a'), findsOneWidget);
+      expect(find.byTooltip('Library'), findsOneWidget);
+      await t.tap(find.byTooltip('Library'));
+      await t.pumpAndSettle();
+      expect(find.text('First title'), findsOneWidget);
       expect(t.takeException(), isNull);
     },
   );

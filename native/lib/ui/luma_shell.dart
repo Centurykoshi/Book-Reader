@@ -36,6 +36,9 @@ class _LumaShellState extends State<LumaShell> {
   final _libraryScroll = ScrollController();
   final _readerKey = GlobalKey();
   bool _sidebar = true, _mobileReader = false;
+  // The real allocated layout can differ from the window MediaQuery (for
+  // example an embedded pane). Async opens use the latest actual layout.
+  bool _compactLayout = false;
   int _sidebarIntent = 0;
   late Object? _observedAccount;
   late bool _observedSignedIn;
@@ -89,13 +92,13 @@ class _LumaShellState extends State<LumaShell> {
     final changed = next.selectedBookId != _observedBook;
     _observedBook = next.selectedBookId;
     if (changed && next.selectedBookId != null && !_opening) {
-      _readerOpened(MediaQuery.sizeOf(context).width <= 760, _sidebarIntent);
+      _readerOpened(_sidebarIntent);
     }
   }
 
-  void _readerOpened(bool compact, int sidebarIntent) {
+  void _readerOpened(int sidebarIntent) {
     setState(() {
-      if (compact) _mobileReader = true;
+      if (_compactLayout) _mobileReader = true;
       if (_sidebarIntent == sidebarIntent) _sidebar = false;
     });
   }
@@ -133,7 +136,7 @@ class _LumaShellState extends State<LumaShell> {
         if ((result.selectedBookId == id || reattached) &&
             result.error == null &&
             !result.loading) {
-          _readerOpened(MediaQuery.sizeOf(context).width <= 760, sidebarIntent);
+          _readerOpened(sidebarIntent);
         } else if (result.error != null) {
           setState(() {
             _localError = result.error;
@@ -173,7 +176,7 @@ class _LumaShellState extends State<LumaShell> {
                 result.readerScope != state.readerScope) &&
             result.error == null &&
             !result.loading) {
-          _readerOpened(MediaQuery.sizeOf(context).width <= 760, sidebarIntent);
+          _readerOpened(sidebarIntent);
         } else if (result.error != null) {
           setState(() {
             _localError = result.error;
@@ -476,14 +479,12 @@ class _LumaShellState extends State<LumaShell> {
     BuildContext context,
     LumaUiSnapshot s,
     LumaPalette p, {
+    required double readerWidth,
     bool compact = false,
   }) {
     final a = widget.actions, c = s.capabilities;
-    // Web tools have 14px gaps in the full desktop reader; collapse labels
-    // when an explicitly opened 310px shelf makes a desktop window narrow.
-    final readerWidth =
-        MediaQuery.sizeOf(context).width -
-        (!compact && _showDesktopLibrary(s) ? 310 : 0);
+    // Use the allocated reader pane width, not the surrounding window's
+    // MediaQuery. The exact 14px desktop web gaps collapse only if needed.
     final dense = !compact && readerWidth < 650;
     final iconOnly = compact || dense;
     final gap = dense ? 4.0 : 14.0;
@@ -532,6 +533,7 @@ class _LumaShellState extends State<LumaShell> {
         ),
     ];
     return Row(
+      key: const ValueKey('reader-toolbar'),
       mainAxisAlignment: compact
           ? MainAxisAlignment.spaceEvenly
           : MainAxisAlignment.end,
@@ -1184,6 +1186,7 @@ class _LumaShellState extends State<LumaShell> {
     LumaUiSnapshot s,
     LumaPalette p,
     bool compact,
+    double readerWidth,
   ) {
     final format = s.format.isEmpty ? 'READING ROOM' : s.format.toUpperCase();
     return KeyedSubtree(
@@ -1258,7 +1261,8 @@ class _LumaShellState extends State<LumaShell> {
                           ],
                         ),
                       ),
-                      if (!compact) _tools(context, s, p),
+                      if (!compact)
+                        _tools(context, s, p, readerWidth: readerWidth),
                     ],
                   ),
                 ),
@@ -1353,7 +1357,13 @@ class _LumaShellState extends State<LumaShell> {
                       ),
                       if (compact) ...[
                         Divider(height: 1, color: p.line),
-                        _tools(context, s, p, compact: true),
+                        _tools(
+                          context,
+                          s,
+                          p,
+                          compact: true,
+                          readerWidth: readerWidth,
+                        ),
                       ],
                     ],
                   ),
@@ -1545,7 +1555,10 @@ class _LumaShellState extends State<LumaShell> {
             body: LayoutBuilder(
               builder: (context, size) {
                 final compact = size.maxWidth <= 760;
-                final reader = _reader(context, s, p, compact);
+                _compactLayout = compact;
+                final shelfVisible = !compact && _showDesktopLibrary(s);
+                final readerWidth = size.maxWidth - (shelfVisible ? 310 : 0);
+                final reader = _reader(context, s, p, compact, readerWidth);
                 if (compact) {
                   final showReader = _mobileReader && s.selectedBookId != null;
                   return PopScope<Object?>(
@@ -1562,7 +1575,7 @@ class _LumaShellState extends State<LumaShell> {
                 }
                 return Row(
                   children: [
-                    if (_showDesktopLibrary(s))
+                    if (shelfVisible)
                       SizedBox(
                         width: 310,
                         // The web explicitly resizes the reader only once and
