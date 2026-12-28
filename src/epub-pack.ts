@@ -51,7 +51,7 @@ function markup(b:ReadingBlock){
   return '<'+tag+' class="markers">'+b.entries.map(e=>'<li class="depth'+Math.min(3,e.depth)+'">'+x(e.marker)+' '+x(e.text)+'</li>').join('')+'</'+tag+'>';
 }
 export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
-  if(!parts.length||!parts.some(p=>p.blocks?.length))throw Error('No readable pages to convert.');
+  if(!parts.length||parts.some(p=>!p.blocks?.length&&!p.image?.length))throw Error('No readable pages to convert.');
   const lang=/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/i.test(meta.language??'')?meta.language!:'und';
   const title=x(meta.title||'Imported book'), ns='xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"';
   const doc=(t:string,b:string)=>'<?xml version="1.0" encoding="utf-8"?><html '+ns+' xml:lang="'+lang+'" lang="'+lang+'"><head><title>'+t+'</title><link rel="stylesheet" type="text/css" href="book.css"/></head><body>'+b+'</body></html>';
@@ -86,8 +86,10 @@ export function packEpub(meta:Meta,parts:Part[],cover?:GeneratedCover){
       const printLabel=p.folio?' data-luma-printed-folio="'+x(p.folio)+'"':'';
       body+='<span id="page-'+p.n+'" epub:type="pagebreak" role="doc-pagebreak" aria-label="Page '+p.n+'"'+printLabel+'></span>';
       if(p.image){
-        body+='<figure class="luma-facsimile"><img alt="Original page '+p.n+'" src="i'+p.n+'.png"/><figcaption>Original page image. Text lookup isn’t available on this page.</figcaption></figure>';
-        z['EPUB/i'+p.n+'.png']=[p.image,{level:0}];manifest+='<item id="i'+p.n+'" href="i'+p.n+'.png" media-type="image/png"'+(p===coverImage&&!thumb?' properties="cover-image"':'')+'/>';
+        const jpeg=p.image[0]===255&&p.image[1]===216;
+        const asset='i'+p.n+(jpeg?'.jpg':'.png');
+        body+='<figure class="luma-facsimile"><img alt="Original page '+p.n+'" src="'+asset+'"/><figcaption>Original page image. Text lookup isn’t available on this page.</figcaption></figure>';
+        z['EPUB/'+asset]=[p.image,{level:0}];manifest+='<item id="i'+p.n+'" href="'+asset+'" media-type="image/'+(jpeg?'jpeg':'png')+'"'+(p===coverImage&&!thumb?' properties="cover-image"':'')+'/>';
       }else{
         let seq=0;
         for(const b of p.blocks??[]){

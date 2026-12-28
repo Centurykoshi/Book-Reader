@@ -933,9 +933,12 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       }
       const stem=(remote?.name??file.name).replace(/\.pdf$/i,'');
       const name=plan.improved?stem+' (Improved).epub':stem+'.epub';
-      let readingFile:File;
+      let readingFile:File,conversionIssue='';
       try{
-        const converted=await makeImportedBook(file,plan.id,signal);
+        const converted=await makeImportedBook(file,plan.id,signal,(page,total,phase)=>{
+          $('pdf-import-label').textContent=phase==='Finishing'?'Building EPUB…':
+            (phase==='Preserving'?'Compressing images':'Reading PDF')+' · page '+page+' of '+total;
+        });
         readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
         await whileConverting(signal,()=>validate(readingFile,'epub'));
       }catch(error){
@@ -943,6 +946,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
         // before saving. Never substitute an original for a requested upgrade.
         assertConverting(signal);
         if(plan.improved)throw error;
+        conversionIssue=shortError(error).replace(/ No book was added\.$/,'').slice(0,150);
         readingFile=file;
       }
       const original=readingFile===file;
@@ -951,7 +955,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
         pdfOriginalLibraryId:plan.legacySourceId};
       if(source&&!plan.improved){item.shelfSource=source;adoptShelfLocation(item,remote,true);}
       const opened=await open(item,readingFile,false,undefined,job);
-      if(opened&&original&&persisted)flash('Opened the original PDF because EPUB conversion was unavailable.');
+      if(opened&&original&&persisted)flash('Opened the original PDF. EPUB conversion failed. '+conversionIssue);
       return {opened,duplicate:false};
     };
     const run=()=>whileConverting(signal,work);
@@ -1075,8 +1079,8 @@ async function intake(incoming:File[],pdfTarget?:PdfReimportTarget,attach?:Shelf
   $('import').setAttribute('aria-busy','true');
   try{
     if(metadataShelf.enabled)await metadataShelf.refresh();
-    for(const file of incoming){
-      const ext=format(file.name);
+    for(let file of incoming){
+      let ext=format(file.name);
       try{
         if(attach&&ext!==attach.ext)throw Error('Choose the same '+attach.ext.toUpperCase()+' file. No book was changed.');
         if(ext==='pdf'){
@@ -1092,6 +1096,17 @@ async function intake(incoming:File[],pdfTarget?:PdfReimportTarget,attach?:Shelf
           continue;
         }
         await validate(file,ext);
+        if(['txt','md','docx','cbz','fb2','mobi','azw3'].includes(ext)){
+          statusText('Converting '+file.name+' to EPUB…');
+          try{
+            const {documentEpub}=await import('./document-epub');
+            const converted=await documentEpub(file,ext);
+            await validate(converted,'epub');
+            file=converted;ext='epub';
+          }catch(error){
+            flash('Using the original format. '+shortError(error).slice(0,150));
+          }finally{statusText('');}
+        }
         const source=metadataShelf.enabled&&ext==='epub'?await epubShelfSource(file).catch(()=>undefined):undefined;
         if(attach&&source?.key!==attach.key)throw Error('This is a different EPUB. Choose the same original file; its name can be different.');
         const remote=source?metadataShelf.get(source.key)??attach:undefined;

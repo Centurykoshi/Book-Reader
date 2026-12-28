@@ -14,22 +14,20 @@ export async function importedPdfId(file:Blob,signal:AbortSignal){
   const id=await whileConverting(signal,()=>crypto.subtle.digest('SHA-256',digests));
   return 'pdf-epub-v1:'+Array.from(new Uint8Array(id),n=>n.toString(16).padStart(2,'0')).join('');
 }
-export async function makeImportedBook(file:File,id:string,signal:AbortSignal){
+export async function makeImportedBook(file:File,id:string,signal:AbortSignal,report:(n:number,total:number,phase:string)=>void=()=>{}){
   const {convertOriginal,OriginalOnly}=await whileConverting(signal,()=>import('./pdf-to-epub'));
   try{
-    const {blob}=await whileConverting(signal,()=>convertOriginal(file,id,file.name,signal,()=>{}));
+    const {blob}=await whileConverting(signal,()=>convertOriginal(file,id,file.name,signal,report));
     return new File([blob],file.name.replace(/\.pdf$/i,'')+'.epub',{type:'application/epub+zip'});
   }catch(error){
     if(signal.aborted)throw error;
     if(error instanceof OriginalOnly){
-      if(/scanned|safely reflowable/iu.test(error.message))
-        throw Error('This book is mostly scanned pages or has a layout the reader can’t read reliably. No book was added.');
       if(/budget/iu.test(error.message))
         throw Error('This book is too large or complex for this browser. No book was added.');
       if(/allow text copying/iu.test(error.message))
         throw Error('This file restricts copying its text. No book was added.');
     }
     if(error instanceof Error&&error.name==='PasswordException')throw Error('This file is password-protected. No book was added.');
-    throw Error('This file couldn’t be opened as a readable book. No book was added.');
+    throw error instanceof Error?error:Error('The converter could not read this book.');
   }
 }

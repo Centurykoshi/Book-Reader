@@ -2,7 +2,7 @@ import {assertConverting,whileConverting} from './epub-abort';
 import type {Book} from './store';
 
 // Bump only for a meaningful new PDF-to-EPUB conversion revision, not site UI changes.
-export const pdfConversionRevision='prose-dialogue-v3';
+export const pdfConversionRevision='adaptive-images-v4';
 export const isPdfCopyKey=(key:string)=>/^pdf-epub-v1:[a-f0-9]{64}$/u.test(key);
 
 type ShelfCopy=Pick<Book,'id'|'ext'|'pdfSourceKey'|'pdfConversionRevision'|'pdfOriginalLibraryId'>;

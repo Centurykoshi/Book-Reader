@@ -1,3 +1,4 @@
+import {localPdfRange} from './pdf-local-range';
 import {adjustWideApostrophes} from './epub-apostrophe-fallback.mjs';
 import {markLatinProse} from './epub-prose-spacing.mjs';
 import {pagePreviewReader,type PagePreview} from './epub-page-preview';
@@ -34,7 +35,7 @@ async function validateZip(file:Blob,ext:string){
   const total=tail.getUint16(end+10,true);
   const length=tail.getUint32(end+12,true);
   const start=tail.getUint32(end+16,true);
-  if(!total || total>4096 || length>4*MiB || start+length>file.size)
+  if(!total || total>20000 || length>4*MiB || start+length>file.size)
     fail('This archive is larger or more complex than this reader supports.');
   const bytes=await file.slice(start,start+length).arrayBuffer();
   const cv=new DataView(bytes);
@@ -61,8 +62,9 @@ async function validateZip(file:Blob,ext:string){
 export async function validate(file:File,ext:string){
   if(!labels[ext]) fail('This file type is not supported.');
   if(!file.size) fail('This file is empty.');
-  if(file.size>150*MiB) fail('This file is over the 150 MB limit.');
-  if(textTypes.includes(ext)&&file.size>12*MiB) fail('Plain text and markup files are limited to 12 MB.');
+  if(mobiTypes.includes(ext)&&file.size>320*MiB) fail('This Kindle file exceeds the 320 MB in-memory limit.');
+  if(textTypes.includes(ext)&&file.size>(ext==='html'?12:48)*MiB) fail('This document exceeds the text parser’s memory limit.');
+  if(ext==='docx'&&file.size>320*MiB) fail('This Word document exceeds the 320 MB in-memory limit.');
   if(archiveTypes.includes(ext)) return validateZip(file,ext);
   if(ext==='pdf'){
     if(!t(new Uint8Array(await file.slice(0,1024).arrayBuffer())).includes('%PDF-')) fail('This file is not a PDF.');
@@ -326,11 +328,12 @@ function isHiddenTextLayer(codes:ArrayLike<number>,args:ArrayLike<unknown[]>,ops
   return invisible>=32&&invisible>visible*4;
 }
 async function pdf(file:File,pos:Position,host:Host):Promise<View>{
-  const [{getDocument,GlobalWorkerOptions,TextLayer,OPS},{default:workerUrl}]=await Promise.all([
+  const [{getDocument,GlobalWorkerOptions,TextLayer,OPS,PDFDataRangeTransport},{default:workerUrl}]=await Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')
   ]);
   GlobalWorkerOptions.workerSrc=workerUrl;
-  const pdfOptions={data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,enableXfa:false,maxImageSize:18_000_000,useWasm:false,
+  const range=localPdfRange(PDFDataRangeTransport,file,()=>{void loader.destroy();});
+  const pdfOptions={range,length:file.size,disableStream:true,disableAutoFetch:true,rangeChunkSize:524288,isEvalSupported:false,enableXfa:false,maxImageSize:-1,canvasMaxAreaInBytes:48*1024*1024,useWasm:false,
     wasmUrl:new URL('/pdf-codecs/',window.location.origin).href};
   const loader=getDocument(pdfOptions);
   const doc=await loader.promise.catch(e=>{if(e?.name==='PasswordException') fail('Password-protected PDFs are not supported.'); throw e;});
