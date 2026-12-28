@@ -151,7 +151,7 @@ const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${
 function theme(raw){
   const beforeReduced=reduced(),beforeSound=config.pageTurnSound;
   config=raw&&typeof raw==='object'?raw:{};
-  const key=JSON.stringify(['background','foreground','selection','fontFamily','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
+  const key=JSON.stringify(['background','foreground','selection','fontFamily','derivedPdfDefault','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
   const changed=visualKey!==key||themeAppliedView!==view;
   if(config.pageTurnSound===false&&beforeSound!==false)rustle.stop();
   if(reduced()){stopTurn();clearWarm();}
@@ -163,7 +163,7 @@ function theme(raw){
   const selectedFont=typeof config.fontFamily==='string'?config.fontFamily.trim():'';
   // Safely quote a native/custom font name, never allow CSS declaration syntax.
   const named=selectedFont.length<=80&&/^[\p{L}\p{N} ._'-]+$/u.test(selectedFont)?JSON.stringify(selectedFont):null;
-  const font=fonts[selectedFont]||(named?named+',serif':null), align=['left','right','center','justify','start','end'].includes(config.alignment)?config.alignment:null;
+  const font=fonts[selectedFont]||(named?named+',serif':selectedFont===''&&config.derivedPdfDefault===true?'Georgia,"Times New Roman","Noto Serif",serif':null), align=['left','right','center','justify','start','end'].includes(config.alignment)?config.alignment:null;
   const size=bound(config.fontSize,10,48,18), line=bound(config.lineHeight,1,3,1.65);
   const spacing=typeof config.measure==='number'?'em':'px';
   const letter=typeof config.letterSpacing==='number'?bound(config.letterSpacing,-1,8,0):null;
