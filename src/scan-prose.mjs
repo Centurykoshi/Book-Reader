@@ -41,3 +41,31 @@ export function scanProse(data,canvas){
   }
   return blocks.length?blocks:null;
 }
+
+// TSV retains line geometry and word confidence without serializing every
+// glyph, alternative character and font attribute across the worker boundary.
+export function fromTsv(data){
+  const paragraphs=[];
+  let paragraph,line,lastPara='',lastLine='';
+  for(const row of (data.tsv??'').split('\n')){
+    const fields=row.split('\t');
+    if(fields[0]!=='5'||fields.length<12)continue;
+    const text=fields[11].trim();
+    if(!text)continue;
+    const para=fields.slice(1,4).join('/'),key=para+'/'+fields[4];
+    if(para!==lastPara){
+      paragraph={lines:[]};paragraphs.push(paragraph);lastPara=para;
+    }
+    const x=+fields[6],y=+fields[7],right=x+Number(fields[8]),bottom=y+Number(fields[9]);
+    if(key!==lastLine){
+      line={words:[],text:'',bbox:{x0:x,y0:y,x1:right,y1:bottom}};
+      paragraph.lines.push(line);lastLine=key;
+    }
+    const b=line.bbox;
+    b.x0=Math.min(x,b.x0);b.y0=Math.min(y,b.y0);
+    b.x1=Math.max(right,b.x1);b.y1=Math.max(bottom,b.y1);
+    line.text+=(line.text?' ':'')+text;
+    line.words.push({text,confidence:Number(fields[10])});
+  }
+  return {confidence:data.confidence,blocks:[{paragraphs}]};
+}

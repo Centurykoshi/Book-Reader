@@ -17,17 +17,17 @@ export const pause=(signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
   const h=w.requestIdleCallback?w.requestIdleCallback(end,{timeout:150}):setTimeout(end,18);
   signal.addEventListener('abort',cancel,{once:true});
 });
-export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update){
+export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,preview?:(doc:import('pdfjs-dist').PDFDocumentProxy)=>void){
   await pause(signal);
   const [lib,{default:url}]=await whileConverting(signal,()=>Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]));
   assertConverting(signal);lib.GlobalWorkerOptions.workerSrc=url;
   let task:ReturnType<typeof lib.getDocument>|undefined;
   let worker:Worker|undefined, disposed=false,workerFailed=false;
-  const scans=scanReader(signal);
+  const lanes:ReturnType<typeof scanReader>[]=[];
   const rng=localPdfRange(lib.PDFDataRangeTransport,file,()=>dispose());
   function dispose(){
     if(disposed)return;
-    disposed=true;scans.close();rng.abort();worker?.terminate();
+    disposed=true;for(const lane of lanes)lane.close();rng.abort();worker?.terminate();
     // Fire cleanup once, but never make the queue wait for a shut-down PDF worker.
     try{void task?.destroy().catch(()=>{});}catch{}
   }
@@ -47,6 +47,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     const permission=await whileConverting(signal,()=>doc.getPermissions());
     if(permission&&!permission.includes(lib.PermissionFlag.COPY))throw new OriginalOnly('The PDF does not allow text copying. The original is available.');
     if(total>8000)throw new OriginalOnly('This book exceeds the local conversion budget. The original is available.');
+    preview?.(doc);
     const meta=await whileConverting(signal,()=>doc.getMetadata().catch(()=>null));
     const info=(meta?.info??{}) as {Title?:string;Author?:string};
     const tag=(s:string)=>{const v=meta?.metadata?.get(s);return typeof v==='string'?v:Array.isArray(v)?v[0]:undefined;};
@@ -56,7 +57,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     let endOfCoverSearch=frontCoverPages,leadReflowText=0;
     const ops=lib.OPS;
     for(let n=1;n<=total;n++){
-      if(n%3===1)await pause(signal);else assertConverting(signal);
+      if(n%16===0)await pause(signal);else assertConverting(signal);
       report(n,total,'Reading');
       const page=await whileConverting(signal,()=>doc.getPage(n));
       try{
@@ -128,11 +129,15 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     }
     const compactPage=pageCompressor();
     let recognized=0,imageBytes=0,cover:GeneratedCover|undefined;
-    for(const [i,n] of fixed.entries()){
-      // Rendering, canvas encoding and the worker round trip already yield on each page.
+    // Workers are reused per import. The packer receives messages in page order
+    // even if a later recognition job finishes first.
+    const cores=globalThis.navigator?.hardwareConcurrency??2;
+    const memory=(globalThis.navigator as Navigator&{deviceMemory?:number})?.deviceMemory??4;
+    const limit=memory<4||cores<4?1:cores>=8&&memory>=8?3:2;
+    const width=Math.max(1,Math.min(limit,candidates.size));
+    for(let i=0;i<width;i++)lanes.push(scanReader(signal));
+    async function prepare(n:number,lane:number){
       assertConverting(signal);
-      const scan=candidates.has(n);
-      report(n,total,scan?'Recognizing':'Preserving');
       const page=await whileConverting(signal,()=>doc.getPage(n)),canvas=document.createElement('canvas');
       try{
         const base=page.getViewport({scale:1});
@@ -142,13 +147,25 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
         const paint=page.render({canvas,viewport,background:'white'});
         const kill=()=>{try{paint.cancel();}catch{}};signal.addEventListener('abort',kill,{once:true});
         try{await whileConverting(signal,()=>paint.promise);}finally{signal.removeEventListener('abort',kill);}
-        if(scan){
-          const blocks=await scans.read(canvas);
-          if(blocks){
-            await rpc({type:'scan',n,blocks});
-            recognized++;
-            continue;
-          }
+        const blocks=candidates.has(n)?await lanes[lane].read(canvas):null;
+        return {canvas,blocks};
+      }catch(error){canvas.width=canvas.height=1;throw error;}
+      finally{page.cleanup();}
+    }
+    const start=(i:number)=>prepare(fixed[i],i%width).then(value=>({value}),error=>({error}));
+    const queue=fixed.slice(0,width).map((_,i)=>start(i));
+    for(const [i,n] of fixed.entries()){
+      assertConverting(signal);
+      report(n,total,candidates.has(n)?'Recognizing':'Preserving');
+      const result=await queue.shift()!;
+      if('error' in result)throw result.error;
+      const {canvas,blocks}=result.value;
+      if(i+width<fixed.length)queue.push(start(i+width));
+      try{
+        if(blocks){
+          await rpc({type:'scan',n,blocks});
+          recognized++;
+          continue;
         }
         const budget=Math.max(20000,Math.floor((imageTarget-imageBytes)/(fixed.length-i)));
         const image=await whileConverting(signal,()=>shouldCompress(file)?compactPage(canvas,budget,signal):losslessPage(canvas));
@@ -167,7 +184,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
         if(imageBytes>138*1024*1024)throw new OriginalOnly('The illustrations exceed the local conversion budget. The original is available.');
         const bytes=new Uint8Array(await whileConverting(signal,()=>image.arrayBuffer()));
         await rpc({type:'image',n,bytes},[bytes.buffer]);
-      }finally{canvas.width=canvas.height=1;page.cleanup();}
+      }finally{canvas.width=canvas.height=1;}
     }
     report(total,total,'Finishing');
     const transfer=cover?.thumb?[cover.thumb.buffer as ArrayBuffer]:[];

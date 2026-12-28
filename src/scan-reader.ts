@@ -1,4 +1,4 @@
-import {scanProse} from './scan-prose.mjs';
+import {scanProse,fromTsv} from './scan-prose.mjs';
 import {assertConverting,whileConverting} from './epub-abort';
 import type {Worker as OcrWorker} from 'tesseract.js';
 
@@ -34,8 +34,8 @@ export function scanReader(signal:AbortSignal){
             // A later recognition error must settle the active page, not the initialization call.
             (ready as unknown as {worker?:EventTarget}).worker?.addEventListener?.('error',()=>failed(),{once:true});
           }
-          const result=await worker.recognize(canvas,{}, {blocks:true,text:true});
-          return closed?null:scanProse(result.data,canvas);
+          const result=await worker.recognize(canvas,{}, {tsv:true,text:false});
+          return closed?null:scanProse(fromTsv(result.data),canvas);
         })(),
         new Promise<null>(resolve=>{timer=setTimeout(()=>{close();resolve(null);},60000);})
       ]));
