@@ -1,3 +1,5 @@
+import {buildSync} from 'esbuild';
+import {unzipSync,strFromU8} from 'fflate';
 import {inflateSync} from 'node:zlib';
 import {createCanvas} from '@napi-rs/canvas';
 import {createWorker} from 'tesseract.js';
@@ -17,6 +19,19 @@ try{
   const blocks=scanProse(data,c);
   console.log('OCR test',data.confidence,data.blocks?.length,blocks?.length,data.text?.slice(0,55));
   assert.match(blocks?.map(b=>b.text).join(' ')??'',/library opened on Monday morning/);
+  // Exercise the same scan message and EPUB packaging code as the browser.
+  const compiled=buildSync({entryPoints:['src/epub-pack.worker.ts'],bundle:true,write:false,platform:'browser',format:'iife'});
+  let result;
+  const port={postMessage(value){result=value;}};
+  new Function('self',compiled.outputFiles[0].text)(port);
+  port.onmessage({data:{type:'scan',n:1,blocks}});
+  assert.equal(result,'ok');
+  port.onmessage({data:{type:'finish',meta:{id:'fixture',title:'Scan test'}}});
+  const files=unzipSync(result);
+  const chapter=strFromU8(files['EPUB/p1.xhtml']);
+  assert.match(chapter,/<p[^>]*>When the library opened on Monday morning/);
+  assert.doesNotMatch(chapter,/<img/);
+  console.log('OCR text chapter verified');
   assert.equal(scanProse({...data,confidence:30},c),null);
   ctx.fillStyle='black';ctx.fillRect(50,290,400,50);
   assert.equal(scanProse(data,c),null);

@@ -60,7 +60,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
       report(n,total,'Reading');
       const page=await whileConverting(signal,()=>doc.getPage(n));
       try{
-        let accepted=false,count=0,itemCount=0;
+        let accepted=false,count=0,itemCount=0,hasBitmap=false;
         try{
           const tc=await whileConverting(signal,()=>page.getTextContent({includeMarkedContent:true,disableNormalization:true}));assertConverting(signal);
           const items=tc.items.filter(i=>'str' in i);
@@ -71,6 +71,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           if(chars<=7_500_000&&count>=45&&items.length<=10000){
             const {fnArray,argsArray}=await whileConverting(signal,()=>page.getOperatorList());assertConverting(signal);
             const outsidePaints=outsideCropBitmapPaints(ops,fnArray,argsArray,page.view);
+            hasBitmap=fnArray.some((code,i)=>!outsidePaints.has(i)&&(code===ops.paintImageXObject||code===ops.paintInlineImageXObject));
             const plan=palettePlan(ops,fnArray,argsArray,page.view,outsidePaints);
             // Non-trivial vector artwork, bitmap pages, or an OCR-only layer must not be discarded.
             let fill='',thinClip=false,art=false;
@@ -121,12 +122,12 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           }
         }else{
           fixed.push(n);
-          if(count<45)candidates.add(n);
+          if(count<45||hasBitmap)candidates.add(n);
         }
       }finally{page.cleanup();}
     }
     const compactPage=pageCompressor();
-    let imageBytes=0,cover:GeneratedCover|undefined;
+    let recognized=0,imageBytes=0,cover:GeneratedCover|undefined;
     for(const [i,n] of fixed.entries()){
       // Rendering, canvas encoding and the worker round trip already yield on each page.
       assertConverting(signal);
@@ -145,6 +146,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
           const blocks=await scans.read(canvas);
           if(blocks){
             await rpc({type:'scan',n,blocks});
+            recognized++;
             continue;
           }
         }
@@ -170,6 +172,6 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     report(total,total,'Finishing');
     const transfer=cover?.thumb?[cover.thumb.buffer as ArrayBuffer]:[];
     const data=await rpc({type:'finish',meta:{id,title,creator,language},cover},transfer);
-    assertConverting(signal);return {blob:new Blob([data],{type:'application/epub+zip'}),fixed:fixed.length,pages:total};
+    assertConverting(signal);return {blob:new Blob([data],{type:'application/epub+zip'}),fixed:fixed.length-recognized,recognized,pages:total};
   }finally{signal.removeEventListener('abort',dispose);dispose();}
 }
