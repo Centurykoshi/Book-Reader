@@ -767,7 +767,7 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
       if(book.shelfSource)metadataShelf.queue(book.shelfSource,book);
     }
     readPosition(position);list();
-    if(persisted&&book.ext==='pdf'&&!job?.preserveExistingEdition)void ensureEdition(book).catch(()=>{});
+    if(persisted&&book.ext==='pdf'&&!book.pdfSourceKey&&!job?.preserveExistingEdition)void ensureEdition(book).catch(()=>{});
     refreshEditionTools();
     return true;
   }catch(e){
@@ -818,6 +818,7 @@ function clearTemporaryEpub(){
 function showTemporaryEpub(){
   const item=temporaryEpub;if(!item)return;
   item.downloadUrl??=URL.createObjectURL(item.file);
+  temporaryDownload.textContent=item.book.ext==='pdf'?'Save PDF file':'Save EPUB file';
   temporaryDownload.href=item.downloadUrl;temporaryDownload.download=item.file.name;
   const retry=$<HTMLButtonElement>('epub-retry-temp');
   retry.disabled=false;
@@ -839,7 +840,7 @@ $('epub-retry-temp').onclick=async()=>{
       catch(error){
         if(databaseErrorNamed(error,'ConstraintError')){
           const winner=await findBook(item.book.id);
-          if(winner?.pdfSourceKey===item.book.pdfSourceKey&&winner?.ext==='epub')return winner;
+          if(winner?.pdfSourceKey===item.book.pdfSourceKey&&winner?.ext===item.book.ext)return winner;
         }
         throw error;
       }
@@ -877,7 +878,7 @@ function setPdfLoading(file:File,job:PdfImportWork){
 }
 async function keepOriginal(book:Book,file:File){
   const key=book.pdfSourceKey??book.id;
-  if(!isPdfCopyKey(book.id)||originals.has(key))return;
+  if(book.ext==='pdf'||!isPdfCopyKey(book.id)||originals.has(key))return;
   try{
     await saveOriginalPdf(book.id,key,file);
     originals.add(key);list();
@@ -932,19 +933,32 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       }
       const stem=(remote?.name??file.name).replace(/\.pdf$/i,'');
       const name=plan.improved?stem+' (Improved).epub':stem+'.epub';
-      const converted=await makeImportedBook(file,plan.id,signal);
-      const generated=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
-      await whileConverting(signal,()=>validate(generated,'epub'));
-      const item:Book={id:plan.id,name:generated.name,ext:'epub',size:generated.size,added:Date.now(),opened:0,
-        pdfSourceKey:id,pdfConversionRevision,pdfOriginalLibraryId:plan.legacySourceId};
+      let readingFile:File;
+      try{
+        const converted=await makeImportedBook(file,plan.id,signal);
+        readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
+        await whileConverting(signal,()=>validate(readingFile,'epub'));
+      }catch(error){
+        // The source passed PDF validation. Let the native viewer verify it
+        // before saving. Never substitute an original for a requested upgrade.
+        assertConverting(signal);
+        if(plan.improved)throw error;
+        readingFile=file;
+      }
+      const original=readingFile===file;
+      const item:Book={id:plan.id,name:readingFile.name,ext:original?'pdf':'epub',size:readingFile.size,
+        added:Date.now(),opened:0,pdfSourceKey:id,pdfConversionRevision:original?undefined:pdfConversionRevision,
+        pdfOriginalLibraryId:plan.legacySourceId};
       if(source&&!plan.improved){item.shelfSource=source;adoptShelfLocation(item,remote,true);}
-      return {opened:await open(item,generated,false,undefined,job),duplicate:false};
+      const opened=await open(item,readingFile,false,undefined,job);
+      if(opened&&original&&persisted)flash('Opened the original PDF because EPUB conversion was unavailable.');
+      return {opened,duplicate:false};
     };
     const run=()=>whileConverting(signal,work);
     const result=navigator.locks?await navigator.locks.request('luma-epub-import:'+plan.id,{signal},run):await run();
     if(!result.opened)throw Error('This book couldn’t be opened.');
     success=true;
-    if(temporaryEpub?.book.id===plan.id){temporaryEpub.source=file;return 'temporary';}
+    if(temporaryEpub?.book.id===plan.id){if(temporaryEpub.book.ext==='epub')temporaryEpub.source=file;return 'temporary';}
     if(current&&current.id===plan.id&&persisted)await keepOriginal(current,file);
     return result.duplicate||job.openedExisting?'duplicate':plan.improved?'improved':'added';
   }catch(error){
@@ -1103,7 +1117,7 @@ async function intake(incoming:File[],pdfTarget?:PdfReimportTarget,attach?:Shelf
 function refreshEditionTools(){
   const wrap=$('edition-tools');
   const source=books.find(b=>b.id===originalId(current?.id??''));
-  wrap.hidden=!source||source.ext!=='pdf';if(wrap.hidden)return;
+  wrap.hidden=!source||source.ext!=='pdf'||!!source.pdfSourceKey;if(wrap.hidden)return;
   const id=source!.id,state=bookEditionStatus(id),ready=state?.kind==='ready',inEpub=!!current&&isEdition(current.id);
   if(current?.ext==='pdf'&&!controls.hidden)$('filetype').textContent=state?.kind==='ready'?'PDF · EPUB ready':state?.kind==='working'||state?.kind==='queued'?'PDF · Preparing EPUB':'PDF';
   $('edition-note').textContent=state?.message??'Preparing a local EPUB. The PDF stays in your library.';
