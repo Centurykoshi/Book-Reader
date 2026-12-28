@@ -114,10 +114,30 @@ Future<void> open(
   await t.pumpWidget(h.app());
   await t.pumpAndSettle();
   if (size.width < 600) {
-    await t.tap(find.text('Actual fixture'));
+    final book = find.text('Actual fixture').hitTestable();
+    // The real short-window shelf intentionally scrolls its entire contents.
+    // A text element can be built outside the viewport: scroll it into view
+    // by a real shelf drag before using the normal tap callback.
+    if (book.evaluate().isEmpty) {
+      final shelf = find
+          .byKey(const ValueKey('library-short-scroll'))
+          .hitTestable();
+      expect(shelf, findsOneWidget);
+      await t.dragUntilVisible(
+        book,
+        shelf,
+        const Offset(0, -120),
+        maxIteration: 8,
+      );
+      await t.pumpAndSettle();
+    }
+    expect(book, findsOneWidget);
+    await t.tap(book);
     await t.pumpAndSettle();
   }
-  await t.tap(find.byKey(positionKey));
+  final position = find.byKey(positionKey).hitTestable();
+  expect(position, findsOneWidget);
+  await t.tap(position);
   await t.pump();
   await t.pump(lumaPagePreviewDebounce);
 }
@@ -340,12 +360,33 @@ void main() {
   ) async {
     final h = Harness();
     await open(t, h, size: const Size(360, 320));
+    expect(h.calls, [1]);
     h.answerText(1);
     await t.pumpAndSettle();
-    await t.tapAt(const Offset(10, 65));
+    expect(find.byKey(cardKey), findsOneWidget);
+    expect(find.text('Real preview 1'), findsOneWidget);
+    expect(h.commits, isEmpty);
+    expect(h.directTurns, isEmpty);
+    expect(h.value.epubLocation!.page, 1);
+    const outside = Offset(10, 65);
+    expect(t.getRect(find.byKey(cardKey)).contains(outside), isFalse);
+    expect(
+      t
+          .getRect(find.byKey(const ValueKey('luma-page-preview-dock')))
+          .contains(outside),
+      isFalse,
+    );
+    expect(
+      t
+          .getRect(find.byKey(const ValueKey('luma-page-preview-outside')))
+          .contains(outside),
+      isTrue,
+    );
+    await t.tapAt(outside);
     await t.pumpAndSettle();
     expect(find.byKey(cardKey), findsNothing);
     expect(h.commits, isEmpty);
+    expect(h.directTurns, isEmpty);
     expect(h.value.epubLocation!.page, 1);
     expect(t.takeException(), isNull);
   });
