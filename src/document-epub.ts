@@ -19,7 +19,7 @@ export async function documentEpub(file:File,ext:string){
     try{
       const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
       canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-      const ctx=canvas.getContext('2')!;
+      const ctx=canvas.getContext('2d')!;
       ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
       const jpeg=await compactPage(canvas,Math.max(24000,(imageTarget-bytes)/Math.max(1,expected-images)));
       bytes+=jpeg.size;if(bytes>138*1024*1024)throw Error('Image storage exhausted.');

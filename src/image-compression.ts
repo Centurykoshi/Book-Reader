@@ -17,7 +17,7 @@ export async function compactPage(source:HTMLCanvasElement,budget:number,signal?
       if(canvas===source)canvas=document.createElement('canvas');
       canvas.width=Math.max(1,Math.round(longest*scale*source.width/Math.max(source.width,source.height)));
       canvas.height=Math.max(1,Math.round(longest*scale*source.height/Math.max(source.width,source.height)));
-      const ctx=canvas.getContext('2')!;
+      const ctx=canvas.getContext('2d')!;
       ctx.imageSmoothingQuality='high';
       ctx.drawImage(source,0,0,canvas.width,canvas.height);
     }
