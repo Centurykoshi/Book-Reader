@@ -13,6 +13,7 @@ import 'renderers/pdf_conversion_view.dart';
 import 'reader/converted_pdf_surface.dart';
 import 'reader/epub_surface.dart';
 import 'ui/luma_shell.dart';
+import 'ui/luma_dictionary_layout.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -246,6 +247,7 @@ class _DictionaryDialog extends StatefulWidget {
 }
 
 class _DictionaryDialogState extends State<_DictionaryDialog> {
+  final _queryKey = GlobalKey();
   late final TextEditingController _query = TextEditingController(
     text: widget.selected,
   );
@@ -311,114 +313,108 @@ class _DictionaryDialogState extends State<_DictionaryDialog> {
     final items = _saved
         ? (account.scope == _scope ? account.saved : <DictionaryMeaning>[])
         : _meanings;
-    return AlertDialog(
-      title: const Text('Dictionary'),
-      content: SizedBox(
-        width: 480,
-        height: 400,
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _query,
-                    autofocus: widget.selected.isEmpty,
-                    onSubmitted: (_) => _search(),
-                    decoration: const InputDecoration(
-                      hintText: 'Look up a word',
-                    ),
-                  ),
-                ),
-                IconButton(
-                  onPressed: _loading ? null : _search,
-                  icon: const Icon(Icons.search),
-                  tooltip: 'Look up',
-                ),
-              ],
+    final theme = Theme.of(context);
+    void lookup() {
+      FocusScope.of(context).unfocus();
+      unawaited(_search());
+    }
+
+    return LumaDictionaryLayout(
+      query: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: _queryKey,
+              controller: _query,
+              autofocus: widget.selected.isEmpty,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => lookup(),
+              decoration: const InputDecoration(hintText: 'Look up a word'),
             ),
-            Row(
-              children: [
-                TextButton(
-                  onPressed: () => setState(() => _saved = false),
-                  child: const Text('Meanings'),
-                ),
-                TextButton(
-                  onPressed: () => setState(() => _saved = true),
-                  child: const Text('Saved words'),
-                ),
-              ],
-            ),
-            if (_loading) const LinearProgressIndicator(),
-            Expanded(
-              child: items.isEmpty
-                  ? Center(
-                      child: Text(_saved ? 'No saved meanings yet.' : _message),
-                    )
-                  : ListView.separated(
-                      itemCount: items.length,
-                      separatorBuilder: (_, __) => const Divider(),
-                      itemBuilder: (context, index) {
-                        final m = items[index];
-                        final exists =
-                            account.scope == _scope && account.contains(m);
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text('${m.term} · ${m.pos}'),
-                          subtitle: Text(
-                            [
-                              m.definition,
-                              if (m.synonyms.isNotEmpty)
-                                'Synonyms: ${m.synonyms.join(', ')}',
-                              if (m.hindi.isNotEmpty)
-                                'Hindi: ${m.hindi.join(', ')}',
-                              m.source,
-                            ].join('\n'),
-                          ),
-                          trailing: IconButton(
-                            icon: Icon(
-                              exists ? Icons.bookmark : Icons.bookmark_border,
-                            ),
-                            tooltip: exists
-                                ? 'Remove saved meaning'
-                                : 'Save meaning',
-                            onPressed: () async {
-                              try {
-                                if (account.scope != _scope) return;
-                                if (exists) {
-                                  await account.remove(m);
-                                } else {
-                                  await account.save(m);
-                                }
-                                if (mounted) setState(() {});
-                              } catch (_) {
-                                if (mounted)
-                                  setState(
-                                    () => _message =
-                                        'Could not save the meaning.',
-                                  );
-                              }
-                            },
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            Text(
-              account.signedIn
-                  ? 'Account meanings sync · Hindi-only definitions stay local'
-                  : 'Saved only on this device · Offline dictionary',
-              style: const TextStyle(fontSize: 11),
-            ),
-          ],
-        ),
+          ),
+          IconButton(
+            onPressed: _loading ? null : lookup,
+            icon: const Icon(Icons.search),
+            tooltip: 'Look up',
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
+      tabs: Wrap(
+        spacing: 4,
+        children: [
+          TextButton(
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              setState(() => _saved = false);
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: theme.colorScheme.secondary,
+              backgroundColor: !_saved
+                  ? theme.colorScheme.surfaceContainerHighest
+                  : null,
+            ),
+            child: const Text('Meanings'),
+          ),
+          TextButton(
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              setState(() => _saved = true);
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: theme.colorScheme.secondary,
+              backgroundColor: _saved
+                  ? theme.colorScheme.surfaceContainerHighest
+                  : null,
+            ),
+            child: const Text('Saved words'),
+          ),
+        ],
+      ),
+      loading: _loading,
+      emptyMessage: _saved ? 'No saved meanings yet.' : _message,
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final m = items[index];
+        final exists = account.scope == _scope && account.contains(m);
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('${m.term} · ${m.pos}'),
+          subtitle: Text(
+            [
+              m.definition,
+              if (m.synonyms.isNotEmpty) 'Synonyms: ${m.synonyms.join(', ')}',
+              if (m.hindi.isNotEmpty) 'Hindi: ${m.hindi.join(', ')}',
+              m.source,
+            ].join('\n'),
+          ),
+          trailing: IconButton(
+            icon: Icon(exists ? Icons.bookmark : Icons.bookmark_border),
+            tooltip: exists ? 'Remove saved meaning' : 'Save meaning',
+            onPressed: () async {
+              try {
+                if (account.scope != _scope) return;
+                if (exists) {
+                  await account.remove(m);
+                } else {
+                  await account.save(m);
+                }
+                if (mounted) setState(() {});
+              } catch (_) {
+                if (mounted)
+                  setState(() => _message = 'Could not save the meaning.');
+              }
+            },
+          ),
+        );
+      },
+      footer: Text(
+        account.signedIn
+            ? 'Account meanings sync · Hindi-only definitions stay local'
+            : 'Saved only on this device · Offline dictionary',
+        style: const TextStyle(fontSize: 11),
+        textAlign: TextAlign.center,
+      ),
+      onClose: () => Navigator.pop(context),
     );
   }
 }

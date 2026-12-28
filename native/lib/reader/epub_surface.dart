@@ -662,6 +662,9 @@ class _EpubContentState extends State<_EpubContent>
   Map<String, dynamic> _appearancePayload() => {
     ...widget.appearance.toJson(),
     'reduceMotion': _reduceMotion,
+    // Generated PDF EPUB CSS intentionally has no body family. Only that
+    // derived representation gets a consistent book-serif default.
+    'derivedPdfDefault': widget.derivedSource != null,
   };
   void _sendTheme() {
     final c = _controller;
