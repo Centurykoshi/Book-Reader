@@ -111,18 +111,21 @@ public static class LumaFixtureInput {
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
   [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
-  public static bool Turn(IntPtr hwnd, bool next) {
-    if(GetForegroundWindow()!=hwnd) return false;
-    RECT r; if(!GetClientRect(hwnd,out r)||r.right<500||r.bottom<300)return false;
+  // Report the precise failed input stage, never a fabricated key delivery.
+  public static int Turn(IntPtr hwnd, bool next) {
+    if(GetForegroundWindow()!=hwnd) return -1;
+    RECT r; if(!GetClientRect(hwnd,out r))return -2;
+    if(r.right<500||r.bottom<300)return -3;
     POINT p=new POINT{x=r.right*78/100,y=r.bottom*64/100};
-    if(!ClientToScreen(hwnd,ref p)||!SetCursorPos(p.x,p.y))return false;
-    if(GetForegroundWindow()!=hwnd)return false;
+    if(!ClientToScreen(hwnd,ref p))return -4;
+    if(!SetCursorPos(p.x,p.y))return -5;
+    if(GetForegroundWindow()!=hwnd)return -6;
     mouse_event(2,0,0,0,UIntPtr.Zero);mouse_event(4,0,0,0,UIntPtr.Zero);
     Thread.Sleep(150);
-    if(GetForegroundWindow()!=hwnd)return false;
+    if(GetForegroundWindow()!=hwnd)return -7;
     byte key=(byte)(next?0x27:0x25);
     keybd_event(key,0,1,UIntPtr.Zero);Thread.Sleep(40);keybd_event(key,0,3,UIntPtr.Zero);
-    return true;
+    return 1;
   }
 }
 '@
@@ -135,7 +138,49 @@ function Send-NativePageTurn([Diagnostics.Process]$p,[bool]$next) {
         Start-Sleep -Milliseconds 300
     }
     if([LumaFixtureInput]::GetForegroundWindow() -ne $handle){throw 'Owned Luma app is not foreground; refusing input.'}
-    if(![LumaFixtureInput]::Turn($handle,$next)){throw 'Could not send actual scoped native page-turn key.'}
+    $result=[LumaFixtureInput]::Turn($handle,$next)
+    if($result -eq 1){Write-Host 'Native navigation input: real keyboard page turn sent.';return 'keyboard'}
+    # A hosted service desktop can refuse SetCursorPos even while the actual
+    # application window is running and foreground. Do not force a JS command.
+    # Fall back only to the actual native Flutter position dialog's controls,
+    # via Windows accessibility InvokePattern scoped to the owned PID/HWND.
+    Write-Warning ("Native keyboard input unavailable at stage "+$result+"; trying actual Flutter position-control action.")
+    if([LumaFixtureInput]::GetForegroundWindow() -ne $handle){
+        [void][LumaFixtureInput]::SetForegroundWindow($handle)
+        Start-Sleep -Milliseconds 300
+    }
+    if([LumaFixtureInput]::GetForegroundWindow() -ne $handle){throw 'Owned Luma window no longer foreground; refusing alternate input.'}
+    $ps5=Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $helper=Join-Path $PSScriptRoot 'invoke_navigation_control.ps1'
+    if(!(Test-Path -LiteralPath $ps5 -PathType Leaf) -or !(Test-Path -LiteralPath $helper -PathType Leaf)){throw 'Native accessibility helper unavailable.'}
+    $stdout=Join-Path $WorkingDirectory ('nav-control-'+[guid]::NewGuid().ToString('N')+'.out')
+    $stderr="$stdout.err"
+    $direction=if($next){'next'}else{'previous'}
+    $worker=$null
+    try {
+        $helperArgs=@('-NoLogo','-NoProfile','-NonInteractive','-File',('"' + $helper + '"'),
+            '-ProcessId',([string]$p.Id),'-WindowHandle',([string]($handle.ToInt64())),
+            '-AppPath',('"' + $App + '"'),'-Direction',$direction)
+        $worker=Start-Process -FilePath $ps5 -ArgumentList $helperArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        if(!$worker.WaitForExit(20000)){
+            try{$worker.Kill()}catch{}
+            [void]$worker.WaitForExit(2000)
+            throw 'Scoped native accessibility action timed out.'
+        }
+        $worker.Refresh()
+        # Emit only the fixed stage vocabulary, not raw accessibility names,
+        # arbitrary exceptions, paths or window contents.
+        foreach($line in @(Get-Content -LiteralPath $stdout -TotalCount 12 -ErrorAction SilentlyContinue)){
+            if($line -cmatch '^uia-(ready|position-invoked|next-invoked|previous-invoked|position-unavailable|action-unavailable|wrong-window|assembly-unavailable|invoke-failed)$'){
+                Write-Host ('Native navigation input: '+$line)
+            }
+        }
+        if($worker.ExitCode -ne 0){throw 'Actual Flutter accessibility page-turn action was unavailable.'}
+        return 'native-accessibility-control'
+    }finally{
+        if($null -ne $worker){try{if(!$worker.HasExited){$worker.Kill()}}catch{}}
+        Remove-Item -LiteralPath $stdout,$stderr -Force -ErrorAction SilentlyContinue
+    }
 }
 function Wait-SoundCommit([string]$receipt,[bool]$enabled) {
     $wait=[Diagnostics.Stopwatch]::StartNew()
@@ -154,7 +199,7 @@ $muted=$null
 try {
     $owned=Launch-NavFixture 'first'
     $initial=Wait-NavState $owned $receipts.first 1 $false $false
-    Send-NativePageTurn $owned $true
+    $nextInput=Send-NativePageTurn $owned $true
     $second=Wait-NavState $owned $receipts.first 2 $true $true
     if($initial -ceq $second){throw 'Native page turn did not change CFI.'}
     $started=Wait-SoundCommit $receipts.first $true
@@ -183,7 +228,7 @@ try {
     $image=Join-Path $OutputDir 'Luma-Windows-EPUB-Reopen.png'
     & "$PSScriptRoot/capture_window.ps1" -Process $owned -Output $image
     if(!(Test-Path -LiteralPath $image -PathType Leaf) -or (Get-Item -LiteralPath $image).Length -lt 1000){throw 'Missing actual reopened reader screenshot.'}
-    Send-NativePageTurn $owned $false
+    $previousInput=Send-NativePageTurn $owned $false
     $firstAgain=Wait-NavState $owned $receipts.reopen 1 $true $true
     if($firstAgain -ceq $restored){throw 'Reverse navigation did not change position.'}
     $muted=Wait-SoundCommit $receipts.reopen $false
@@ -193,13 +238,24 @@ try {
     $proof=[ordered]@{
         schema=1; fixture='two-chapter-synthetic-epub';
         nativePageTurnVerified=$true; persistedCfiVerified=$true;
+        nextInputMethod=$nextInput; previousInputMethod=$previousInput;
         reopenedSameCfiVerified=$true; reversePageTurnVerified=$true;
         soundStartVerified=($started -eq $true);
         mutedCommitVerified=($null -ne $muted -and $muted -eq $false);
         physicalAudioOutputVerified=$false;
-        scope='Hosted Windows actual EPUB keyboard page navigation, visible chapter ranges, and normal local persistence. Sound start is WebAudio scheduling only; physical listening not verified.'
+        scope='Hosted Windows actual EPUB page navigation via scoped keyboard or actual native accessibility controls, visible chapter ranges, and normal local persistence. Sound start is WebAudio scheduling only; physical listening not verified.'
     }
     if(!$proof.soundStartVerified -or !$proof.mutedCommitVerified){Write-Warning 'Hosted audio-start or muted-commit evidence is incomplete; do not claim audio runtime verification.'}
     $proof | ConvertTo-Json -Compress | Write-Output
     $proof | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'Luma-Windows-EPUB-Navigation.json') -Encoding UTF8
+}catch{
+    $primary=$_
+    try{
+        if($null -ne $owned -and !$owned.HasExited -and $owned.MainWindowTitle -eq 'Luma Book Reader'){
+            $diag=Join-Path $OutputDir 'windows-conversion-diagnostics'
+            [void][IO.Directory]::CreateDirectory($diag)
+            & "$PSScriptRoot/capture_window.ps1" -Process $owned -Output (Join-Path $diag 'Luma-Windows-Navigation-Failure.png')
+        }
+    }catch{Write-Warning 'Could not capture actual failed navigation window.'}
+    throw $primary
 }finally{if($null -ne $owned){Close-OwnedProcess $owned}}
