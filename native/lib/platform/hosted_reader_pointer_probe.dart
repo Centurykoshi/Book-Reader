@@ -86,8 +86,14 @@ Future<bool> tapHostedReaderNavigation(
   required NativeBook book,
   required bool Function() current,
   VoidCallback? onPointerUp,
+  double? sliderFraction,
 }) async {
   if (!_allowed(key, book, current) ||
+      (sliderFraction != null &&
+          (key != 'luma-page-preview-slider' ||
+              !sliderFraction.isFinite ||
+              sliderFraction <= .1 ||
+              sliderFraction >= .9)) ||
       !const {
         'luma-reader-next',
         'luma-reader-previous',
@@ -117,7 +123,11 @@ Future<bool> tapHostedReaderNavigation(
           box.hasSize &&
           box.size.width > 0 &&
           box.size.height > 0) {
-        final point = box.localToGlobal(box.size.center(Offset.zero));
+        final point = box.localToGlobal(
+          sliderFraction == null
+              ? box.size.center(Offset.zero)
+              : Offset(box.size.width * sliderFraction, box.size.height / 2),
+        );
         final view = View.of(element);
         final size = view.physicalSize / view.devicePixelRatio;
         if (point.dx.isFinite &&

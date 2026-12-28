@@ -11,8 +11,10 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../core/appearance.dart';
 import '../core/book.dart';
+import '../core/pdf_progressive_edition.dart';
 import '../core/reader_session.dart';
 import '../marks/local_marks.dart';
+import '../platform/hosted_hybrid_reader_probe.dart';
 import '../ui/luma_ui_contract.dart';
 
 /// Windows InAppWebView 0.6.0 creates separate public controller wrappers
@@ -32,10 +34,10 @@ class DerivedEpubSource {
   // Only a verified v6 derived generation supplies these source-page bounds.
   // Ordinary EPUB and existing v3 PDF-derived EPUB retain their old behavior.
   final int? sourcePagesReady, sourcePagesTotal;
-  final bool hostedV6Fixture;
+  final bool hostedV6Fixture, hostedHybridFixture;
   final bool acceptedForMarks;
   bool get sourceAnchored =>
-      (revision == 'english-scan-v6' || revision == 'english-scan-v7') &&
+      PdfProgressiveEdition.fromRevision(revision) != null &&
       sourcePagesReady != null &&
       sourcePagesTotal != null &&
       sourcePagesReady! >= 1 &&
@@ -49,6 +51,7 @@ class DerivedEpubSource {
     this.sourcePagesReady,
     this.sourcePagesTotal,
     this.hostedV6Fixture = false,
+    this.hostedHybridFixture = false,
     this.acceptedForMarks = false,
   });
   bool matchesRawPdf(NativeBook book, NativeBook sessionBook) =>
@@ -83,7 +86,8 @@ class NativeEpubSurface extends StatelessWidget {
   final void Function(int page)? onUnavailableSourcePage;
   final void Function(bool canPrev, bool canNext)? onNavigationAvailability;
   final bool Function()? navigationAllowed;
-  final void Function(int page, String cfi)? onHostedV6Paint;
+  final void Function(int page, String cfi, String spreadCfi, bool historicalSource17Visible)? onHostedV6Paint;
+  final void Function(int page, String cfi, String imageSha256, bool imageVisible, String? selectionCfi)? onHostedHybridPaint;
 
   /// Optional future annotation adapter: a genuine selected range CFI, not a
   /// page-number approximation. The normal native session receives the text.
@@ -103,6 +107,7 @@ class NativeEpubSurface extends StatelessWidget {
     this.onNavigationAvailability,
     this.navigationAllowed,
     this.onHostedV6Paint,
+    this.onHostedHybridPaint,
   });
 
   @override
@@ -128,6 +133,7 @@ class NativeEpubSurface extends StatelessWidget {
     onNavigationAvailability: onNavigationAvailability,
     navigationAllowed: navigationAllowed,
     onHostedV6Paint: onHostedV6Paint,
+    onHostedHybridPaint: onHostedHybridPaint,
   );
 }
 
@@ -142,7 +148,8 @@ class _EpubContent extends StatefulWidget {
   final void Function(int page)? onUnavailableSourcePage;
   final void Function(bool canPrev, bool canNext)? onNavigationAvailability;
   final bool Function()? navigationAllowed;
-  final void Function(int page, String cfi)? onHostedV6Paint;
+  final void Function(int page, String cfi, String spreadCfi, bool historicalSource17Visible)? onHostedV6Paint;
+  final void Function(int page, String cfi, String imageSha256, bool imageVisible, String? selectionCfi)? onHostedHybridPaint;
   final void Function(String, String?)? onSelection;
 
   const _EpubContent({
@@ -159,6 +166,7 @@ class _EpubContent extends StatefulWidget {
     this.onNavigationAvailability,
     this.navigationAllowed,
     this.onHostedV6Paint,
+    this.onHostedHybridPaint,
   });
 
   @override
@@ -342,7 +350,7 @@ class _EpubContentState extends State<_EpubContent>
   String? _navPhase;
   File? _navReceipt;
   int _navCount = 0;
-  bool _v6SmokeFixture = false;
+  bool _v6SmokeFixture = false, _hybridSmokeFixture = false;
   bool _smokeFixture = false;
   bool _smokePosition = false;
   bool _smokePaint = false;
@@ -554,6 +562,25 @@ class _EpubContentState extends State<_EpubContent>
     } catch (_) {
       return false;
     }
+  }
+
+  Future<bool> _isHostedHybridFixture(DerivedEpubSource? source) async {
+    const rawId = HostedHybridReaderProbe.rawId;
+    if (source == null || !source.hostedHybridFixture ||
+        !nativePdfHybrid1Enabled || !Platform.isWindows ||
+        Platform.environment['GITHUB_ACTIONS'] != 'true' ||
+        Platform.environment['LUMA_NATIVE_PDF_HYBRID1_SMOKE'] != rawId ||
+        source.revision != PdfProgressiveEdition.hybrid1.revision ||
+        source.sourceId != rawId || widget.book.id != rawId ||
+        widget.book.bytes != HostedHybridReaderProbe.rawBytes ||
+        source.sourcePagesReady != HostedHybridReaderProbe.pages ||
+        source.sourcePagesTotal != HostedHybridReaderProbe.pages ||
+        !source.matchesRawPdf(widget.book, widget.session.book)) return false;
+    try {
+      final raw = File(widget.book.localPath);
+      return await raw.length() == HostedHybridReaderProbe.rawBytes &&
+          (await sha256.bind(raw.openRead()).first).toString() == rawId;
+    } catch (_) { return false; }
   }
 
   Future<void> _recordHostedFixtureReady() async {
@@ -915,8 +942,24 @@ class _EpubContentState extends State<_EpubContent>
           e['sourcePage'],
           widget.derivedSource?.sourcePagesReady ?? 0,
         );
-        if (_v6SmokeFixture && _ready && page != null && cfi.isNotEmpty) {
-          widget.onHostedV6Paint?.call(page, cfi);
+        final spreadCfi = _safeCfi(e['spreadCfi']);
+        final historicalSource17Visible = e['historicalSource17Visible'];
+        if (_v6SmokeFixture && _ready && page != null && cfi.isNotEmpty &&
+            spreadCfi.isNotEmpty && historicalSource17Visible is bool) {
+          widget.onHostedV6Paint?.call(page, cfi, spreadCfi, historicalSource17Visible);
+        }
+        break;
+      case 'fixtureHybridPaint':
+        final cfi = _safeCfi(e['cfi']);
+        final selection = _safeCfi(e['selectionCfi']);
+        final page = _boundedInt(e['sourcePage'], HostedHybridReaderProbe.pages);
+        if (_hybridSmokeFixture && _ready &&
+            (page == 2 || page == 3) && cfi.isNotEmpty &&
+            e['imageSha256'] == HostedHybridReaderProbe.imageSha256 &&
+            e['imageVisible'] == true && e['textVisible'] == true &&
+            e['semanticHeading'] == true && (page != 3 || selection.isNotEmpty)) {
+          widget.onHostedHybridPaint?.call(page!, cfi,
+            HostedHybridReaderProbe.imageSha256, true, selection.isEmpty ? null : selection);
         }
         break;
       case 'fixtureNavigationPaint':
@@ -1047,6 +1090,7 @@ class _EpubContentState extends State<_EpubContent>
       _smokeFixture = await _hostedFixtureGate;
       await _prepareNavigationFixture(source);
       _v6SmokeFixture = await _isHostedV6Fixture(source);
+      _hybridSmokeFixture = await _isHostedHybridFixture(source);
       if (!mounted || _failed) return;
       final began = await c.evaluateJavascript(
         source:
@@ -1149,6 +1193,7 @@ class _EpubContentState extends State<_EpubContent>
     'reduceMotion': _reduceMotion,
     'derivedPdfDefault': widget.derivedSource != null,
     'hostedV6Fixture': _v6SmokeFixture,
+    'hostedHybridFixture': _hybridSmokeFixture,
   };
   void _sendTheme() {
     final c = _controller;

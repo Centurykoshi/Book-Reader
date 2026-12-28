@@ -239,11 +239,13 @@ class _LumaNativeAppState extends State<LumaNativeApp>
                 ),
               );
             }
-            if (variant == nativePdfV6Variant) {
+            final edition = enabledPdfProgressiveEdition(variant);
+            if (edition != null) {
               final scope = c.account.scope;
               return KeyedSubtree(
                 key: ObjectKey(session),
                 child: withMarks(NativeProgressivePdfV6Surface(
+                  edition: edition,
                   book: book,
                   session: session,
                   appearance: c.appearance,

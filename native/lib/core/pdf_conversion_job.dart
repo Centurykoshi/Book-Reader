@@ -174,11 +174,10 @@ File _currentPdfChoice(NativeBook book, Directory root) {
 
 /// Explicit owner-local opt-in, independent of archived legacy editions.
 /// A modern choice is bound to the exact source and converter revision.
-bool prefersCurrentPdfConversion(
-  NativeBook book,
-  Directory ownerCacheRoot,
-  String progressiveVariant,
-) {
+/// A valid current marker is authoritative even if a previous backup names
+/// a different edition. Backup is only a recovery path for corrupt/missing
+/// current JSON, never a second concurrent preference.
+String? currentPdfConversionChoice(NativeBook book, Directory ownerCacheRoot) {
   try {
     final file = _currentPdfChoice(book, ownerCacheRoot);
     for (final candidate in [file, File('${file.path}.previous')]) {
@@ -193,13 +192,20 @@ bool prefersCurrentPdfConversion(
             x['schema'] == 1 &&
             x['sourceId'] == book.id &&
             x['sourceBytes'] == book.bytes &&
-            x['variant'] == progressiveVariant)
-          return true;
+            x['variant'] is String &&
+            RegExp(r'^[a-z0-9-]{1,60}$').hasMatch(x['variant']))
+          return x['variant'] as String;
       } catch (_) {}
     }
   } catch (_) {}
-  return false;
+  return null;
 }
+
+bool prefersCurrentPdfConversion(
+  NativeBook book,
+  Directory ownerCacheRoot,
+  String progressiveVariant,
+) => currentPdfConversionChoice(book, ownerCacheRoot) == progressiveVariant;
 
 Future<void> requestCurrentPdfConversion(
   NativeBook book,
@@ -260,6 +266,59 @@ FutureOr<String> selectNativePdfVariant({
       // book must use the obsolete converter. Keep its files untouched.
       return progressiveVariant;
     }
+  }();
+}
+
+/// Optional improved revision policy. With the feature enabled, an exact
+/// existing V6 copy still wins, then a genuinely validated V3 copy; a
+/// new/no-valid-copy import receives the improved converter. Explicit
+/// per-book intent always wins. A foreign preference is not an authority
+/// to select a new revision; fall back to existing legacy/V6 policy.
+FutureOr<String> selectNativePdfVariantWithImproved({
+  required NativeBook book,
+  required Directory ownerCacheRoot,
+  required bool progressiveEnabled,
+  required bool improvedEnabled,
+  required String requestedVariant,
+  required String legacyVariant,
+  required String progressiveVariant,
+  required String improvedVariant,
+  required Future<bool> Function() existingProgressive,
+}) {
+  final choice = currentPdfConversionChoice(book, ownerCacheRoot);
+  FutureOr<String> ordinary() => selectNativePdfVariant(
+    book: book,
+    ownerCacheRoot: ownerCacheRoot,
+    progressiveEnabled: progressiveEnabled,
+    requestedVariant: requestedVariant,
+    legacyVariant: legacyVariant,
+    progressiveVariant: progressiveVariant,
+    preferProgressive: choice == progressiveVariant,
+    existingProgressive: existingProgressive,
+  );
+  if (!progressiveEnabled ||
+      !improvedEnabled ||
+      requestedVariant != legacyVariant ||
+      book.format != BookFormat.pdf) {
+    return ordinary();
+  }
+  if (choice == improvedVariant) return improvedVariant;
+  if (choice != null) return ordinary();
+  return () async {
+    try {
+      if (await existingProgressive()) return progressiveVariant;
+    } catch (_) {
+      // An unavailable probe is not proof there was no old reading edition.
+      return await ordinary();
+    }
+    return await selectNativePdfVariant(
+      book: book,
+      ownerCacheRoot: ownerCacheRoot,
+      progressiveEnabled: true,
+      requestedVariant: requestedVariant,
+      legacyVariant: legacyVariant,
+      progressiveVariant: improvedVariant,
+    );
   }();
 }
 

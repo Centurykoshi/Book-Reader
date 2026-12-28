@@ -7,11 +7,14 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'pdf_conversion_job.dart' show nativePdfConversionId;
+import 'pdf_progressive_edition.dart';
+export 'pdf_progressive_edition.dart'
+    show
+        PdfProgressiveEdition,
+        useScanV7,
+        pdfV6Revision,
+        defaultPdfProgressiveEdition;
 
-// One converter per build. Never reinterpret a prior receipt under a new revision.
-const useScanV7 = bool.fromEnvironment('LUMA_PDF_V7_PREVIEW');
-const pdfV6Revision = useScanV7 ? 'english-scan-v7' : 'english-scan-v6';
-const _derivedDirectory = useScanV7 ? 'derived-pdf-v7' : 'derived-pdf-v6';
 const pdfV6Chunk = 128 * 1024;
 const _maxBytes = 128 * 1024 * 1024;
 const _maxPages = 8000;
@@ -107,11 +110,13 @@ class PdfV6Output {
 }
 
 class PdfV6Receipt {
+  final PdfProgressiveEdition edition;
   final String generation, ownerDigest, rawId, webId, sha256Hex;
   final int sourceBytes, createdAtMs;
   final PdfV6Output output;
   final File file;
   const PdfV6Receipt({
+    this.edition = defaultPdfProgressiveEdition,
     required this.generation,
     required this.ownerDigest,
     required this.rawId,
@@ -124,7 +129,7 @@ class PdfV6Receipt {
   });
   bool get isFinal => output.kind == 'final';
   Map<String, dynamic> get resume => {
-    if (useScanV7) 'revision': pdfV6Revision,
+    if (edition.requiresRevisionEnvelope) 'revision': edition.revision,
     'ready': output.ready,
     'total': output.total,
     'bytes': output.bytes,
@@ -132,7 +137,7 @@ class PdfV6Receipt {
   };
   Map<String, dynamic> toJson() => {
     'schema': 1,
-    'revision': pdfV6Revision,
+    'revision': edition.revision,
     'generation': generation,
     'ownerDigest': ownerDigest,
     'rawId': rawId,
@@ -179,7 +184,7 @@ class _EntrySink extends ByteConversionSinkBase {
     for (final b in chunk) {
       crc = _crcTable[(crc ^ b) & 255] ^ (crc >> 8);
     }
-    if (prefix.length < 8) prefix.addAll(chunk.take(8 - prefix.length));
+    if (prefix.length < 24) prefix.addAll(chunk.take(24 - prefix.length));
     count += chunk.length;
     if (capture) data.add(chunk);
   }
@@ -203,6 +208,7 @@ bool _xmlName(String n) =>
     n.endsWith('.css');
 final _chapter = RegExp(r'^EPUB/p([1-9]\d{0,3})\.xhtml$');
 final _image = RegExp(r'^EPUB/i([1-9]\d{0,3})\.(png|jpg)$');
+final _inlineImage = RegExp(r'^EPUB/a([1-9]\d{0,3})\.png$');
 const _required = {
   'mimetype',
   'META-INF/container.xml',
@@ -210,11 +216,11 @@ const _required = {
   'EPUB/book.opf',
   'EPUB/nav.xhtml',
 };
-bool _allowed(String n) =>
+bool _allowed(String n, bool hybrid) =>
     _required.contains(n) ||
     n == 'EPUB/jacket.png' ||
     _chapter.hasMatch(n) ||
-    _image.hasMatch(n);
+    _image.hasMatch(n) || (hybrid && _inlineImage.hasMatch(n));
 final _activeMarkup = RegExp(
   r'<!\s*(?:doctype|entity)|<\s*/?\s*(?:script|iframe|frame|object|embed|form|input|video|audio|svg|base)\b|<[^>]*\s+on[a-z]+\s*=',
   caseSensitive: false,
@@ -226,8 +232,9 @@ final _activeMarkup = RegExp(
 Future<void> validatePdfV6Archive(
   File file,
   PdfV6Output output,
-  String webId,
+  String webId, {PdfProgressiveEdition edition = defaultPdfProgressiveEdition,}
 ) async {
+  final hybridEdition = edition.allowsInlineArtwork;
   if (!RegExp(r'^pdf-epub-v1:[a-f0-9]{64}$').hasMatch(webId) ||
       await file.length() != output.bytes ||
       output.bytes > _maxBytes)
@@ -291,7 +298,7 @@ Future<void> validatePdfV6Archive(
           (method == 0 && packed != size))
         _bad();
       final name = utf8.decode(raw.sublist(cursor + 46, cursor + 46 + nl));
-      if (!_allowed(name) || entries.containsKey(name)) _bad();
+      if (!_allowed(name, hybridEdition) || entries.containsKey(name) || (_inlineImage.hasMatch(name) && size > 2 * 1024 * 1024)) _bad();
       if (_xmlName(name) &&
           size > (_chapter.hasMatch(name) ? 32 * 1024 * 1024 : 4 * 1024 * 1024))
         _bad();
@@ -308,6 +315,7 @@ Future<void> validatePdfV6Archive(
       _bad();
     var position = 0, fixedPages = 0;
     final pageChapters = <int, String>{}, actualImages = <int>{};
+    final actualInline = <int, (int,int)>{}, inlineRefs = <int, (int,int)>{};
     String? opf, nav, container;
     for (final entry in ordered) {
       if (entry.offset != position) _bad();
@@ -345,13 +353,24 @@ Future<void> validatePdfV6Archive(
         final png = entry.name.endsWith('.png');
         if (png
             ? sink.prefix.length < 8 ||
-                  sink.prefix.join(',') != '137,80,78,71,13,10,26,10'
+                  sink.prefix.take(8).join(',') != '137,80,78,71,13,10,26,10'
             : sink.prefix.length < 2 ||
                   sink.prefix[0] != 255 ||
                   sink.prefix[1] != 216)
           _bad();
         final m = _image.firstMatch(entry.name);
         if (m != null && !actualImages.add(int.parse(m.group(1)!))) _bad();
+        final art = _inlineImage.firstMatch(entry.name);
+        if (art != null) {
+          if (!hybridEdition || sink.prefix.length < 24 ||
+              sink.prefix.sublist(12,16).join(',') != '73,72,68,82') _bad();
+          final n = int.parse(art.group(1)!),
+              h = ByteData.sublistView(Uint8List.fromList(sink.prefix)),
+              w = h.getUint32(16, Endian.big), height = h.getUint32(20, Endian.big);
+          if (n > output.ready || w < 16 || height < 16 || w > 2048 || height > 2048 ||
+              w * height > 2000000 || actualInline.containsKey(n)) _bad();
+          actualInline[n] = (w,height);
+        }
         continue;
       }
       final text = utf8.decode(sink.data.takeBytes());
@@ -393,6 +412,28 @@ Future<void> validatePdfV6Archive(
         fixedPages += RegExp(r'<figure class="luma-facsimile">')
             .allMatches(text)
             .length;
+        if (hybridEdition) {
+          final markers = RegExp(r'<span id="page-(\d+)" epub:type="pagebreak"[^>]*></span>').allMatches(text).toList();
+          var found = 0;
+          for (var i=0; i<markers.length; i++) {
+            final n=int.parse(markers[i].group(1)!);
+            final body=text.substring(markers[i].end, i+1<markers.length?markers[i+1].start:text.length);
+            final refs=RegExp(r'<figure class="luma-inline-art" data-source-page="(\d+)"><img alt="Illustration from source page (\d+)" src="a(\d+)\.png" width="(\d+)" height="(\d+)" data-pixel-width="(\d+)" data-pixel-height="(\d+)"/></figure>').allMatches(body).toList();
+            final allInline=RegExp(r"""\b(?:src|href)\s*=\s*["']a[1-9]\d{0,3}\.png(?:[#?][^"']*)?["']""").allMatches(body).length;
+            if (refs.length != allInline || refs.length > 1) _bad();
+            if (refs.isEmpty) continue;
+            final a=refs.single;
+            final displayW=int.parse(a.group(4)!), displayH=int.parse(a.group(5)!),
+                w=int.parse(a.group(6)!), h=int.parse(a.group(7)!);
+            if (a.group(1)!='$n'||a.group(2)!='$n'||a.group(3)!='$n'||inlineRefs.containsKey(n)||
+              body.contains('class="luma-facsimile"')||displayW<16||displayH<16||displayW>1024||displayH>1024||
+              w<16||h<16||w>2048||h>2048||w*h>2000000||
+              ((displayW/displayH)/(w/h)-1).abs()>.10) _bad();
+            inlineRefs[n]=(w,h);found++;
+          }
+          if (found != RegExp(r'<figure class="luma-inline-art"').allMatches(text).length ||
+              found != RegExp(r"""\b(?:src|href)\s*=\s*["']a[1-9]\d{0,3}\.png(?:[#?][^"']*)?["']""").allMatches(text).length) _bad();
+        } else if (text.contains('<figure class="luma-inline-art"')) _bad();
         for (final m in RegExp(r'\b(?:src|href)="([^"]*)"').allMatches(text)) {
           final value = m.group(1)!;
           if (value.startsWith('#')) continue;
@@ -411,7 +452,10 @@ Future<void> validatePdfV6Archive(
         ) ||
         pageChapters.length != output.ready ||
         fixedPages != output.stats.fixed ||
-        actualImages.length != fixedPages)
+        actualImages.length != fixedPages ||
+        (opf.contains('<meta name="luma-conversion-revision" content="${PdfProgressiveEdition.hybrid1.revision}"/>') != hybridEdition) ||
+        actualInline.length != inlineRefs.length ||
+        actualInline.entries.any((item) => inlineRefs[item.key] != item.value || actualImages.contains(item.key)))
       _bad();
     final pages = RegExp(
       r'<nav epub:type="page-list">.*?<ol>(.*?)</ol>',
@@ -449,6 +493,10 @@ Future<void> validatePdfV6Archive(
           !entries.containsKey('EPUB/$href'))
         _bad();
       ids[id] = href;
+    }
+    for (final n in actualInline.keys) {
+      final item = '<item id="a$n" href="a$n.png" media-type="image/png"/>';
+      if (ids['a$n'] != 'a$n.png' || !manifest.contains(item) || !pageChapters.containsKey(n)) _bad();
     }
     final expectedPaths = entries.keys
         .where((name) => name.startsWith('EPUB/') && name != 'EPUB/book.opf')
@@ -504,15 +552,16 @@ Directory pdfV6CacheDirectory({
   required Directory root,
   required String ownerScope,
   required String rawId,
+  PdfProgressiveEdition edition = defaultPdfProgressiveEdition,
 }) {
   if (ownerScope.isEmpty || ownerScope.length > 512 || !_hex.hasMatch(rawId)) {
     _bad();
   }
   final owner = sha256.convert(utf8.encode(ownerScope)).toString();
   final key = sha256
-      .convert(utf8.encode(jsonEncode([owner, rawId, pdfV6Revision])))
+      .convert(utf8.encode(jsonEncode([owner, rawId, edition.revision])))
       .toString();
-  return Directory(p.join(root.path, _derivedDirectory, key));
+  return Directory(p.join(root.path, edition.cacheDirectory, key));
 }
 
 Future<PdfV6Receipt> _verifiedPdfV6Receipt(
@@ -521,6 +570,7 @@ Future<PdfV6Receipt> _verifiedPdfV6Receipt(
   required String rawId,
   required String webId,
   required int sourceBytes,
+  PdfProgressiveEdition edition = defaultPdfProgressiveEdition,
   bool verify = true,
 }) async {
   final generation = p.basename(dir.path);
@@ -539,7 +589,7 @@ Future<PdfV6Receipt> _verifiedPdfV6Receipt(
   final m = jsonDecode(await meta.readAsString());
   if (m is! Map ||
       m['schema'] != 1 ||
-      m['revision'] != pdfV6Revision ||
+      m['revision'] != edition.revision ||
       m['generation'] != generation ||
       m['ownerDigest'] != ownerDigest ||
       m['rawId'] != rawId ||
@@ -562,6 +612,7 @@ Future<PdfV6Receipt> _verifiedPdfV6Receipt(
   });
   final output = PdfV6Output.fromJson(m['output']);
   final r = PdfV6Receipt(
+    edition: edition,
     generation: generation,
     ownerDigest: ownerDigest,
     rawId: rawId,
@@ -576,7 +627,7 @@ Future<PdfV6Receipt> _verifiedPdfV6Receipt(
     if (await file.length() != output.bytes ||
         (await sha256.bind(file.openRead()).first).toString() != r.sha256Hex)
       _bad();
-    await validatePdfV6Archive(file, output, webId);
+    await validatePdfV6Archive(file, output, webId, edition: edition);
   }
   return r;
 }
@@ -591,12 +642,14 @@ Future<bool> hasValidatedPdfV6Edition({
   required String ownerScope,
   required String rawId,
   required int sourceBytes,
+  PdfProgressiveEdition edition = defaultPdfProgressiveEdition,
 }) async {
   try {
     final cache = pdfV6CacheDirectory(
       root: root,
       ownerScope: ownerScope,
       rawId: rawId,
+      edition: edition,
     );
     if (await FileSystemEntity.type(cache.path, followLinks: false) !=
             FileSystemEntityType.directory ||
@@ -625,6 +678,7 @@ Future<bool> hasValidatedPdfV6Edition({
           rawId: rawId,
           webId: webId,
           sourceBytes: sourceBytes,
+          edition: edition,
         );
         return true;
       } catch (_) {}
@@ -639,6 +693,7 @@ Future<bool> hasValidatedPdfV6Edition({
 class PdfV6ReceiptStore {
   static final _active = <String>{};
   final Directory cache;
+  final PdfProgressiveEdition edition;
   final File source;
   final String ownerDigest, rawId, webId, token;
   final int sourceBytes;
@@ -655,6 +710,7 @@ class PdfV6ReceiptStore {
   final _pinned = <String>{};
   PdfV6ReceiptStore._(
     this.cache,
+    this.edition,
     this.source,
     this.ownerDigest,
     this.rawId,
@@ -677,6 +733,7 @@ class PdfV6ReceiptStore {
     required int sourceBytes,
     required String token,
     required bool Function() isCurrentOwner,
+    PdfProgressiveEdition edition = defaultPdfProgressiveEdition,
     void Function(String stage)? onPrepareStage,
   }) async {
     // Fixed labels only. A caller may trace an exact synthetic proof;
@@ -711,13 +768,14 @@ class PdfV6ReceiptStore {
       _bad();
     stage('prepare-root');
     await _directory(root);
-    final base = Directory(p.join(root.path, _derivedDirectory));
+    final base = Directory(p.join(root.path, edition.cacheDirectory));
     stage('prepare-base');
     await _directory(base);
     final cache = pdfV6CacheDirectory(
       root: root,
       ownerScope: ownerScope,
       rawId: rawId,
+      edition: edition,
     );
     stage('prepare-cache');
     await _directory(cache);
@@ -736,6 +794,7 @@ class PdfV6ReceiptStore {
       await lock.lock(FileLock.exclusive);
       store = PdfV6ReceiptStore._(
         cache,
+        edition,
         source,
         owner,
         rawId,
@@ -792,6 +851,7 @@ class PdfV6ReceiptStore {
         rawId: rawId,
         webId: webId,
         sourceBytes: sourceBytes,
+        edition: edition,
         verify: verify,
       );
 
@@ -931,7 +991,7 @@ class PdfV6ReceiptStore {
           await _writer!.close();
           _writer = null;
           final file = File(p.join(_stage!.path, 'book.epub'));
-          await validatePdfV6Archive(file, output, webId);
+          await validatePdfV6Archive(file, output, webId, edition: edition);
           final digest = (await sha256.bind(file.openRead()).first).toString();
           if (output.kind == 'final' &&
               await nativePdfConversionId(source, rawId, sourceBytes) != webId)
@@ -940,6 +1000,7 @@ class PdfV6ReceiptStore {
           final generation = 'g-' + _randomId(),
               target = Directory(p.join(cache.path, generation));
           final receipt = PdfV6Receipt(
+            edition: edition,
             generation: generation,
             ownerDigest: ownerDigest,
             rawId: rawId,

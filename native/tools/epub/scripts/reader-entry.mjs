@@ -7,6 +7,7 @@ import { createEpubSwipe } from './epub-reading.ts';
 import { nativeRustle } from './native-rustle.mjs';
 import { shouldTurn } from './turn-intent.mjs';
 import { pagePreviewReader } from './page-preview.mjs';
+import {inspectHostedHybridFixture} from './hosted-hybrid-fixture.mjs';
 
 const MiB = 1024 * 1024, MAX_FILE = 150 * MiB;
 const sectionPolicy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; connect-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
@@ -29,7 +30,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (_node,val) => {
 import { validateEpub } from './zip-preflight.mjs';
 import { PositionIntent } from './position-intent.mjs';
 let token=null, bytes=0, chunks=[], expected=0, position={}, view=null, book=null, ready=false, started=false, opening=false, config={};
-let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false,hostedNavigationProbe=false,generatedSourcePages=null,lastSourceRange=null,sourcePageMap=null,sourcePageCommand=false,hostedV6Probe=false,lastV6Paint='',v6PaintTimer=0;
+let lastPosition=null, selectionTimer=null, loadedSection=false, hostedFixtureProbe=false,hostedNavigationProbe=false,generatedSourcePages=null,lastSourceRange=null,sourcePageMap=null,sourcePageCommand=false,hostedV6Probe=false,lastV6Paint='',lastV6SpreadCfi=null,v6PaintTimer=0;
 const positionIntent=new PositionIntent();
 let tracePhase='not-started';
 function trace(phase){if(!hostedFixtureProbe)return;tracePhase=phase;console.info('LUMA_EPUB_TRACE '+phase);}
@@ -48,6 +49,7 @@ function bindCspTrace(doc){
   console.info('LUMA_EPUB_TRACE CSP '+directive+' '+(['blob','data','file','http','https','inline','eval','wasm-eval'].includes(scheme)?scheme:'other'));
  });
 }
+let hostedHybridProbe=false,hybridProbeTimer=0,lastHybridProbe='';
 let rawRelocationReason=null, navPaintTimer=0, lastNavPaint='', lastNavSection=null;
 const content=document.querySelector('#content'),motion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let nav=[],draining=null,revealing=false,markTxn=null,warmTimer=0,warm=null,committed=null,turnEffect=null,visualKey='',themeAppliedView=null;
@@ -175,7 +177,7 @@ function requestTurn(action,arg,trustedNative=true,requestId=null){
         if(view!==active)throw Error('Source edition changed');
         const actual=explicitSourcePosition(job.arg);
         if(!actual)throw Error('Source page did not become visible');
-        if(before?.cfi&&before.cfi!==actual.cfi){explicitMarker=actual;lastPosition=actual;positionIntent.relocate(actual,'anchor');emit('position',{...actual,userMoved:true});scheduleV6FixturePaint(active);}
+        if(before?.cfi&&before.cfi!==actual.cfi){explicitMarker=actual;lastPosition=actual;positionIntent.relocate(actual,'anchor');emit('position',{...actual,userMoved:true});scheduleV6FixturePaint(active);scheduleHybridFixturePaint(active);}
       }finally{sourcePageCommand=false;}
     }
     if(view!==active||!ready)ok=false;
@@ -259,6 +261,7 @@ function theme(raw){
   markRenderer.refresh();scheduleWarm();return true;
 }
 function close(){
+  clearTimeout(hybridProbeTimer);lastHybridProbe='';hostedHybridProbe=false;
   markTxn=null;revealing=false;markRenderer.close();
   ready=false;clearNavigation();cancelPreview();swipe.reset();stopTurn();clearWarm();committed?.dispose();committed=null;rustle.close();themeAppliedView=null;
   if(selectionTimer)clearTimeout(selectionTimer);
@@ -393,10 +396,18 @@ function explicitSourcePosition(n,restoreCfi=null){
  const chapter=view?.renderer?.getContents?.().find(x=>x.doc===doc);
  if(!marker||!chapter)return fallback;
  try{
-   const anchor=doc.createRange();anchor.setStartBefore(marker);anchor.collapse(true);
-   const cfi=view.getCFI(chapter.index,anchor);
+   const anchor=doc.createRange();anchor.setStart(marker,0);anchor.collapse(true);
+   let cfi=view.getCFI(chapter.index,anchor);
    if(typeof cfi!=='string'||!cfi.startsWith('epubcfi(')||cfi.length>4096)return null;
-   if(restoreCfi&&restoreCfi!==cfi)return fallback;
+   if(restoreCfi&&restoreCfi!==cfi){
+     // Earlier V6 source anchors used the marker's parent boundary, which
+     // Foliate serializes as a parent CFI. Preserve an already saved exact
+     // string only when this verified source marker regenerates that value.
+     const old=doc.createRange();old.setStartBefore(marker);old.collapse(true);
+     const legacy=view.getCFI(chapter.index,old);
+     if(legacy!==restoreCfi)return fallback;
+     cfi=legacy;
+   }
    return {...lastPosition,cfi,sourcePage:n,fraction:(n-1)/generatedSourcePages.total};
  }catch{return null;}
 }
@@ -415,6 +426,7 @@ function progress(e){
   if(hostedNavigationProbe)lastNavSection=Number.isInteger(d.section?.current)?d.section.current:null;
   const current=view.isFixedLayout?(Number.isInteger(d.section?.current)?d.section.current+1:null):null;
   lastPosition={fraction,cfi,chapter,publisherPage,page:current,...navigationState(),...(generatedSourcePages?{sourcePage}: {})};
+  if(hostedV6Probe)lastV6SpreadCfi=cfi;
   // Late layout relocations report a spread range. Retain the explicit
   // point only while its marker still intersects the real visible range.
   if(explicitMarker){
@@ -424,7 +436,7 @@ function progress(e){
     if(point?.cfi===explicitMarker.cfi)lastPosition=point;
     else explicitMarker=null;
   }
-  if(ready){const moved=positionIntent.relocate(lastPosition,rawRelocationReason);emit('position',{...lastPosition,userMoved:!revealing&&!sourcePageCommand&&moved});scheduleWarm();scheduleNavigationPaint(view);scheduleV6FixturePaint(view);}
+  if(ready){const moved=positionIntent.relocate(lastPosition,rawRelocationReason);emit('position',{...lastPosition,userMoved:!revealing&&!sourcePageCommand&&moved});scheduleWarm();scheduleNavigationPaint(view);scheduleV6FixturePaint(view);scheduleHybridFixturePaint(view);}
 }
 // Hosted synthetic test only. Verify a real painted text Range in a real
 // sanitized Foliate chapter, never serialize any book text or raw CFI.
@@ -489,12 +501,38 @@ function scheduleV6FixturePaint(active){
    if(sourcePageCommand){v6PaintTimer=setTimeout(()=>requestAnimationFrame(probe),100);return;}
    const sourcePage=lastPosition?.sourcePage,cfi=lastPosition?.cfi;
    if(!Number.isInteger(sourcePage)||sourcePage<1||sourcePage>generatedSourcePages.ready||!cfi)return;
-   const key=sourcePage+'|'+cfi;
-   if(['The small luminous window faces the garden','The quiet road curves','She opened her notebook','The reader paused','Their conversation continued','Each page held','At last the familiar path'].some(phrase=>fixtureTextVisible(phrase,null,sourcePage))){
-     if(key!==lastV6Paint){lastV6Paint=key;emit('fixtureV6Paint',{sourcePage,cfi});}
+   const phrases=['The small luminous window faces the garden','The quiet road curves','She opened her notebook','The reader paused','Their conversation continued','Each page held','At last the familiar path'];
+   const spreadCfi=lastV6SpreadCfi;
+   if(!spreadCfi)return;
+   const historicalSource17Visible=phrases.some(phrase=>fixtureTextVisible(phrase,null,17));
+   const key=sourcePage+'|'+cfi+'|'+spreadCfi+'|'+historicalSource17Visible;
+   if(phrases.some(phrase=>fixtureTextVisible(phrase,null,sourcePage))){
+     if(key!==lastV6Paint){lastV6Paint=key;emit('fixtureV6Paint',{sourcePage,cfi,spreadCfi,historicalSource17Visible});}
    }else v6PaintTimer=setTimeout(()=>requestAnimationFrame(probe),100);
  };
  requestAnimationFrame(()=>requestAnimationFrame(probe));
+}
+// Only the exact five-page authored hybrid fixture in disposable Windows CI.
+function scheduleHybridFixturePaint(active){
+ if(!hostedHybridProbe||!active)return;
+ clearTimeout(hybridProbeTimer);const deadline=performance.now()+15000;
+ const attempt=async()=>{
+   if(!ready||view!==active||performance.now()>deadline)return;
+   const pos=lastPosition;
+   if(!pos||![2,3].includes(pos.sourcePage))return;
+   if(!sourcePageCommand){
+     try{
+       const evidence=await inspectHostedHybridFixture(active,content,pos);
+       if(evidence&&ready&&view===active&&lastPosition?.cfi===pos.cfi){
+         const key=pos.sourcePage+'|'+pos.cfi;
+         if(key!==lastHybridProbe){lastHybridProbe=key;emit('fixtureHybridPaint',evidence);}
+         return;
+       }
+     }catch{}
+   }
+   hybridProbeTimer=setTimeout(()=>requestAnimationFrame(attempt),100);
+ };
+ requestAnimationFrame(()=>requestAnimationFrame(attempt));
 }
 function scheduleHostedFixturePaint(active){
  if(!hostedFixtureProbe)return;
@@ -560,9 +598,17 @@ async function finish(){
       }
       if(generatedSourcePages&&!lastPosition?.sourcePage)throw Error('No actual source anchor');
       // Recompute the visible marker in this DOM. Never echo a requested CFI.
-      if(generatedSourcePages&&sourcePage&&cfi){
+      if(generatedSourcePages&&sourcePage){
         const restored=explicitSourcePosition(sourcePage,cfi);
-        if(restored?.cfi===cfi)explicitMarker=lastPosition=restored;
+        if(cfi){
+          if(restored?.cfi===cfi)explicitMarker=lastPosition=restored;
+        }else{
+          // A new Original/portable source-page seed has no CFI. Its marker
+          // may share a spread with an earlier source page. Certify the real
+          // visible marker CFI, not the earlier spread-start CFI.
+          if(!restored)throw Error('Saved source marker cannot be restored');
+          explicitMarker=lastPosition=restored;
+        }
       }
       trace('initial-location-pass');
     }catch(error){
@@ -581,6 +627,7 @@ async function finish(){
     scheduleHostedFixturePaint(v);
     scheduleNavigationPaint(v);
     scheduleV6FixturePaint(v);
+    scheduleHybridFixturePaint(v);
   }catch(e){
     traceError(e);close();document.querySelector('#content').replaceChildren();
     emit('error',{message:'This EPUB could not be opened safely. Try a DRM-free, valid EPUB.'});
@@ -624,6 +671,7 @@ window.lumaEpub=Object.freeze({
       if(!sourcePages||Object.keys(sourcePages).length!==2||!Number.isInteger(sourcePages.ready)||!Number.isInteger(sourcePages.total)||sourcePages.ready<1||sourcePages.ready>sourcePages.total||sourcePages.total>8000)return false;
       generatedSourcePages={ready:sourcePages.ready,total:sourcePages.total};
       hostedV6Probe=appearance?.hostedV6Fixture===true&&sourcePages.total===31&&[30,31].includes(sourcePages.ready);
+      hostedHybridProbe=appearance?.hostedHybridFixture===true&&sourcePages.total===5&&sourcePages.ready===5;
     }
     started=true;token=t;expected=count;position=p&&typeof p==='object'?p:{};hostedFixtureProbe=smoke===true;hostedNavigationProbe=navigationSmoke===true;bindCspTrace(document);trace('begin-accepted');theme(appearance);return true;
   },

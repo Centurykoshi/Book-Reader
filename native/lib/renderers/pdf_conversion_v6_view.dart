@@ -102,10 +102,10 @@ Map<String, Object>? _normalizeStats(Object? value) {
 /// WebView2 can decode a JS integer as a Dart double. Normalize only these
 /// exact schema fields, never coerce a string/fraction or pass extra keys.
 @visibleForTesting
-Map<String, Object>? normalizeV6Output(Object? value) {
+Map<String, Object>? normalizeV6Output(Object? value, {PdfProgressiveEdition edition = defaultPdfProgressiveEdition}) {
   if (value is! Map ||
-      (useScanV7 && value['revision'] != pdfV6Revision) ||
-      !_exactKeys(value, {if (useScanV7) 'revision', 'kind', 'ready', 'total', 'bytes', 'stats'}))
+      (edition.requiresRevisionEnvelope && value['revision'] != edition.revision) ||
+      !_exactKeys(value, {if (edition.requiresRevisionEnvelope) 'revision', 'kind', 'ready', 'total', 'bytes', 'stats'}))
     return null;
   final kind = value['kind'];
   final ready = _bridgeInt(value['ready'], 1, 8000);
@@ -135,12 +135,13 @@ Map<String, Object>? normalizeV6Output(Object? value) {
 
 @visibleForTesting
 bool validV6Completion(Object? value, PdfV6Receipt? receipt, int resumed) {
+  final edition = receipt?.edition ?? defaultPdfProgressiveEdition;
   if (receipt == null ||
       !receipt.isFinal ||
       value is! Map ||
-      (useScanV7 && value['revision'] != pdfV6Revision) ||
+      (edition.requiresRevisionEnvelope && value['revision'] != edition.revision) ||
       !_exactKeys(value, {
-        if (useScanV7) 'revision',
+        if (edition.requiresRevisionEnvelope) 'revision',
         'bytes',
         'pages',
         'fixed',
@@ -216,7 +217,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
         (u.host.isEmpty || u.host == 'localhost') &&
         u.path
             .replaceAll(r'\', '/')
-            .endsWith('/flutter_assets/$nativePdfV6Asset');
+            .endsWith('/flutter_assets/${widget.store.edition.asset}');
   }
 
   bool _true(dynamic value) =>
@@ -318,7 +319,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
       handlerName: 'pdfOutputStart',
       callback: (args) async {
         if (!_valid(args, 1)) return false;
-        final value = normalizeV6Output(args[1]);
+        final value = normalizeV6Output(args[1], edition: widget.store.edition);
         if (value == null) return false;
         final result = await widget.store.start(widget.store.token, value);
         if (result && _valid(args, 1)) {
@@ -350,7 +351,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
       handlerName: 'pdfOutputCommit',
       callback: (args) async {
         if (!_valid(args, 1)) return false;
-        final value = normalizeV6Output(args[1]);
+        final value = normalizeV6Output(args[1], edition: widget.store.edition);
         if (value == null) return false;
         final receipt = await widget.store.commit(widget.store.token, value);
         if (receipt == null || !_valid(args, 1)) return false;
@@ -428,7 +429,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
     );
     _touch(const Duration(seconds: 60));
     unawaited(
-      c.loadFile(assetFilePath: nativePdfV6Asset).catchError((Object _) {
+      c.loadFile(assetFilePath: widget.store.edition.asset).catchError((Object _) {
         _pause('Could not load the local conversion engine.');
       }),
     );
@@ -448,7 +449,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
         try {
           ready = _true(
             await c.evaluateJavascript(
-              source: '${useScanV7 ? "window.lumaNativePdfConverter?.revision === \'english-scan-v7\' && " : ""}typeof window.lumaNativePdfConverter?.start === "function" && typeof window.flutter_inappwebview?.callHandler === "function"',
+              source: '${widget.store.edition.requiresRevisionEnvelope ? "window.lumaNativePdfConverter?.revision === ${jsonEncode(widget.store.edition.revision)} && " : ""}typeof window.lumaNativePdfConverter?.start === "function" && typeof window.flutter_inappwebview?.callHandler === "function"',
             ),
           );
         } catch (_) {}
@@ -462,7 +463,7 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
       }
       final name = widget.displayName.split(RegExp(r'[/\\]')).last;
       final input = jsonEncode({
-        if (useScanV7) 'revision': pdfV6Revision,
+        if (widget.store.edition.requiresRevisionEnvelope) 'revision': widget.store.edition.revision,
         'id': widget.store.webId,
         'name': name.length > 500 ? name.substring(0, 500) : name,
         'size': widget.store.sourceBytes,

@@ -5,10 +5,12 @@ param(
     [string] $OutputDirectory = '',
     [switch] $ResolveDependencies,
     [switch] $SkipTests,
-    [switch] $V6Preview
+    [switch] $V6Preview,
+    [switch] $HybridPreview
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($HybridPreview -and !$V6Preview) { throw 'Hybrid preview requires the progressive V6 reader.' }
 if ($V6Preview -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/native/windows-reader-controls-20261228')) { throw 'V6 preview build is restricted to its isolated hosted branch.' }
 function Invoke-Checked ([string] $Program, [string[]] $ArgList) {
     & $Program @ArgList
@@ -65,6 +67,7 @@ try {
     if (!$SkipTests) { Invoke-Checked $flutter @('test','--no-pub') }
     $buildArgs = @('build','windows','--release','--no-pub')
     if ($V6Preview) { $buildArgs += '--dart-define=LUMA_PDF_V6_PREVIEW=true' }
+    if ($HybridPreview) { $buildArgs += '--dart-define=LUMA_PDF_HYBRID1_ENABLED=true' }
     Invoke-Checked $flutter $buildArgs
     $release = Join-Path $root 'build/windows/x64/runner/Release'
     $python = (Get-Command 'python' -ErrorAction Stop).Source

@@ -1,5 +1,5 @@
-# Isolated native v6 correction. No deployment, no Android build, no user content.
-name: Luma native Windows v6 control and synced-history proof
+# Isolated native dual-edition correction. No deployment, Android build or user content.
+name: Luma native Windows dual-edition reader proof
 on:
   push:
     branches: [native/windows-reader-controls-20261228]
@@ -18,14 +18,15 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Verify exact isolated source ancestry
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
-          test "$(git rev-parse HEAD^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
-          test "$(git rev-parse HEAD^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
+          test "$(git rev-parse HEAD^)" = a41801556f0f116d80f4df81cdce5da011883108
+          test "$(git rev-parse HEAD^^)" = b5c5ad21989adae279b3f9b93f894880ddc7ff19
+          test "$(git rev-parse HEAD^^^)" = 23c361dd92f8223f4c846b50b993d8195383435d
+          test "$(git rev-parse HEAD^^^^)" = 34befd3d9abb287f1edf7b68e56d64841ec5659e
       - name: Rebuild combined reader from locked dependencies
         run: |
           npm ci --ignore-scripts
@@ -43,23 +44,34 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
+          node ../pdf_conversion_hybrid1/prepare.mjs
       - name: Generate exact synthetic fixtures for native host
         working-directory: native/tools/pdf_conversion_v6
         shell: bash
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/luma-v6-test-venv"
-          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==13.0.0'
+          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==13.0.0' 'PyMuPDF==1.26.6'
           test -f /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf
           "$RUNNER_TEMP/luma-v6-test-venv/bin/python" tests/fixtures.py
           test "$(wc -c < tests/fixtures/long31.pdf)" -eq 20704
           test "$(sha256sum tests/fixtures/long31.pdf | cut -d ' ' -f1)" = 80f57df4337640c7705e10c6bd77b570939e0064d437f31b68a141a58f60adff
+          "$RUNNER_TEMP/luma-v6-test-venv/bin/python" ../pdf_conversion_hybrid1/tests/create-fixtures.py ../pdf_conversion_hybrid1/tests/host-fixture
           test -x /usr/bin/google-chrome
       - name: Upload only exact original synthetic fixture for fresh native host proof
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: Luma-V6-Synthetic-Long31-Fixture
           path: native/tools/pdf_conversion_v6/tests/fixtures/long31.pdf
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Upload only exact authored hybrid fixture for native proof
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Luma-Hybrid1-Synthetic-Five-Fixture
+          path: native/tools/pdf_conversion_hybrid1/tests/host-fixture/authored-readable-and-footer.pdf
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -76,7 +88,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - name: Fetch exact version-pinned Flutter SDK
         shell: pwsh
         run: |
@@ -95,11 +107,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ../pdf_conversion_hybrid1/prepare.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retrieve only the exact synthetic long31 source
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: Luma-V6-Synthetic-Long31-Fixture
           path: native/tools/pdf_conversion_v6/tests/host-fixture
+      - name: Retrieve only the exact synthetic hybrid five-page source
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: Luma-Hybrid1-Synthetic-Five-Fixture
+          path: native/tools/pdf_conversion_hybrid1/tests/host-fixture
       - name: Analyze and test native sources
         working-directory: native
         shell: pwsh
@@ -115,16 +134,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true test/native_navigation_controls_test.dart test/native_ui_page_preview_test.dart test/native_ui_visual_contrast_test.dart test/native_pdf_selection_test.dart
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter test --no-pub --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_PDF_HYBRID1_ENABLED=true test/native_pdf_hybrid_policy_test.dart test/native_pdf_hybrid_bridge_test.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s platform/windows -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Build preview with v6 enabled and verify exact package assets
+      - name: Build dual preview and verify exact package assets
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native -V6Preview
+          & ./native/platform/windows/build_windows.ps1 -ProjectRoot ./native -V6Preview -HybridPreview
           python ./native/tools/verify_reader_assets.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ./native/tools/pdf_conversion_v6/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ./native/tools/pdf_conversion_hybrid1/verify_bundle.py ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Actual historical-page native buttons, preview and 30 to 31 lifecycle proof
         shell: pwsh
@@ -135,19 +158,36 @@ jobs:
             $file=Join-Path 'native/dist/windows' $name
             if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual synthetic host proof: $name" }
           }
-      - name: Upload scoped synthetic v6 failure screenshot only
+      - name: Actual fresh hybrid text and original artwork in the same native binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./native/platform/windows/smoke_hybrid1_host.ps1 -BundleZip ./native/dist/windows/Luma-Book-Reader-Windows-x64.zip -Fixture ./native/tools/pdf_conversion_hybrid1/tests/host-fixture/authored-readable-and-footer.pdf
+          foreach ($name in @('Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png','Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png','Luma-Windows-Hybrid-Actual-Proof.json')) {
+            $file=Join-Path 'native/dist/windows' $name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -le 0) { throw "Missing actual hybrid synthetic host proof: $name" }
+          }
+      - name: Upload scoped synthetic host failure diagnostics
         if: failure()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: Luma-Windows-V6-Host-Failure-Diagnostics
-          path: native/dist/windows/Luma-Windows-V6-Host-Failure.png
+          name: Luma-Windows-Dual-Host-Failure-Diagnostics
+          path: |
+            native/dist/windows/Luma-Windows-V6-Host-Failure.png
+            native/dist/windows/Luma-Windows-V6-Actual-Final-Reader.png
+            native/dist/windows/Luma-Windows-V6-Actual-Page-Preview.png
+            native/dist/windows/Luma-Windows-V6-Actual-Conversion-Loading.png
+            native/dist/windows/Luma-Windows-V6-Host-Proof.json
+            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png
+            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png
+            native/dist/windows/Luma-Windows-Hybrid-Actual-Proof.json
           if-no-files-found: ignore
           retention-days: 1
           compression-level: 0
-      - name: Upload isolated v6 preview with exact actual host evidence
+      - name: Upload isolated dual preview with exact actual host evidence
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: Luma-Windows-V6-Reader-Controls-Preview
+          name: Luma-Windows-Dual-Edition-Preview
           path: |
             native/dist/windows/Luma-Book-Reader-Windows-x64.zip
             native/dist/windows/Luma-Book-Reader-Windows-x64.zip.sha256
@@ -155,6 +195,9 @@ jobs:
             native/dist/windows/Luma-Windows-V6-Actual-Page-Preview.png
             native/dist/windows/Luma-Windows-V6-Actual-Conversion-Loading.png
             native/dist/windows/Luma-Windows-V6-Host-Proof.json
+            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P2.png
+            native/dist/windows/Luma-Windows-Hybrid-Actual-Text-Artwork-P3-Selection.png
+            native/dist/windows/Luma-Windows-Hybrid-Actual-Proof.json
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
