@@ -86,7 +86,9 @@ def wait(label, fn, seconds=45, delay=1):
     while time.monotonic() < deadline:
         try:
             value = fn()
-            if value:
+            # XML UI leaf nodes have zero children and are false under Python's
+            # legacy ElementTree truthiness, despite matching an actionable control.
+            if isinstance(value, ET.Element) or bool(value):
                 return value
         except (RuntimeError, subprocess.TimeoutExpired, ET.ParseError):
             pass
@@ -184,6 +186,7 @@ def fixture_receipt():
 def launch():
     shell("am", "start", "-W", "-n", f"{APP}/{ACTIVITY}")
     wait_node(lambda s: norm(s) == "import books", "Luma library")
+    print("Actual library Import books control located", flush=True)
 
 def no_default_network():
     active = re.search(r"^\s*Active default network:\s*(none|null)\s*$",
@@ -246,18 +249,23 @@ def main():
         offline()
         result["offline"] = True
         launch()
+        screenshot("android-library-before-import.png")
         open_picker("prose.pdf")
+        print("Stock DocumentsUI PDF picker returned to app", flush=True)
         m = wait("fresh Android converted EPUB paint + CFI receipt", fixture_receipt, 180, 2)
         (OUT/"conversion-reader-ready.json").write_text(json.dumps(m, indent=2) + "\n")
         result["pdfEpubReceipt"] = True
+        print("Generated EPUB digest, actual paint and CFI receipt verified", flush=True)
         visible_words("small luminous window faces the garden", "android-converted-pdf.png")
         result["pdfScreenshotPaint"] = True
         return_library()
         dictionary_check()
         result["offlineDictionary"] = True
+        print("Offline bundled dictionary result verified", flush=True)
         open_picker("little-window.epub")
         visible_words("windowsill was serene", "android-original-epub.png")
         result["directEpubPaint"] = True
+        print("Direct original EPUB visibly painted", flush=True)
         # A genuine horizontal swipe in the reading surface exercises the
         # actual WebView gesture / navigation path, not synthetic JS injection.
         shell("input", "swipe", "875", "800", "175", "800", "250")
