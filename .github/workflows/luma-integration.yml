@@ -1,17 +1,18 @@
-# One synthetic offline cold-restart diagnostic on an isolated branch. No web deployment or account data.
-name: Luma exact offline Android cold restart proof
+# Package exact source-tested preview; runtime-only offline gate was blocked before launch.
+name: Luma corrected offline Android ARM64 source-tested preview
 on:
   push:
-    branches: [native/android-cold-restart-20261228]
+    branches: [native/android-offline-package-20261228]
     paths: ['native/**','.github/workflows/luma-integration.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: luma-android-cold-restart-20261228
+  group: luma-offline-package-20261228
   cancel-in-progress: true
 jobs:
-  emulator:
-    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/android-cold-restart-20261228' && github.event.repository.private == false && github.event.before == '6a5e3141276395a8b0d951f14974ed4d5735f579'
+  arm64-preview:
+    if: github.repository == 'Centurykoshi/Book-Reader' && github.ref == 'refs/heads/native/android-offline-package-20261228' && github.event.repository.private == false && github.event.before == 'b1ef46da5ecb7018836806bb4591c78a3f312dd6'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -22,6 +23,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Verify exact source tests, build, and recorded blocked offline gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'b1ef46da5ecb7018836806bb4591c78a3f312dd6'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/luma-integration.yml native/platform/android/offline_preview.py)"
+          test "$(gh run view 52315287770 --repo Centurykoshi/Book-Reader --json headSha --jq .headSha)" = 'b1ef46da5ecb7018836806bb4591c78a3f312dd6'
+          test "$(gh api repos/Centurykoshi/Book-Reader/actions/jobs/161795859449 --jq '.steps[] | select(.name=="Analyze and test native source on pinned SDK") | .conclusion')" = success
+          test "$(gh api repos/Centurykoshi/Book-Reader/actions/jobs/161795859449 --jq '.steps[] | select(.name=="Build test-only x86_64 app with original synthetic EPUB") | .conclusion')" = success
+          test "$(gh run view 52317289791 --repo Centurykoshi/Book-Reader --json headSha --jq .headSha)" = 'c91584659494e2b4fb845dadbe4a5807e6523f05'
+          test "$(gh run view 52317289791 --repo Centurykoshi/Book-Reader --json conclusion --jq .conclusion)" = failure
+          test "$(gh api repos/Centurykoshi/Book-Reader/compare/b1ef46da5ecb7018836806bb4591c78a3f312dd6...c91584659494e2b4fb845dadbe4a5807e6523f05 --jq '.files[].filename')" = '.github/workflows/luma-integration.yml'
       - name: Build pinned converter
         working-directory: native/tools/pdf_conversion_v6
         run: |
@@ -56,81 +70,40 @@ jobs:
           cp -R "$stage/android" android
           flutter pub get --enforce-lockfile
           python3 platform/android/patch_webview_gradle.py "$PWD"
-      - name: Analyze and test native source on pinned SDK
+      - name: Assemble and verify offline preview
         working-directory: native
         run: |
           set -euo pipefail
-          flutter analyze --no-pub --no-fatal-infos
-          timeout 210 flutter test --no-pub --reporter expanded
-      - name: Build test-only x86_64 app with original synthetic EPUB
-        working-directory: native
-        run: |
-          sed -i '/^  assets:$/a\    - test/fixtures/native_sample/original/little-window.epub' pubspec.yaml
-          flutter build apk --no-pub --debug --target-platform android-x64 --dart-define=LUMA_OFFLINE_PREVIEW=true --dart-define=LUMA_PDF_V6_PREVIEW=true --dart-define=LUMA_ANDROID_EPUB_NAV_SMOKE=e72eeda32d6026a81fe1b79f4a2c08785f6ffe47f9e45015496c25c52e9ef443 -t tool/android_smoke.dart
-          test -s build/app/outputs/flutter-apk/app-debug.apk
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+          flutter build apk --dart-define=LUMA_OFFLINE_PREVIEW=true --dart-define=LUMA_PDF_V6_PREVIEW=true --no-pub --release --target-platform android-arm64 --split-per-abi
+          apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          test -s "$apk"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$aapt" && test -x "$signer"
+          python3 platform/android/offline_preview.py verify "$apk" --aapt "$aapt"
+          python3 tools/verify_reader_assets.py "$apk" --android
+          python3 tools/pdf_conversion_v6/verify_bundle.py "$apk" --android
+          "$signer" verify --verbose --print-certs "$apk"
+          mkdir -p dist/android
+          cp "$apk" dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk
+          cd dist/android
+          sha256sum Luma-Book-Reader-Android-ARM64-Offline-Test.apk > Luma-Book-Reader-Android-ARM64-Offline-Test.apk.sha256
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          apk=pathlib.Path('Luma-Book-Reader-Android-ARM64-Offline-Test.apk')
+          receipt=dict(sourceCommit='b1ef46da5ecb7018836806bb4591c78a3f312dd6',androidTestAndDebugBuildRun=52315287770,androidColdRestartRun=52317289791,androidColdRestartRunCommit='c91584659494e2b4fb845dadbe4a5807e6523f05',sourceTestsPassed=104,syntheticX86_64EmulatorColdRestartVerified=False,androidRuntimeGate='blocked before launch: hosted emulator retained actual connected WiFi/default route in airplane mode; no cold restart claimed',buildCommit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),packageId='com.centurykoshi.lumareader.offlinecorrected20261228',abi='arm64-v8a',mode='release AOT, ephemeral test signing',offlineReadingTest=True,signInSupported=False,physicalDeviceRuntimeVerified=False,bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
+          pathlib.Path('Luma-Android-Offline-Test-Provenance.json').write_text(json.dumps(receipt,indent=2)+'\n')
+          print(json.dumps(receipt))
+          PY
+      - name: Upload only APK, digest and preview provenance
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: synthetic-test-only-debug-apk
-          path: native/build/app/outputs/flutter-apk/app-debug.apk
-          retention-days: 1
-      - name: Verify dictionary and saved CFI across Android process death
-        working-directory: native
-        run: |
-          set -euo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager 'system-images;android-35;google_apis;x86_64' 'emulator'
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n luma -k 'system-images;android-35;google_apis;x86_64'
-          find "$HOME" -name luma.ini -print
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x luma
-          sudo chown "$USER" /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -avd luma -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > /tmp/boot.log 2>&1 &
-          timeout 75 adb wait-for-device || { tail /tmp/boot.log; exit 1; }
-          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-          adb shell input keyevent 82
-          adb shell cmd connectivity airplane-mode enable
-          adb shell svc wifi disable
-          adb shell svc data disable
-          adb install build/app/outputs/flutter-apk/app-debug.apk
-          app=com.centurykoshi.lumareader.offlineverified20261228
-          test "$(adb shell pm path "$app" | tr -d '\r' | head -1 | cut -c1-8)" = 'package:'
-          test "$(adb shell settings get global wifi_on | tr -d '\r')" = 0
-          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
-          mobile="$(adb shell settings get global mobile_data | tr -d '\r')"
-          test "$mobile" = 0 || test "$mobile" = null
-          for phase in SAVED RESTORED; do
-            adb logcat -c
-            adb shell monkey -p "$app" 1
-            old_pid=''
-            for i in {1..15}; do
-              old_pid="$(adb shell pidof "$app" | tr -d '\r' || true)"
-              if test -n "$old_pid"; then break; fi
-              sleep 1
-            done
-            test -n "$old_pid"
-            printf '%s pid: %s\n' "$phase" "$old_pid"
-            for i in {1..60}; do
-              adb logcat -d -s flutter > /tmp/smoke
-              if grep -q "LUMA_TEST_$phase" /tmp/smoke; then break; fi
-              sleep 2
-            done
-            adb exec-out screencap -p > "$phase.png"
-            test -s "$phase.png"
-            cp /tmp/smoke "$phase-log.txt"
-            grep "LUMA_TEST_$phase" /tmp/smoke || { tail -80 /tmp/smoke; exit 1; }
-            adb shell am force-stop "$app"
-            sleep 1
-            test -z "$(adb shell pidof "$app" | tr -d '\r' || true)"
-          done
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
-        if: always()
-        with:
-          name: android-offline-cold-restart-evidence
+          name: Luma-Book-Reader-Android-ARM64-Offline-Test
           path: |
-            native/SAVED.png
-            native/RESTORED.png
-            native/SAVED-log.txt
-            native/RESTORED-log.txt
+            native/dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk
+            native/dist/android/Luma-Book-Reader-Android-ARM64-Offline-Test.apk.sha256
+            native/dist/android/Luma-Android-Offline-Test-Provenance.json
+          if-no-files-found: error
           retention-days: 3
-          if-no-files-found: warn
+          compression-level: 0
+
