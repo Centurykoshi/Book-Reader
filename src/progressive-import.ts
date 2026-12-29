@@ -8,9 +8,14 @@ export const buildLock=(id:string)=>'luma-epub-import:'+id;
 
 export function progressiveImports(changed:(book:Book)=>void){
   const counts=new Map<string,number>();
+  const lastPaint=new Map<string,number>();
   function progress(book:Book,n:number){
     if(!book.build||!jobs.has(book.id))return;
-    counts.set(book.id,n);changed(book);
+    counts.set(book.id,n);
+    const now=performance.now();
+    if(now-(lastPaint.get(book.id)??-Infinity)<120)return;
+    lastPaint.set(book.id,now);
+    changed(book);
   }
   function processed(book:Book){
     return Math.max(book.build?.ready??0,counts.get(book.id)??0);
@@ -20,7 +25,7 @@ export function progressiveImports(changed:(book:Book)=>void){
     changed(book);
     return ()=>{
       if(jobs.get(book.id)!==controller)return;
-      jobs.delete(book.id);counts.delete(book.id);
+      jobs.delete(book.id);counts.delete(book.id);lastPaint.delete(book.id);
       changed(book);
     };
   }
@@ -38,7 +43,10 @@ export function progressiveImports(changed:(book:Book)=>void){
     changed(book);
   }
   // Continue from the last committed EPUB, including its original page anchors.
-  function resume(book:Book){
+  function resume(book:Book,waiting?:{
+    progress:(n:number)=>void;
+    ready:()=>void;
+  }){
     if(!book.build||jobs.has(book.id)||!book.pdfSourceKey)return;
     const controller=new AbortController(),signal=controller.signal;
     const done=track(book,controller);
@@ -52,12 +60,13 @@ export function progressiveImports(changed:(book:Book)=>void){
       await validate(new File([partial],row.name,{type:'application/epub+zip'}),'epub');
       const {makeImportedBook}=await import('./pdf-book-import');
       const final=await makeImportedBook(file,book.id,signal,
-        (n,_total,phase)=>{if(phase==='Converted')progress(book,n);},
-        (part,n)=>advance(book,part,signal,n),{file:partial,ready:row.build.ready,total:row.build.total});
+        (n,_total,phase)=>{if(phase==='Converted'){progress(book,n);waiting?.progress(n);}},
+        async(part,n)=>{await advance(book,part,signal,n);waiting?.ready();},
+        {file:partial,ready:row.build.ready,total:row.build.total},book.pendingPdfPage?.page);
       await advance(book,final,signal);
     };
     const task=navigator.locks?navigator.locks.request(buildLock(book.id),{signal},run):run();
-    void task.catch(()=>{}).finally(done);
+    return task.catch(()=>{}).finally(done);
   }
   return {track,advance,resume,progress,processed};
 }

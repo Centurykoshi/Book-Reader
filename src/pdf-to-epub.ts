@@ -19,7 +19,7 @@ export const pause=(signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
   const h=w.requestIdleCallback?w.requestIdleCallback(end,{timeout:150}):setTimeout(end,18);
   signal.addEventListener('abort',cancel,{once:true});
 });
-export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,publish?:PublishSection,resume?:SavedSection){
+export async function convertOriginal(file:Blob,id:string,name:string,signal:AbortSignal,report:Update,publish?:PublishSection,resume?:SavedSection,targetPage=1){
   await pause(signal);
   const [lib,{default:url}]=await whileConverting(signal,()=>Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]));
   assertConverting(signal);lib.GlobalWorkerOptions.workerSrc=url;
@@ -49,6 +49,7 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
     const permission=await whileConverting(signal,()=>doc.getPermissions());
     if(permission&&!permission.includes(lib.PermissionFlag.COPY))throw new OriginalOnly('The PDF does not allow text copying. The original is available.');
     if(total>8000)throw new OriginalOnly('This book exceeds the local conversion budget. The original is available.');
+
     const meta=await whileConverting(signal,()=>doc.getMetadata().catch(()=>null));
     const info=(meta?.info??{}) as {Title?:string;Author?:string};
     const tag=(s:string)=>{const v=meta?.metadata?.get(s);return typeof v==='string'?v:Array.isArray(v)?v[0]:undefined;};
@@ -65,8 +66,16 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
       completed=resume.ready;
       endOfCoverSearch=0;
     }
+    // Save ten pages for recovery, then end the foreground batch exactly
+    // at the requested anchor. Avoid rewriting the entire book just before it.
+    const target=targetPage<=total?Math.max(10,targetPage):10;
     for(let first=completed+1;first<=total;){
-      const until=publish?Math.min(total,Math.ceil(first/30)*30):total;
+      let until=total;
+      if(publish){
+        const boundary=first===1?10:first+29;
+        const stop=first>1&&first<=target&&target-boundary<10?target:boundary;
+        until=Math.min(total,stop);
+      }
       const fixed:number[]=[],candidates=new Set<number>();
       const ops=lib.OPS;
       for(let n=first;n<=until;n++){
@@ -145,15 +154,19 @@ export async function convertOriginal(file:Blob,id:string,name:string,signal:Abo
       // even if a later recognition job finishes first.
       const cores=globalThis.navigator?.hardwareConcurrency??2;
       const memory=(globalThis.navigator as Navigator&{deviceMemory?:number})?.deviceMemory??4;
-      const limit=memory<4||cores<4?1:cores>=8&&memory>=8?3:2;
-      const width=Math.max(1,Math.min(limit,candidates.size));
+      const small=globalThis.matchMedia?.('(max-width: 700px)').matches;
+      const limit=memory<4||cores<4?1:!small&&cores>=8&&memory>=8?3:2;
+      // Avoid a third OCR runtime under memory pressure. Keep the
+      // foreground reader responsive once a usable checkpoint is mounted.
+      const width=Math.max(1,Math.min(limit,candidates.size,small&&first>target?1:limit));
+      while(lanes.length>width)lanes.pop()!.close();
       while(lanes.length<width)lanes.push(scanReader(signal));
       async function prepare(n:number,lane:number){
         assertConverting(signal);
         const page=await whileConverting(signal,()=>doc.getPage(n)),canvas=document.createElement('canvas');
         try{
           const base=page.getViewport({scale:1});
-          const scale=Math.min(3,(total>700?1250:1600)/Math.max(base.width,base.height));
+          const scale=Math.min(3,(total>700?1250:small&&candidates.has(n)?1440:1600)/Math.max(base.width,base.height));
           const viewport=page.getViewport({scale});
           canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
           const paint=page.render({canvas,viewport,background:'white'});

@@ -156,11 +156,20 @@ export const saveOriginalPdf=(id:string,key:string,file:File)=>change(['library'
     exists.onsuccess=()=>{if(exists.result===undefined)files.put(file,record);};
   };
 });
-export const removeBook=(id:string)=>change(['library','files'],t=>{
+type Memory={page?:number;fraction?:number;at:number};
+export const lastPlace=(key:string)=>get<Memory|undefined>('files',['last-place',key]);
+export const removeBook=(id:string,memoryKey?:string)=>change(['library','files'],t=>{
   const library=t.objectStore('library'),files=t.objectStore('files'),removed=library.get(id);
   library.delete(id);
   removed.onsuccess=()=>{
-    if(!removed.result||!convertedEpub(id))return;
+    const b=removed.result as Book|undefined;
+    if(!b)return;
+    if(memoryKey){
+      const page=b.pendingPdfPage?.page??b.pos?.sourcePage??b.pos?.page;
+      const fraction=b.pos?.fraction;
+      if(page||fraction!==undefined)files.put({page,fraction,at:b.pendingPdfPage?.at??b.shelfProgressAt??b.opened},['last-place',memoryKey]);
+    }
+    if(!convertedEpub(id))return;
     const key=removed.result.pdfSourceKey??id,remaining=library.getAll();
     remaining.onsuccess=()=>{
       if(!remaining.result.some(b=>(b.pdfSourceKey??b.id)===key))files.delete(originalKey(key));

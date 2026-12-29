@@ -1,3 +1,4 @@
+import {lastPlace} from './store';
 import {progressiveImports,isBuilding,cancelBuild,buildLock} from './progressive-import';
 import {setupBackup} from './backup';
 import {createShelfSync,epubShelfSource,pdfShelfSource,adoptShelfLocation,shelfLocation} from './shelf-sync';
@@ -13,8 +14,8 @@ import {animatePaperTurn} from './epub-page-curl';
 import {preloadStPageFlip,startStPageFlip} from './st-page-flip';
 import {captureEpubOutgoing,type OutgoingPage} from './epub-outgoing-slide';
 import {epubRustle} from './epub-rustle';
-import {watchEdition,bookEditionStatus,originalId,ensureEdition,stopEdition,chosenEdition,preferEdition} from './auto-epub';
-import {isEdition,editionBook,editionId,findBook} from './store';
+import {originalId,stopEdition} from './auto-epub';
+import {isEdition,editionBook,editionId,findBook,writeEdition} from './store';
 import {assertConverting,whileConverting} from './epub-abort';
 import type { ImportedPdf as PdfImportWork } from './pdf-book-import-types';
 import {coverGallery} from './covers';
@@ -136,6 +137,13 @@ if(metadataShelf.enabled)$('reader-storage-copy').textContent='Files are stored 
 const shelfPositionKey=(book:Book)=>JSON.stringify(shelfLocation(book));
 let shelfPositionAtOpen='';
 let originals=new Set<string>();
+const hiddenKey=scoped('luma-hidden-shelf-v1');
+const hiddenShelf=new Set<string>();
+try{for(const key of JSON.parse(localStorage.getItem(hiddenKey)??'[]'))if(typeof key==='string')hiddenShelf.add(key);}catch{}
+function hideShelf(key:string,hidden:boolean){
+  if(hidden)hiddenShelf.add(key);else hiddenShelf.delete(key);
+  try{localStorage.setItem(hiddenKey,JSON.stringify([...hiddenShelf]));}catch{}
+}
 const sessionKey=scoped('luma-last-book-v1');
 function rememberReader(book?:Book){
   try{
@@ -222,6 +230,10 @@ function flash(text:string){
 }
 function readPosition(pos:Position){
   if(pos.sourcePage&&mountedPart)pos={...pos,sourceTotal:mountedPart.total};
+  // A reflowed spread may contain several markers. Use the verified
+  // visible anchor, even when the renderer reports the last page on screen.
+  if(pos.sourcePage&&pos.sourceTotal&&pos.sourcePage<=pos.sourceTotal)
+    epubLabel={...epubLabel,source:{page:pos.sourcePage,total:pos.sourceTotal}};
   position=pos;dict.refresh();marks.positionChanged();
   scheduleWarm();
   if(current&&!visitingPassage&&!current.pendingPdfPage) current.pos=pos;
@@ -617,7 +629,7 @@ function openPageFlip(){
   const source=epubLabel.source&&mounted.gotoSourcePage?epubLabel.source:undefined;
   const book=current,part=mountedPart;
   const total=part?.total??source?.total??mounted.pages;
-  epubJump.open({total,value:source?.page??position.page??Math.round((position.fraction??0)*100),
+  epubJump.open({total,value:position.sourcePage??source?.page??position.page??Math.round((position.fraction??0)*100),
     availability:part?(n:number)=>pendingPage(book,n):undefined,
     loaded:part?.ready,
     title:epubLabel.chapter||$('booktitle').textContent||'Book position',preview:mounted.previewPageFlip,
@@ -648,7 +660,7 @@ let openShelfMenu:HTMLDetailsElement|undefined;
 function list(){
   dismissShelfMenus();
   const found=new Set(books.flatMap(b=>b.shelfSource?[b.shelfSource.key]:[]));
-  const remote=metadataShelf.all().filter(b=>!found.has(b.key));
+  const remote=metadataShelf.all().filter(b=>!found.has(b.key)&&!hiddenShelf.has(b.key));
   $('count').textContent=String(books.length+remote.length);
   covers.reset();library.replaceChildren();
   const filter=query.value.trim().toLowerCase();
@@ -687,12 +699,19 @@ function list(){
     remove.setAttribute('aria-label','Remove '+book.name+' from this library');
     remove.onclick=async()=>{
       if(fileBusy)return;
-      if(!confirm('Remove “'+book.name+'” from this browser? Your original file won’t change.'+(book.shelfSource?' The title will stay in your account shelf.':'')))return;
+      if(!confirm('Remove “'+book.name+'” from this browser? Your original file won’t change. This browser will remember your reading position.'+(book.shelfSource?' This hides it here only.':'')))return;
       try{
         if(originalId(current?.id??'')===book.id) clearReader();
         cancelBuild(book.id);
         await stopEdition(book.id);
-        await removeBook(book.id);covers.remove(book.id); books=books.filter(b=>b.id!==book.id); list();
+        let key=isPdfCopyKey(book.id)?book.id:book.shelfSource?.key;
+        if(!key&&book.ext==='epub'){
+          const data=await bookFile(book.id);
+          if(data)key=await localEpubKey(data).catch(()=>undefined);
+        }
+        await removeBook(book.id,key);
+        if(book.shelfSource)hideShelf(book.shelfSource.key,true);
+        covers.remove(book.id); books=books.filter(b=>b.id!==book.id); list();
       }catch(e){flash('Could not remove the book: '+shortError(e));}
     };
     actions.addEventListener('toggle',()=>{
@@ -796,16 +815,60 @@ async function openStored(book:Book,place?:Position,job?:PdfImportWork){
     const file=await bookFile(book.id);
     if(job)assertConverting(job.controller.signal);
     if(!file)throw new Error('The file is no longer saved in this browser. Import it again.');
-    if(!place&&book.shelfSource)adoptShelfLocation(book,metadataShelf.get(book.shelfSource.key));
+    if(!place&&book.shelfSource&&!job?.saving)adoptShelfLocation(book,metadataShelf.get(book.shelfSource.key));
     return await open(book,new File([file],book.name,{type:file.type}),true,place,job);
   }catch(e){if(!job?.controller.signal.aborted)flash(shortError(e));return false;}
 }
 async function openPreferred(book:Book){
+  return openStored(book);
+}
+
+// A legacy shelf may contain only PDF bytes or a preference for the old
+// PDF renderer. Keep the original for export, but mount only an EPUB.
+async function openLegacy(book:Book,file:File,place?:Position,job?:PdfImportWork){
+  const work=job??{controller:new AbortController(),saving:false};
+  const signal=work.controller.signal,priorBusy=fileBusy;
+  fileBusy=true;
+  setPdfLoading(file,work);
   try{
-    const next=await chosenEdition(book);if(next.id===book.id)return openStored(book);
-    if(await openStored(next))return true;
-    await preferEdition(book.id,'pdf');flash('The EPUB could not be opened. Showing the original PDF.');
-  }catch{}return openStored(book);
+    let copy=await editionBook(book.id);
+    let bytes=copy?.ext==='epub'?await bookFile(copy.id):undefined;
+    if(!copy||!bytes){
+      const {makeImportedBook}=await import('./pdf-book-import');
+      const id=editionId(book.id);
+      bytes=await makeImportedBook(file,id,signal,(n,total,phase)=>{
+        if(!signal.aborted&&phase==='Converted')showPreparation(n,total);
+      });
+      await validate(new File([bytes],'reading.epub'),'epub');
+      assertConverting(signal);
+      copy={id,name:book.name.replace(/\.pdf$/i,'.epub'),ext:'epub',added:book.added,
+        opened:0,size:bytes.size,pos:{fraction:book.pos?.fraction}};
+      work.saving=true;$('pdf-import-cancel').hidden=true;
+      await writeEdition(book.id,{kind:'ready',preferred:'epub',message:'EPUB ready.'},copy,bytes);
+    }
+    assertConverting(signal);
+    const desired=place?.page??book.pendingPdfPage?.page??(!copy.opened?book.pos?.page:undefined);
+    if(desired)copy.pendingPdfPage={page:desired,at:book.pendingPdfPage?.at??book.opened};
+    const opened=await open(copy,new File([bytes],copy.name,{type:'application/epub+zip'}),true,undefined,work);
+    if(!opened)clearReader();
+    return opened;
+  }catch(error){
+    clearReader();
+    if(!signal.aborted)flash('Could not open an EPUB. '+shortError(error));
+    return false;
+  }finally{
+    fileBusy=priorBusy;
+    if(pdfImport===work){
+      pdfImport=undefined;delete app.dataset.pdfLoading;$('library').inert=false;
+      $('pdf-import-loading').hidden=true;
+    }
+  }
+}
+
+function showPreparation(n:number,goal:number){
+  const label=$('pdf-import-label');
+  const text=n>=goal?'Opening EPUB…':'Preparing EPUB · '+n+' of '+goal+' pages ready';
+  if(label.textContent!==text)label.textContent=text;
 }
 async function jumpTo(id:string,place:Position){
   const source=isEdition(id)?await editionBook(originalId(id)):books.find(b=>b.id===id);
@@ -813,20 +876,62 @@ async function jumpTo(id:string,place:Position){
   return openStored(source,place);
 }
 $('resume-progress').onclick=()=>{if(current)void openStored(current);};
+// A partial reading copy can be behind the saved physical page. Resume
+// the existing job from disk without showing an earlier section.
+async function resumeToPage(book:Book,job?:PdfImportWork){
+  const work=job??{controller:new AbortController(),saving:false};
+  const signal=work.controller.signal;
+  const priorBusy=fileBusy;
+  fileBusy=true;
+  setPdfLoading(new File([],book.name),work);
+  $('pdf-import-label').textContent='Continuing text conversion…';
+  const token=opening;
+  $('pdf-import-cancel').textContent='Pause and return to library';
+  let release!:()=>void;
+  const readable=new Promise<void>(resolve=>release=resolve);
+  const ready=()=>{if(!book.build||book.build.ready>=(book.pendingPdfPage?.page??1))release();};
+  const goal=book.pendingPdfPage!.page;
+  const progress=(n:number)=>{if(pdfImport===work)showPreparation(n,goal);};
+  progress(book.build!.ready);
+  const abort=()=>{cancelBuild(book.id);release();};
+  signal.addEventListener('abort',abort,{once:true});
+  try{
+    const task=sections.resume(book,{ready,progress});
+    await Promise.race([task,readable]);
+    if(token!==opening)return false;
+    if(signal.aborted){clearReader();return false;}
+    if(book.build&&book.build.ready<(book.pendingPdfPage?.page??1)){
+      clearReader();flash('Could not resume conversion. Your saved place is safe.');return false;
+    }
+    work.saving=true;
+    $('pdf-import-cancel').hidden=true;
+    return await openStored(book,undefined,work);
+  }finally{
+    signal.removeEventListener('abort',abort);
+    fileBusy=priorBusy;
+    if(pdfImport===work){
+      pdfImport=undefined;delete app.dataset.pdfLoading;$('library').inert=false;
+      $('pdf-import-loading').hidden=true;$('pdf-import-cancel').textContent='Cancel';
+    }
+  }
+}
 async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:PdfImportWork):Promise<boolean>{
   if(job)assertConverting(job.controller.signal);
+  if(book.ext==='pdf')return openLegacy(book,file,place,job);
+  if(!place&&isStored&&book.build&&book.pdfSourceKey&&!isBuilding(book.id)&&
+     (book.pendingPdfPage?.page??0)>book.build.ready)return resumeToPage(book,job);
   const token=++opening;
   close();mountedPart=book.build;current=book;visitingPassage=!!place;position=place??book.pos??{};void marks.activate(book);
   const pending=!place?book.pendingPdfPage:undefined;
   const requested=pending&&(!book.build||pending.page<=book.build.ready)?pending:undefined;
   let initialSourceAccepted=false;
   configureEpubFooter(book.ext==='epub');
-  if(book.ext==='epub'){rustle.preload();if(!motion.matches)preloadStPageFlip();}
+
   libraryToggle.hidden=false;
   setLibraryExpanded(false);
   refreshEditionTools();mobile('reader'); surface.hidden=false; empty.hidden=true; controls.hidden=true;
   $('filetype').textContent=book.build?sectionStatus(book):labels[book.ext];$('booktitle').textContent=book.name.replace(/\.[^.]*$/,'');
-  statusText(job?'':'Opening '+labels[book.ext]+'…');list();
+  statusText(job?'':'Opening '+labels[book.ext]+'…');
   try{
     const mounted=await mount(file,book.ext,position,{
       surface,viewport:content,position:pos=>{if(token===opening)readPosition(pos);},ebookLocation:label=>{if(token===opening)epubLabel=label;},alive:()=>token===opening,theme:()=>activeReaderTheme,originalPdf:()=>originalPdf,readingView:()=>readingViewOn,fit:()=>({fit,zoom}),onSource:bindSource,
@@ -882,6 +987,7 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
     if(persisted&&!visitingPassage){
       rememberReader(book);
       if(book.shelfSource){
+        if(hiddenShelf.has(book.shelfSource.key))hideShelf(book.shelfSource.key,false);
         // Opening alone must not publish a different representation or
         // rewrite a remote exact CFI. New progress is queued on actual movement.
         const remote=metadataShelf.get(book.shelfSource.key);
@@ -889,7 +995,14 @@ async function open(book:Book,file:File,isStored:boolean,place?:Position,job?:Pd
       }
     }
     readPosition(position);list();
-    if(persisted&&book.ext==='pdf'&&!book.pdfSourceKey&&!job?.preserveExistingEdition)void ensureEdition(book).catch(()=>{});
+    if(book.ext==='epub'){
+      // Leave the first paint free of page-turn assets.
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(token!==opening||view!==mounted)return;
+        rustle.preload();
+        if(!motion.matches)preloadStPageFlip();
+      }));
+    }
     refreshEditionTools();
     if(persisted&&book.build&&!isBuilding(book.id))sections.resume(book);
     return true;
@@ -991,6 +1104,8 @@ $('epub-retry-temp').onclick=async()=>{
   }
 };
 function setPdfLoading(file:File,job:PdfImportWork){
+  // Load the EPUB engine in parallel with conversion and validation.
+  void import('foliate-js/view.js').catch(()=>{});
   // The original is retained only after the reading copy is saved.
   ++opening;close();current=undefined;refreshEditionTools();mobile('reader');
   surface.hidden=controls.hidden=empty.hidden=true;statusText('');clearTimeout(toastTimer);toast.hidden=true;
@@ -1054,7 +1169,9 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
     let handedOff=false;
     let draft:Book|undefined,untrack:(()=>void)|undefined;
     const work=async()=>{
-      const known=await whileConverting(signal,()=>findBook(plan.id));
+      const [known,memory]=await whileConverting(signal,()=>Promise.all([
+        findBook(plan.id),lastPlace(plan.id).catch(()=>undefined)
+      ]));
       if(known){
         rememberStoredBook(known);
         return {opened:await openStored(known,undefined,job),duplicate:true};
@@ -1062,8 +1179,18 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       const stem=(remote?.name??file.name).replace(/\.pdf$/i,'');
       const name=plan.improved?stem+' (Improved).epub':stem+'.epub';
       let skipSections=false,completed=0;
+      assertConverting(signal);
+      const seed:Book={id:plan.id,name,ext:'epub',size:0,added:0,opened:0,pdfSourceKey:id,pdfConversionRevision};
+      if(memory?.page)seed.pendingPdfPage={page:memory.page,at:memory.at};
+      else if(memory?.fraction){seed.pos={fraction:memory.fraction};seed.shelfProgressAt=memory.at;}
+      if(source&&!plan.improved){seed.shelfSource=source;adoptShelfLocation(seed,remote,true);}
+      const applyPlace=(book:Book)=>{
+        book.pendingPdfPage=seed.pendingPdfPage;book.pos=seed.pos;book.shelfProgressAt=seed.shelfProgressAt;
+      };
       const showSection=async(book:Book,data:Blob)=>{
-        if(handedOff)return;
+        if(handedOff||book.build&&(seed.pendingPdfPage?.page??1)>book.build.ready)return;
+        applyPlace(book);
+        job.saving=true;$('pdf-import-cancel').hidden=true;
         const part=new File([data],name,{type:'application/epub+zip'});
         const opened=await open(book,part,true,undefined,job);
         if(!opened)throw Error('Could not open the first reading section.');
@@ -1072,17 +1199,15 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
       };
       const publish=async(data:Blob,ready:number,total:number)=>{
         assertConverting(signal);
-        if(skipSections||ready<Math.min(30,total))return;
+        if(skipSections||ready<Math.min(10,total))return;
         if(draft){await sections.advance(draft,data,signal,ready);await showSection(draft,data);return;}
         const part=new File([data],name,{type:'application/epub+zip'});
         await validate(part,'epub');
         const book:Book={id:plan.id,name,ext:'epub',size:part.size,added:Date.now(),opened:0,
           pdfSourceKey:id,pdfConversionRevision,pdfOriginalLibraryId:plan.legacySourceId,
           build:{token:crypto.randomUUID(),ready,total}};
-        if(source&&!plan.improved){
-          book.shelfSource=source;
-          adoptShelfLocation(book,remote,true);
-        }
+        if(source&&!plan.improved)book.shelfSource=source;
+        applyPlace(book);
         assertConverting(signal);job.saving=true;$('pdf-import-cancel').hidden=true;
         try{
           await saveBook(book,part,true,{source:file});
@@ -1092,7 +1217,10 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
           // Quota or unsupported source storage: retain the normal complete-file path.
           skipSections=true;return;
         }
-        draft=book;originals.add(id);rememberStoredBook(book);
+        draft=book;
+        job.saving=false;$('pdf-import-cancel').hidden=false;
+        $('pdf-import-cancel').textContent='Pause and return to library';
+        originals.add(id);rememberStoredBook(book);
         untrack=sections.track(book,job.controller);
         await showSection(book,part);
       };
@@ -1103,23 +1231,23 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
           if(draft)sections.progress(draft,page);
         }
         if(handedOff)return;
-        const goal=skipSections?total:Math.min(30,total);
-        $('pdf-import-label').textContent=completed>=goal||phase==='Finishing'
-          ?'Building EPUB…'
-          :'Preparing EPUB · '+completed+' of '+goal+' pages ready';
-      },publish);
+        const requested=seed.pendingPdfPage?.page??1;
+        if(requested>total)delete seed.pendingPdfPage;
+        if(phase==='Converted')showPreparation(completed,skipSections?total:Math.min(total,Math.max(10,seed.pendingPdfPage?.page??1)));
+      },publish,undefined,seed.pendingPdfPage?.page);
       if(draft){
         await sections.advance(draft,converted,signal);
+        await showSection(draft,converted);
         return {opened:true,duplicate:false};
       }
-      // A short book (or a device without space for a checkpoint) opens
-      // only after the full EPUB is validated. Never mount the source PDF.
+      // Short books and quota fallbacks wait for a validated final EPUB.
       const readingFile=plan.improved||remote?new File([converted],name,{type:converted.type}):converted;
       await whileConverting(signal,()=>validate(readingFile,'epub'));
       const item:Book={id:plan.id,name:readingFile.name,ext:'epub',size:readingFile.size,
         added:Date.now(),opened:0,pdfSourceKey:id,pdfConversionRevision,
         pdfOriginalLibraryId:plan.legacySourceId};
-      if(source&&!plan.improved){item.shelfSource=source;adoptShelfLocation(item,remote,true);}
+      if(source&&!plan.improved)item.shelfSource=source;
+      applyPlace(item);
       const opened=await open(item,readingFile,false,undefined,job);
       return {opened,duplicate:false};
     };
@@ -1140,6 +1268,7 @@ async function intakePdf(file:File,target?:PdfReimportTarget,attach?:ShelfRecord
   }finally{
     clearTimeout(checking);pdfChoice.hide();
     if(loading){
+      $('pdf-import-cancel').textContent='Cancel';
       pdfImport=undefined;delete app.dataset.pdfLoading;$('library').inert=false;$('pdf-import-loading').hidden=true;
       if(success){
         if(temporaryEpub)showTemporaryEpub();
@@ -1244,6 +1373,11 @@ function registerShelf(book:Book,source:ShelfSource,remote?:ShelfRecord){
   }
   metadataShelf.queue(source,book);
 }
+// Reuse bounded chunk hashing for guest EPUBs without changing cloud IDs.
+async function localEpubKey(file:Blob){
+  const {importedPdfId}=await import('./pdf-book-import');
+  return 'epub:'+ (await importedPdfId(file,new AbortController().signal)).split(':')[1];
+}
 async function intake(incoming:File[],pdfTarget?:PdfReimportTarget,attach?:ShelfRecord){
   if(fileBusy||!incoming.length)return;
   fileBusy=true;
@@ -1291,6 +1425,9 @@ async function intake(incoming:File[],pdfTarget?:PdfReimportTarget,attach?:Shelf
           continue;
         }
         const book:Book={id:source?'shelf-'+source.key:crypto.randomUUID(),name:remote?.name??file.name,ext,size:file.size,added:Date.now(),opened:0,shelfSource:source};
+        const key=source?.key??(ext==='epub'?await localEpubKey(file).catch(()=>undefined):undefined);
+        const remembered=key?await lastPlace(key).catch(()=>undefined):undefined;
+        if(remembered){book.pos={fraction:remembered.fraction,page:remembered.page};book.shelfProgressAt=remembered.at;}
         adoptShelfLocation(book,remote,true);
         if(await open(book,file,false))imported++;
         else errors.push(file.name+' could not be opened.');
@@ -1305,25 +1442,12 @@ function refreshEditionTools(){
   const wrap=$('edition-tools');
   const source=books.find(b=>b.id===originalId(current?.id??''));
   wrap.hidden=!source||source.ext!=='pdf'||!!source.pdfSourceKey;if(wrap.hidden)return;
-  const id=source!.id,state=bookEditionStatus(id),ready=state?.kind==='ready',inEpub=!!current&&isEdition(current.id);
-  if(current?.ext==='pdf'&&!controls.hidden)$('filetype').textContent=state?.kind==='ready'?'PDF · EPUB ready':state?.kind==='working'||state?.kind==='queued'?'PDF · Preparing EPUB':'PDF';
-  $('edition-note').textContent=state?.message??'Preparing a local EPUB. The PDF stays in your library.';
-  $('edition-switch').hidden=!ready;$('edition-switch').textContent=inEpub?'Read original PDF':'Read reflowable EPUB';
-  $('edition-download').hidden=!ready;$('edition-stop').hidden=!state||!['working','queued'].includes(state.kind);
-  $('edition-retry').hidden=state?.kind!=='error'&&state?.kind!=='stopped';
+  $('edition-note').textContent='EPUB ready.';
+  $('edition-switch').hidden=true;
+  $('edition-download').hidden=false;
+  $('edition-stop').hidden=true;
+  $('edition-retry').hidden=true;
 }
-// Existing PDF and companion entries retain their usual behavior.
-watchEdition((id,generated)=>{if(id!==originalId(current?.id??''))return;refreshEditionTools();
- if(generated&&current?.ext==='pdf'&&!appearance.open)flash('EPUB ready. Find both editions in Appearance.');
-});
-$('edition-stop').onclick=()=>{if(current)void stopEdition(originalId(current.id)).catch(()=>flash('Could not save conversion status.'));};
-$('edition-retry').onclick=()=>{if(current?.ext==='pdf')void ensureEdition(current,true).catch(()=>flash('Could not restart the conversion.'));};
-$('edition-switch').onclick=async()=>{
- if(!current)return;const id=originalId(current.id),original=books.find(b=>b.id===id),isPdf=!isEdition(current.id);
- const target=isPdf?await editionBook(id):original;if(!target||!original)return;
- appearance.open=false;highlightUI.close();
- if(await openStored(target)){await preferEdition(id,isPdf?'epub':'pdf');refreshEditionTools();}
-};
 $('edition-download').onclick=async()=>{
  if(!current)return;const id=originalId(current.id),[file,book]=await Promise.all([bookFile(editionId(id)),editionBook(id)]);
  if(!file||!book){flash('The EPUB is not saved on this device.');return;}
