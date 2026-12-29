@@ -1,3 +1,4 @@
+import {formatChapters,preserveChapterOffsets} from './chapter-layout.mjs';
 import {adjustWideApostrophes} from './epub-apostrophe-fallback.mjs';
 import {markLatinProse} from './epub-prose-spacing.mjs';
 import {pagePreviewReader,type PagePreview} from './epub-page-preview';
@@ -300,7 +301,7 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
     fixedPage=ev.detail.index;
     if(fixed) host.position({page:fixedPage+1,fraction:book.sections.length>1?fixedPage/(book.sections.length-1):1});
     const source=ev.detail.doc as Document,index=ev.detail.index as number;
-    if(!fixed){markLatinProse(source);void adjustWideApostrophes(source).catch(()=>{});}
+    if(!fixed){formatChapters(source);markLatinProse(source);void adjustWideApostrophes(source).catch(()=>{});}
     zoom.attach(source);
     if(epub)bindCodeKeyboardPan(source);
     const resolveMark:RangeResolver=cfi=>{
@@ -328,6 +329,7 @@ async function foliate(file:File,pos:Position,host:Host,epub=false):Promise<View
     }
   });
   const recolor=()=>{if(!fixed)view.renderer?.setStyles?.(ebookTheme(host.theme()));};
+  if(!fixed&&epub)preserveChapterOffsets(view);
   await view.open(book);
   if(epub&&!fixed)view.renderer?.setAttribute('data-luma-epub-turn','');
   recolor();

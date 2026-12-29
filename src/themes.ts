@@ -1,3 +1,4 @@
+import {chapterCSS} from './chapter-layout.mjs';
 import {appearanceFamily,type AppearancePreset} from './appearance-model';
 import {apostropheFallbackCSS} from './epub-apostrophe-fallback.mjs';
 import {proseWidthCSS} from './epub-prose-spacing.mjs';
@@ -38,5 +39,5 @@ export function ebookTheme(t:Theme) {
     :is(html, #_luma_theme_scope) body :where(article,section,main,aside,div,p,span,blockquote,figcaption,pre,code,li,dt,dd,td,th,b,i,em,strong,small,sup,sub,h1,h2,h3,h4,h5,h6) { color:${t.ink} !important; background-color:transparent !important; }
     :is(html, #_luma_theme_scope) body :is(a,a span,a em,a strong) {color:${t.link} !important; text-decoration-color:${t.link};}
     :where(p,li,span,a,blockquote)::selection { background:#416eaa; color:#fff; }
-  `+textStyle+proseWidthCSS+apostropheFallbackCSS+technicalTheme(t.scheme==='dark',t.page,t.ink,t.link);
+  `+textStyle+chapterCSS+proseWidthCSS+apostropheFallbackCSS+technicalTheme(t.scheme==='dark',t.page,t.ink,t.link);
 }
