@@ -3,7 +3,7 @@ import argparse,hashlib,zipfile
 from pathlib import Path
 EXPECTED={
  'assets/pdf_conversion/converter.html':'7c36430209e3fbd74c76f16a3f8ada2134b88a04f0fb6d0395c8d4af4911744b',
- 'assets/epub/reader.html':'e4cc3d4414187a581d148e1ed966d209e9651f8e300dbed2ca9a75851e0f2d06',
+ 'assets/epub/reader.html':'b4c1f11ad1320d8be2250d30d43c5569a1daf0ae0028e03e98d20e953755cd96',
 }
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('package',type=Path);parser.add_argument('--android',action='store_true');args=parser.parse_args()

@@ -29,6 +29,10 @@ function titleCase(words) {
     capital.test(words.at(-1)) && words.every(w => (capital.test(w) || small.test(w)) && !/[.!;,]$/.test(w));
 }
 function titleEnd(text) {
+  // OCR often merges a two-line question and its parenthetical subtitle
+  // with the opening sentence. Keep the entire subtitle before splitting.
+  const question = text.slice(0,240).match(/^\s*[^.!?()“"]{1,125}[?!](?:\s*\([^()]{1,100}\))?(?=\s+[“"‘']?[\p{Lu}\d]|$)/u);
+  if (question && capital.test(text.trimStart())) return question[0].length;
   const words = [...text.slice(0,240).matchAll(/\S+/gu)];
   if (!words.length) return 0;
   if (text.length <= 100 && titleCase(words.map(w=>w[0]))) return text.length;
@@ -68,7 +72,24 @@ function wrapStart(p, count, kind) {
   return true;
 }
 
+function freshPage(el) {
+  // Keep the PDF page anchor on the same screen as the chapter it names.
+  const prev=el.previousElementSibling;
+  const start=prev?.matches('[role="doc-pagebreak"]:empty') ? prev : el;
+  if (start.previousElementSibling || start.previousSibling?.textContent?.trim() ||
+      start.parentElement?.matches('section:not(:first-child),article:not(:first-child)'))
+    start.setAttribute('data-luma-chapter-start','');
+}
+
 export function formatChapters(doc) {
+  for (const h of doc.querySelectorAll('h1,h2,h3,[role="doc-chapter"]')) {
+    if (h.closest('nav,aside,li,table,blockquote')) continue;
+    const block=h.parentElement?.matches('div[id^="heading-"]') ? h.parentElement : h;
+    const prev=block.previousElementSibling;
+    if (prev?.matches('p.kicker') || (prev?.matches('p') &&
+        label.test(prev.textContent) && !prev.textContent.replace(label,'').trim())) continue;
+    if (h.matches('[role="doc-chapter"],h1.heading') || label.test(h.textContent)) freshPage(block);
+  }
   for (const p of doc.querySelectorAll('p:not([data-luma-opening])')) {
     const text=p.textContent, match=label.exec(text.slice(0,64));
     if (!match) continue;
@@ -82,13 +103,25 @@ export function formatChapters(doc) {
         if (end && end===next.textContent.length) next.setAttribute('data-luma-chapter','title');
         else if (end && wrapStart(next,end,'title')) next.setAttribute('data-luma-opening','');
       }
+      freshPage(p);
       p.setAttribute('data-luma-chapter','label');
       continue;
     }
     if (!/^\s/.test(rest) || !/^(CHAPTER|Chapter)\s/.test(match[0].trim())) continue;
     // Avoid interpreting references like "Chapter One explains ..." as titles.
     const end=titleEnd(rest);
-    if (!end || !wrapStart(p,n+end,'title')) continue;
+    if (!end) {
+      // A clear uppercase marker is enough to paginate, even when the
+      // remaining title cannot safely be separated from body text.
+      if (/^CHAPTER\s/.test(match[0].trim()) && capital.test(rest.trimStart()) &&
+          !/\.{3,}/.test(text) && wrapStart(p,n,'label')) {
+        freshPage(p);
+        p.setAttribute('data-luma-opening','');
+      }
+      continue;
+    }
+    if (!wrapStart(p,n+end,'title')) continue;
+    freshPage(p);
     const title=p.firstElementChild;
     if (wrapStart(title,n,'label')) p.prepend(title.firstElementChild);
     p.setAttribute('data-luma-opening','');
@@ -96,6 +129,8 @@ export function formatChapters(doc) {
 }
 
 export const chapterCSS = `
+body [data-luma-chapter-start]{break-before:column!important}
+body [role="doc-pagebreak"][data-luma-chapter-start]{display:block!important;height:0;break-after:avoid}
 body p[data-luma-opening]{text-indent:0!important;break-inside:auto}
 body [data-luma-chapter],body h1.heading,body h2.heading,body p.kicker{
   display:block!important;text-indent:0!important;font-weight:700!important;
