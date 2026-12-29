@@ -81,7 +81,7 @@ void main() {
       expect(frame(t).scaleX, 1);
       await t.pump(const Duration(milliseconds: 600));
       expect(frame(t).scaleX, 1);
-      await t.tap(find.text('Read original PDF'));
+      await t.tap(find.text('Return to library'));
       await t.pumpAndSettle();
       expect(count, 1);
       // Only the host can finish; the decorative widget cannot remove the state.
@@ -110,8 +110,8 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    await t.ensureVisible(find.text('Read original PDF'));
-    await t.tap(find.text('Read original PDF'));
+    await t.ensureVisible(find.text('Return to library'));
+    await t.tap(find.text('Return to library'));
     await t.pumpAndSettle();
     expect(count, 1);
   });

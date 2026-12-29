@@ -129,7 +129,10 @@ export function startStPageFlip(surface:HTMLElement,forward:boolean,old:Outgoing
       frame=requestAnimationFrame(startWhenReady);
     }catch{complete();}
   }
-  frame=requestAnimationFrame(prepareIncoming);
+  // The paginator has already committed this location. Start preparing
+  // before the next paint, after showTurn has installed its cancellation handle.
+  // The existing readiness loop still retries incomplete chapter loads.
+  queueMicrotask(()=>prepareIncoming(performance.now()));
   watchdog=window.setTimeout(complete,maxPrepareMs+stPaperTurnMs+160);
   return {root,dispose};
 }

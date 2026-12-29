@@ -35,6 +35,10 @@ for(const [filename,globalName,expected] of [
 const classic=await transform(embedded+workerModule,{loader:'js',format:'iife',target:'chrome110',minify:true,legalComments:'inline'});
 await fs.writeFile('src/native-worker-text.ts','export const pdfWorkerText='+JSON.stringify(classic.code)+';\nexport const packWorkerText='+JSON.stringify(packed.outputFiles[0].text+'\nself.postMessage({__lumaPackReady:true});')+';\n');
 let converter=await fs.readFile('src/pdf-to-epub.ts','utf8');
+// Apply native checkpoint and scan settings without editing pinned web sources.
+converter=replace(converter,"Math.ceil(first/30)*30","first<=10?10:Math.min(Math.ceil(first/30)*30,targetPage>=first?targetPage:total)");
+converter=replace(converter,"resume?:SavedSection){","resume?:SavedSection,targetPage=1){");
+converter=replace(converter,"total>700?1250:1600","total>700?1250:/Android/i.test(navigator.userAgent)?1440:1600");
 converter=replace(converter,"const [lib,{default:url}]=await whileConverting(signal,()=>Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]));","const lib=pdfjs,url=URL.createObjectURL(new Blob([pdfWorkerText],{type:'text/javascript'})),packUrl=URL.createObjectURL(new Blob([packWorkerText],{type:'text/javascript'}));");
 converter=replace(converter,"let worker:Worker|undefined, disposed=false,workerFailed=false;","let worker:Worker|undefined,pdfPort:Worker|undefined,disposed=false,workerFailed=false;");
 converter=replace(converter,"rng.abort();worker?.terminate();","rng.abort();worker?.terminate();pdfPort?.terminate();lib.GlobalWorkerOptions.workerPort=null;URL.revokeObjectURL(url);URL.revokeObjectURL(packUrl);");

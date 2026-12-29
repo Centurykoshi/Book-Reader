@@ -71,9 +71,13 @@ function warmKey(){
  return [token,p.cfi,p.page,p.fraction,visualKey,Math.round(r.width),Math.round(r.height)].join('|');
 }
 function scheduleWarm(){
- if(turnEffect||committed||draining||!usable()||!view){clearWarm();return;}
- const key=warmKey();if(warm?.key===key)return;clearWarm();
- warmTimer=setTimeout(()=>{warmTimer=0;if(key!==warmKey()||!usable()||!view||draining||turnEffect)return;
+ if(turnEffect||committed||draining||!ready||reduced()||document.hidden||!view){clearWarm();return;}
+ // Avoid forcing layout while appearance and pagination writes are pending.
+ // Measure the actual settled viewport when we capture, then check at use.
+ if(warm&&warm.key===warmKey())return;
+ clearWarm();
+ warmTimer=setTimeout(()=>{warmTimer=0;if(!usable()||!view||draining||committed||turnEffect)return;
+   const key=warmKey();
    const page=captureEpubOutgoing(content);if(page)warm={key,page};},65);
 }
 function takeWarm(){const old=warm;warm=null;clearTimeout(warmTimer);warmTimer=0;
@@ -233,10 +237,13 @@ function emit(type,payload={}){
 const bound=(v,lo,hi,f)=>typeof v==='number'&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):f;
 const rgba=v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<=0xffffffff?`#${(v&0xFFFFFF).toString(16).padStart(6,'0')}`:null;
 const markRenderer=createMarkRenderer(()=>view,()=>({paper:rgba(config.background),ink:rgba(config.foreground)}));
+let lastMetrics=null;
 function theme(raw){
   const beforeReduced=reduced(),beforeSound=config.pageTurnSound, beforePaper=config.paperTurnStyle==='paper-smooth';
   config=raw&&typeof raw==='object'?raw:{};
-  const key=JSON.stringify(['background','foreground','selection','fontFamily','derivedPdfDefault','autoWideRead','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
+  const metrics=JSON.stringify(['fontFamily','derivedPdfDefault','autoWideRead','fontSize','lineHeight','measure','contentWidth','margin','letterSpacing','wordSpacing','paragraphSpacing','alignment'].map(k=>config[k]??null));
+  const key=JSON.stringify([config.background,config.foreground,config.selection,metrics]);
+  const paletteOnly=themeAppliedView===view&&view!==null&&lastMetrics===metrics;
   const changed=visualKey!==key||themeAppliedView!==view;
   if(config.pageTurnSound===false&&beforeSound!==false)rustle.stop();
   if(reduced()){stopTurn();clearWarm();}
@@ -245,7 +252,7 @@ function theme(raw){
     preloadStPageFlip();scheduleWarm();
   }
   if(!changed)return true;
-  visualKey=key;themeAppliedView=view;positionIntent.clearGesture();stopTurn();clearWarm();
+  visualKey=key;lastMetrics=metrics;themeAppliedView=view;positionIntent.clearGesture();stopTurn();clearWarm();
   const background=rgba(config.background)||'#fffef9', foreground=rgba(config.foreground)||'#202927', selection=rgba(config.selection)||'#e5c97f';
   const fonts={'Georgia':'Georgia,serif','Serif':'serif','Literata':'Georgia,serif','Merriweather':'Georgia,serif','sans-serif':'sans-serif','Sans Serif':'sans-serif','Arial':'Arial,sans-serif','System':'system-ui,sans-serif','Monospace':'monospace','OpenDyslexic':'sans-serif'};
   const selectedFont=typeof config.fontFamily==='string'?config.fontFamily.trim():'';
@@ -262,19 +269,23 @@ function theme(raw){
   content.style.setProperty('--page',background);content.style.setProperty('--ink',foreground);
   if(!view)return true;
   if(!view.isFixedLayout){
-    if(typeof config.margin==='number')view.renderer?.setAttribute('margin',String(bound(config.margin,0,100,26))+'px');
-    else view.renderer?.removeAttribute('margin');
+    // Foliate renders on max-inline-size writes even when the value is unchanged.
+    const setLayout=(name,value)=>{
+      const r=view.renderer;
+      if(!r||r.getAttribute(name)===value)return;
+      if(value===null)r.removeAttribute(name);else r.setAttribute(name,value);
+    };
+    setLayout('margin',typeof config.margin==='number'?String(bound(config.margin,0,100,26))+'px':null);
     const width=typeof config.measure==='number'?String(bound(config.measure,25,120,68))+'ch':String(bound(config.contentWidth,260,1600,760))+'px';
     // Native host opts in only for the default-width Windows derived
     // edition; preserve the web reader's Foliate default width.
-    if(config.autoWideRead===true)view.renderer?.removeAttribute('max-inline-size');
-    else view.renderer?.setAttribute('max-inline-size',width);
+    setLayout('max-inline-size',config.autoWideRead===true?null:width);
     const extras=[font?'font-family:'+font+'!important;':'',align?'text-align:'+align+'!important;':'',letter!==null?'letter-spacing:'+letter+spacing+'!important;':'',word!==null?'word-spacing:'+word+spacing+'!important;':''].join('');
-    view.renderer?.setStyles?.(`html,body{background:${background}!important;color:${foreground}!important}
+    view.renderer?.setStyles?.(`html,body{background:var(--luma-native-paper,${background})!important;color:var(--luma-native-ink,${foreground})!important}
       body{font-size:${size}px!important;line-height:${line}!important;${extras}}
-      ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:${selection}!important} img,svg{max-width:100%;height:auto}`);
+      ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:var(--luma-native-selection,${selection})!important} img,svg{max-width:100%;height:auto}`,paletteOnly?{paper:background,ink:foreground,selection}:null);
   }
-  markRenderer.refresh();scheduleWarm();return true;
+  markRenderer.restyle();scheduleWarm();return true;
 }
 function close(){
   clearTimeout(hybridProbeTimer);lastHybridProbe='';hostedHybridProbe=false;
@@ -754,9 +765,17 @@ window.lumaEpub=Object.freeze({
   append(payload){
     if(!started||opening||ready||typeof payload!=='string'||payload.length>512*1024)return false;
     try{
-      const encoded=atob(payload), b=new Uint8Array(encoded.length);
+      // Avoid an intermediate binary string and a JS loop over every byte
+      // on recent WebView runtimes. Older platforms retain the original path.
+      let b;
+      if(typeof Uint8Array.fromBase64==='function'){
+        b=Uint8Array.fromBase64(payload);
+      }else{
+        const encoded=atob(payload);
+        b=new Uint8Array(encoded.length);
+        for(let i=0;i<b.length;i++)b[i]=encoded.charCodeAt(i);
+      }
       if(bytes+b.length>expected||!b.length)return false;
-      for(let i=0;i<b.length;i++)b[i]=encoded.charCodeAt(i);
       chunks.push(b);bytes+=b.length;return true;
     }catch{return false;}
   },

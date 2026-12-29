@@ -1,34 +1,21 @@
-// Controller-only synthetic proof, not a physical PDF/EPUB gesture test.
-// Actual local PDF bytes and marks are used; navigation is injected solely to
-// assert the exact edition target and that the view does not change defaults.
-import 'dart:async';
+// Legacy PDF notes remain stored without switching out of the reading copy.
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:luma_book_reader_native/core/application_controller.dart';
-import 'package:luma_book_reader_native/core/reader_session.dart';
 import 'package:luma_book_reader_native/marks/local_marks.dart';
 import 'package:luma_book_reader_native/platform/native_auth.dart';
 import 'package:luma_book_reader_native/reader/converted_pdf_surface.dart';
 import 'package:luma_book_reader_native/ui/luma_ui_contract.dart';
 import 'native_account_sync_test.dart' show TestVault, OwnerServer, until;
 
-class _Navigation implements ReaderNavigation {
-  @override
-  Future<void> previous() async {}
-  @override
-  Future<void> next() async {}
-  @override
-  Future<void> seek(double fraction) async {}
-}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final owner in [false, true]) {
     test(
-      'annotation edition switch preserves ${owner ? 'owner' : 'guest'} PDF default and future book',
+      'legacy PDF note retains ${owner ? 'owner' : 'guest'} reading mode across books',
       () async {
         final root = await Directory.systemTemp.createTemp(
           'luma-annotation-edition-switch-',
@@ -90,25 +77,10 @@ void main() {
             controller.account.scope,
             target,
           );
-          await until(() => !identical(controller.session, source));
-          final opened = controller.session!;
-          expect(opened.book.id, first.id);
-          expect(opened.marks!.variant, 'pdf');
-          await until(() => opened.marks!.ready);
-          bool revealed = false;
-          opened.marks!.reveal = (saved) async {
-            expect(saved.variant, 'pdf');
-            expect(saved.anchor['kind'], 'pdf');
-            expect(saved.anchor['page'], 1);
-            expect(saved.anchor.containsKey('cfi'), false);
-            revealed = true;
-            return true;
-          };
-          opened.attach(_Navigation());
-          expect(await pending, isTrue);
-          expect(revealed, isTrue);
-          expect(controller.pdfMode, LumaPdfMode.automatic);
-          expect(controller.snapshot().pdfMode, LumaPdfMode.original);
+          expect(await pending, isFalse);
+          expect(controller.session, same(source));
+          expect(source.marks!.bookRows.any((m) => m.target.matches(target)), isTrue);
+          expect(controller.snapshot().pdfMode, LumaPdfMode.automatic);
           expect(
             owner
                 ? controller.account.appearance!.mode
@@ -119,24 +91,6 @@ void main() {
             server.sent.where((v) => v.contains(':appearance:')).toList(),
             sentBefore,
           );
-          // Explicit manual choice of the prior default works even while a
-          // temporary Original reader is active.
-          controller.setPdfMode(LumaPdfMode.automatic);
-          expect(controller.activeVariant, nativePdfEpubVariant);
-          expect(controller.snapshot().pdfMode, LumaPdfMode.automatic);
-          final again = controller.session!;
-          await until(() => again.marks?.ready == true);
-          final next = controller.openMarkEdition(
-            again,
-            controller.account.scope,
-            target,
-          );
-          await until(() => !identical(controller.session, again));
-          final temporary = controller.session!;
-          await until(() => temporary.marks!.ready);
-          temporary.marks!.reveal = (_) async => true;
-          temporary.attach(_Navigation());
-          expect(await next, isTrue);
           await controller.openBook(rowId(second.id));
           expect(controller.book?.id, second.id);
           expect(controller.activeVariant, nativePdfEpubVariant);

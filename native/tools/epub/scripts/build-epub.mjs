@@ -15,6 +15,22 @@ if(flipVersion!=='2.0.7')throw Error('Unexpected StPageFlip version');
 const securityChanges=[];
 const output=await build({entryPoints:[resolve(here,'reader-entry.mjs')],bundle:true,write:false,format:'iife',minify:true,target:'chrome110',nodePaths:[src],loader:{'.mp3':'binary'},
   plugins:[{name:'native-epub-only',setup(b){
+    // Each Classic turn owns a short-lived PageFlip. Upstream 2.0.7 keeps
+    // rendering detached pages forever and skips resize cleanup in non-mouse
+    // mode. Patch only our private bundle and fail closed on source drift.
+    b.onLoad({filter:/page-flip\.module\.js$/},async a=>{
+      let code=await readFile(a.path,'utf8');
+      function patch(before,after){
+        if(code.split(before).length!==2)throw Error('Unexpected PageFlip lifecycle');
+        code=code.replace(before,after);
+      }
+      patch('const t=e=>{this.render(e),requestAnimationFrame(t)};requestAnimationFrame(t)',
+        'const tick=time=>{if(this.lumaStopped)return;this.render(time);if(!this.lumaStopped)this.lumaFrame=requestAnimationFrame(tick)};this.lumaFrame=requestAnimationFrame(tick)');
+      patch('destroy(){this.ui.destroy(),this.block.remove()}',
+        'destroy(){if(this.render){this.render.lumaStopped=true;cancelAnimationFrame(this.render.lumaFrame)}this.ui.destroy();this.block.remove()}');
+      patch('this.app.getSettings().useMouseEvents&&this.removeHandlers()','this.removeHandlers()');
+      return {contents:code,loader:'js'};
+    });
     // Do not include unused PDF/MOBI/CBZ/FB2 engines in first native EPUB milestone.
     b.onResolve({filter:/^\.\/(pdf|mobi|fb2|comic-book)\.js$/},a=>{
       if(a.importer===resolve(foliate,'view.js'))return {path:a.path,namespace:'disabled-format'};});
@@ -39,6 +55,27 @@ const output=await build({entryPoints:[resolve(here,'reader-entry.mjs')],bundle:
         modified=modified.replace(from,to);
       };
       if(a.path.endsWith('/paginator.js')){
+        // A palette-only change keeps the same font metrics. Preserve the
+        // normal font-ready expansion for chapter load and typography edits.
+        once("    setStyles(styles) {","    setStyles(styles, palette = null) {");
+        once("        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())",
+          "        if (!palette) this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())");
+        // Use inline color variables for a live palette swap so snapshots
+        // serialize the actual colors. New chapters get the latest CSS fallbacks.
+        once("        if (Array.isArray(styles)) {", `        const rootStyle = this.#view.document.documentElement.style
+        for (const name of ['paper','ink','selection']) {
+            const prop = '--luma-native-' + name
+            if (palette) rootStyle.setProperty(prop, palette[name], 'important')
+            else rootStyle.removeProperty(prop)
+        }
+        if (palette && $style.textContent) {
+            // Keep live text ranges intact on color-only updates.
+        } else if (Array.isArray(styles)) {`);
+        // Luma serializes navigation itself. In a paginated chapter the
+        // synchronous scroll has already emitted relocate before this wait.
+        // Keep the upstream settling period across chapters and in scroll mode.
+        once("if (shouldGo || !this.hasAttribute('animated')) await wait(100)",
+          "if (shouldGo || (!this.hasAttribute('animated') && (this.scrolled || !this.hasAttribute('data-luma-epub-turn')))) await wait(100)");
         once("return new Promise(resolve => {\n            this.#iframe.addEventListener('load', () => {\n                const doc = this.document", "return loadTrustedChapterFrame(this.#iframe, src, doc => {");
         once("                resolve()\n            }, { once: true })\n            this.#iframe.src = src\n        })", "        })");
       }else{

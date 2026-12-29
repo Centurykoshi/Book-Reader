@@ -72,7 +72,7 @@ class PdfV6Output {
     final total = _int(raw['total'], 1, _maxPages),
         ready = _int(raw['ready'], 1, total);
     if (kind == 'checkpoint'
-        ? ready % 30 != 0 || ready >= total
+        ? ready < 10 || ready >= total
         : ready != total)
       _bad();
     return PdfV6Output(
@@ -96,11 +96,11 @@ class PdfV6Output {
       total == x.total &&
       bytes == x.bytes &&
       stats.same(x.stats);
-  bool follows(PdfV6Output? x) => x == null
-      ? (kind == 'final' ? ready <= 30 : ready == 30)
+  bool follows(PdfV6Output? x, {int targetPage=1}) => x == null
+      ? (kind == 'final' ? ready <= 30 : ready == 10 || ready == 30)
       : x.kind == 'checkpoint' &&
             total == x.total &&
-            ready == min(total, x.ready + 30) &&
+            ready == min(total, min((x.ready ~/ 30 + 1) * 30, targetPage > x.ready ? targetPage : total)) &&
             stats.follows(x.stats) &&
             stats.recognized -
                     x.stats.recognized +
@@ -691,7 +691,58 @@ Future<bool> hasValidatedPdfV6Edition({
 /// and receipt. The generation directories themselves form the commit index;
 /// no Windows replace-existing-pointer behavior or old-file deletion required.
 class PdfV6ReceiptStore {
+  int targetPage = 1;
   static final _active = <String>{};
+  // Remove generated content for this owner only. Keep the exact position
+  // sidecar, which contains no book bytes and is verified on reimport.
+  static Future<void> forgetCopies(
+    Directory root,
+    String ownerScope,
+    String id,
+  ) async {
+    for (final edition in PdfProgressiveEdition.values) {
+      final cache = pdfV6CacheDirectory(
+        root: root,
+        ownerScope: ownerScope,
+        rawId: id,
+        edition: edition,
+      );
+      if (await FileSystemEntity.type(cache.parent.path, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          await FileSystemEntity.type(cache.path, followLinks: false) !=
+              FileSystemEntityType.directory)
+        continue;
+      final key = cache.absolute.path;
+      for (var n = 0; n < 40 && _active.contains(key); n++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      if (!_active.add(key)) throw StateError('Reading copy still open');
+      RandomAccessFile? lock;
+      try {
+        final file = File(p.join(cache.path, 'conversion.lock'));
+        final kind = await FileSystemEntity.type(file.path, followLinks: false);
+        if (kind != FileSystemEntityType.notFound &&
+            kind != FileSystemEntityType.file)
+          _bad();
+        lock = await file.open(mode: FileMode.append);
+        await lock.lock(FileLock.exclusive);
+        await for (final entry in cache.list(followLinks: false)) {
+          final name = p.basename(entry.path);
+          if (entry is Directory &&
+              (_generation.hasMatch(name) || name.startsWith('.stage-'))) {
+            await entry.delete(recursive: true);
+          }
+        }
+      } finally {
+        try {
+          await lock?.close();
+        } finally {
+          _active.remove(key);
+        }
+      }
+    }
+  }
+
   final Directory cache;
   final PdfProgressiveEdition edition;
   final File source;
@@ -937,7 +988,7 @@ class PdfV6ReceiptStore {
       return false;
     try {
       final output = PdfV6Output.fromJson(data);
-      if (!output.follows(_latest?.output)) return false;
+      if (!output.follows(_latest?.output,targetPage:targetPage)) return false;
       _stage = await cache.createTemp('.stage-');
       _writer = await File(p.join(_stage!.path, 'book.epub'))
           .open(mode: FileMode.write);

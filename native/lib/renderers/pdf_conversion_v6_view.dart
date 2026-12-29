@@ -171,6 +171,7 @@ bool validV6Completion(Object? value, PdfV6Receipt? receipt, int resumed) {
 class NativePdfV6ConversionView extends StatefulWidget {
   final PdfV6ReceiptStore store;
   final String displayName;
+  final int targetPage;
   final bool Function() isCurrentOwner;
   final void Function(int page, int total, String phase) onProgress;
   final void Function(PdfV6Receipt receipt) onCheckpoint, onComplete;
@@ -179,6 +180,7 @@ class NativePdfV6ConversionView extends StatefulWidget {
     super.key,
     required this.store,
     required this.displayName,
+    this.targetPage = 1,
     required this.isCurrentOwner,
     required this.onProgress,
     required this.onCheckpoint,
@@ -462,7 +464,9 @@ class _NativePdfV6ConversionViewState extends State<NativePdfV6ConversionView> {
         return;
       }
       final name = widget.displayName.split(RegExp(r'[/\\]')).last;
+      widget.store.targetPage = widget.targetPage;
       final input = jsonEncode({
+        'targetPage': widget.targetPage,
         if (widget.store.edition.requiresRevisionEnvelope) 'revision': widget.store.edition.revision,
         'id': widget.store.webId,
         'name': name.length > 500 ? name.substring(0, 500) : name,

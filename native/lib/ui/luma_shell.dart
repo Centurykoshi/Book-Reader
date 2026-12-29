@@ -390,7 +390,12 @@ class _LumaShellState extends State<LumaShell> {
         () => _sameAccount(before),
         AlertDialog(
           title: const Text('Remove book?'),
-          content: Text('Remove “${book.title}” from this library?'),
+          scrollable: true,
+          content: Text(
+            'Remove “${book.title}” from this device’s library? '
+            'Luma will delete its local copy and remember your page and progress if you add the same file again. '
+            'Your original file and notes stay safe.',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -900,8 +905,16 @@ class _LumaShellState extends State<LumaShell> {
                   padding: EdgeInsets.zero,
                   color: p.shell,
                   constraints: const BoxConstraints(minWidth: 100),
-                  onSelected: (_) => _delete(b, s),
+                  onSelected: (action) {
+                    if (action == 'export') {
+                      widget.actions.exportReadingCopy?.call(b.id);
+                    } else if (action == 'remove') {
+                      _delete(b,s);
+                    }
+                  },
                   itemBuilder: (_) => [
+                    if (widget.actions.exportReadingCopy != null && b.format.toLowerCase() == 'pdf')
+                      PopupMenuItem(value:'export', child:Text('Save PDF with reading page',style:TextStyle(color:p.shellInk))),
                     PopupMenuItem(
                       value: 'remove',
                       child: Text(

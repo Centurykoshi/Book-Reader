@@ -2,15 +2,15 @@
   "schema": 1,
   "revision": "english-scan-v6",
   "sourceRef": "b42e5202fe7bad0c4623280a54d3b7c5933307fa",
-  "rawBytes": 13423377,
+  "rawBytes": 13423644,
   "assets": {
     "NOTICE.txt": {
       "bytes": 1078,
       "sha256": "58c44605403cd9eac6af1784435723f56186127a9d51c830c409e137a2058840"
     },
     "converter-v6.html": {
-      "bytes": 2384682,
-      "sha256": "60d54d1914ea6624a37a28ef64021b148c04fe8aa7cbf99dd3b5a94fd1f50cb9"
+      "bytes": 2384949,
+      "sha256": "cb4f9d987733544d6142813d72609f0b500fc87791825d946c4795c486ebc132"
     },
     "licenses/bmp-js-LICENSE.txt": {
       "bytes": 1077,

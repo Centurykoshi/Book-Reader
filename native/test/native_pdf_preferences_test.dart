@@ -7,7 +7,7 @@ import 'package:luma_book_reader_native/ui/luma_ui_contract.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Reading / Original and custom typography persist independently across relaunch', () async {
+  test('legacy Original preference migrates while preserving custom typography', () async {
     final root = await Directory.systemTemp.createTemp('luma-formatting-');
     NativeReaderController? first, second, third;
     try {
@@ -36,14 +36,15 @@ void main() {
       final actual = await first.preferences.read();
       expect(
         actual['pdfMode'],
-        'original',
-        reason: 'changing typography must not force mode',
+        'automatic',
+        reason: 'legacy mode requests cannot enable the PDF viewer',
       );
+      await first.preferences.write({...actual, 'pdfMode': 'original'});
       first.dispose();
       first = null;
       second = NativeReaderController(root, enableAccount: false);
       await second.initialize();
-      expect(second.pdfMode, LumaPdfMode.original);
+      expect(second.pdfMode, LumaPdfMode.automatic);
       final a = second.appearance;
       expect(a.fontFamily, 'Georgia');
       expect(a.fontSize, 22);

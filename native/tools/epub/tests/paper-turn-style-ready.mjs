@@ -54,10 +54,15 @@ async function open(style,viewport,generated=false){
  return {context,page,run,wait,events,config,errors,external};
 }
 async function turn(x,direction,engine){
+ const sentAt=Date.now();
  const first=x.events.length,previous=current(x),id=++requestId;
  assert.equal(await x.run('command',direction,null,id),true);
  assert.equal((await x.wait(e=>e.type==='commandResult'&&e.requestId===id,'real direction result',first)).ok,true);
  const start=await x.wait(e=>e.type==='fixturePaperTurnStart'&&e.engine===engine,'real visible paper activation',first);
+ checks.activationMs.push({engine,direction,ms:start.startedAtMs-sentAt});
+ if(engine==='luma-lite-paper'){
+   assert.equal(await x.page.locator('.luma-lite-stage iframe[data-luma-snapshot]').count(),2);
+ }
  const end=await x.wait(e=>e.type==='fixturePaperTurnEnd'&&e.engine===engine,'real completed paper motion',first);
  assert.equal(end.completedAnimation,true);
  assert(end.movingFrames>=2&&end.elapsedMs>=650&&end.elapsedMs<=1800);
@@ -66,6 +71,18 @@ async function turn(x,direction,engine){
  await x.wait(e=>e.type==='fixturePaperPaint'&&e.cfi===after.cfi,'actual visible destination CFI',first);
  assert.equal(x.events.slice(first).filter(e=>e.type==='fixtureTurnSound').length,1);
  await noActive(x);await x.page.waitForTimeout(250);
+ // The fixture has no continuous animation. Count requests during ten idle
+ // frames using the original scheduler for the observer itself.
+ const idleRequests=await x.page.evaluate(async()=>{
+   const raf=window.requestAnimationFrame;
+   let count=0;
+   window.requestAnimationFrame=fn=>{count++;return raf.call(window,fn);};
+   try{
+     for(let i=0;i<10;i++)await new Promise(resolve=>raf.call(window,resolve));
+   }finally{window.requestAnimationFrame=raf;}
+   return count;
+ });
+ assert.equal(idleRequests,0,'detached page turn is still requesting frames');
  assert.equal(await x.page.locator('.st-page-turn-stage').count(),0);
  assert((await x.page.locator('iframe[data-luma-snapshot]').count())<=1);
  assert.deepEqual(x.errors,[]);assert.deepEqual(x.external,[]);
@@ -77,7 +94,7 @@ async function theme(x,changes){
  await x.page.waitForTimeout(350);
  assert.equal(current(x).cfi,before,'effect-only setting must not move the reading position');
 }
-const checks={};
+const checks={activationMs:[]};
 try{
  const direct=await open(null,{width:1028,height:490});
  try{
@@ -156,6 +173,81 @@ try{
   checks.closeNoLeak=true;
   assert.deepEqual(derived.errors,[]);assert.deepEqual(derived.external,[]);
  }finally{await derived.context.close();}
+ // Exercise the real chapter boundary with serialized turns. The first
+ // spread after a section load must reverse to the same previous CFI.
+ const book=await open(null,{width:1028,height:490});
+ try{
+  await theme(book,{reduceMotion:true});
+  async function move(direction){
+   const id=++requestId,first=book.events.length;
+   assert.equal(await book.run('command',direction,null,id),true);
+   assert.equal((await book.wait(e=>e.type==='commandResult'&&e.requestId===id,'section navigation',first)).ok,true);
+   return current(book).cfi;
+  }
+  const section=cfi=>cfi.split('!')[0];
+  const initial=section(current(book).cfi);
+  for(let n=1;n<=60;n++){
+   const before=current(book).cfi,after=await move('next');
+   assert.notEqual(after,before);
+   if(section(after)===initial)continue;
+   assert.equal(await move('prev'),before);
+   assert.equal(await move('next'),after);
+   checks.sectionRoundTrip=n;
+   break;
+  }
+  assert(checks.sectionRoundTrip);
+  assert.deepEqual(book.errors,[]);assert.deepEqual(book.external,[]);
+ }finally{await book.context.close();}
+ // Stress real ranges and verify live colors after each change. Timings
+ // cover synchronous theme handler work only, excluding paint and frame waits.
+ const x=await open(null,{width:1028,height:490});
+ try{
+ checks.palette=await x.page.evaluate(async config=>{
+ const app=window.lumaEpub,view=document.querySelector('foliate-view'),{doc,index}=view.renderer.getContents()[0];
+ const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT),rows=[];
+ for(let t=walker.nextNode();t&&rows.length<3000;t=walker.nextNode()){
+  for(let i=0;i+5<=t.length&&rows.length<3000;i+=3){
+   const r=doc.createRange();r.setStart(t,i);r.setEnd(t,i+5);
+   rows.push({anchor:{kind:'epub',cfi:view.getCFI(index,r)},highlight:true,highlightColor:'#ffee00',hasNote:rows.length%4===0});
+  }
+ }
+ let calls=0;
+ const resolve=view.resolveCFI.bind(view);view.resolveCFI=cfi=>{calls++;return resolve(cfi)};
+ function set(rev,list){
+  if(!app.marksBegin(rev,list.length))throw Error('begin');
+  for(let i=0;i<list.length;i+=32)if(!app.marksAppend(rev,i,list.slice(i,i+32)))throw Error('append');
+  if(!app.marksCommit(rev))throw Error('commit');
+ }
+ const start=performance.now();set(1,rows);const commit=performance.now()-start;
+ const reg=doc.defaultView.CSS.highlights,key='luma-reader-highlight-ffee00';
+ const count=()=>reg.get(key)?.size;
+ if(count()!==rows.length)throw Error('bad count '+count()+' '+rows.length);
+ const css=()=>[...doc.head.querySelectorAll('style')].flatMap(el=>Array.from(el.sheet?.cssRules??[],rule=>rule.cssText)).find(rule=>rule.includes(key));
+ const original=css(),times=[];calls=0;
+ for(let i=0;i<12;i++){
+   await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   const t=performance.now();
+   app.theme({...config,background:i%2?0xffffffff:0xff666666,foreground:i%2?0xff666666:0xffffffff});
+   times.push(performance.now()-t);
+   const actual=doc.defaultView.getComputedStyle(doc.body);
+   if(actual.backgroundColor!==(i%2?'rgb(255, 255, 255)':'rgb(102, 102, 102)'))throw Error('stale paper '+actual.backgroundColor);
+   if(actual.color!==(i%2?'rgb(102, 102, 102)':'rgb(255, 255, 255)'))throw Error('stale ink '+actual.color);
+   if(count()!==rows.length||!reg.get('luma-reader-note')?.size)throw Error('lost annotations');
+   if(!i&&css()===original)throw Error('paint unchanged');
+ }
+ const refreshCalls=calls;
+ app.theme({...config,fontSize:21,background:0xff112233,foreground:0xffeeeeee});
+ await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+ const styled=doc.defaultView.getComputedStyle(doc.body);
+ if(styled.fontSize!=='21px'||styled.backgroundColor!=='rgb(17, 34, 51)'||count()!==rows.length)throw Error('typography refresh failed');
+ set(2,rows.slice(0,3));if(count()!==3)throw Error('update');
+ set(3,[]);if(count()||reg.has('luma-reader-note'))throw Error('clear');
+ return {n:rows.length,commit,refreshCalls,times};
+ },x.config);
+ assert(checks.palette.n>1000);
+ assert.equal(checks.palette.refreshCalls,0);
+ assert.deepEqual(x.errors,[]);
+ }finally{await x.context.close();}
  const portrait=await open('paper-smooth',{width:393,height:700},true);
  try{
   await turn(portrait,'next','stpageflip');checks.portraitClassicFallback=true;

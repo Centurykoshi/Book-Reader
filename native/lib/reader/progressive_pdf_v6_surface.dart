@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -775,6 +776,7 @@ class _NativeProgressivePdfV6SurfaceState
   }
 
   ReaderPosition? _resumeCandidate(PdfV6Receipt r) {
+
     final saved = _visible ?? _saved;
     if (_visible == null &&
         saved != null &&
@@ -951,6 +953,7 @@ class _NativeProgressivePdfV6SurfaceState
 
   void _progress(int page, int total, String phase) {
     if (!_active || _paused || !_converting) return;
+    if (page > 1 && page < total && page % 5 != 0) return;
     final label = switch (phase) {
       'Recognizing' => 'Recognizing text offline',
       'Preserving' => 'Preserving original pages',
@@ -1061,7 +1064,7 @@ class _NativeProgressivePdfV6SurfaceState
                 (display == null && latest != null))
               TextButton(
                 onPressed: _original,
-                child: const Text('Read original PDF'),
+                child: const Text('Return to library'),
               ),
           ],
         ),
@@ -1103,6 +1106,9 @@ class _NativeProgressivePdfV6SurfaceState
                     key: ObjectKey(store),
                     store: store,
                     displayName: widget.book.name,
+                    targetPage: (_saved?.page == widget.remoteSupersedesLocalPage
+                        ? widget.book.position?.page ?? _saved?.page
+                        : _saved?.page ?? widget.book.position?.page) ?? 1,
                     isCurrentOwner: () => _active,
                     onProgress: _progress,
                     onCheckpoint: _accept,

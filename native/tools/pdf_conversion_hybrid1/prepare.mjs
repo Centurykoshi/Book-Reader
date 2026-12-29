@@ -10,7 +10,7 @@ const here=path.dirname(fileURLToPath(import.meta.url)),parent=path.resolve(here
  target=path.resolve(here,'../../assets/pdf_conversion_hybrid1'),revision='english-scan-v6-hybrid1';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const git=b=>createHash('sha1').update(Buffer.concat([Buffer.from('blob '+Buffer.byteLength(b)+'\0'),Buffer.from(b)])).digest('hex');
-const pins={'build.mjs':'5eb9d8d005571792b87dcb1b0d73bc531ea15488','src/offline-ocr.ts':'c2cb5d59141f0d844837366b73bc2713ef6c50f8','web-source-manifest.json':'5a56038dcde0a5930fa8541ff4be7b1317ab3722','package-lock.json':'08441b7142dad3c163210983c2ce464ecc164479','expected-assets.json':'afef93370068ec793299b1aea3113e9d60586a61'};
+const pins={'build.mjs':'90231b31143c9ef8b624443a6fd4212103658909','src/offline-ocr.ts':'c2cb5d59141f0d844837366b73bc2713ef6c50f8','web-source-manifest.json':'5a56038dcde0a5930fa8541ff4be7b1317ab3722','package-lock.json':'08441b7142dad3c163210983c2ce464ecc164479','expected-assets.json':'087e7a50527e17021fd2f891782d11cc8fc36fe0'};
 for(const [name,pin] of Object.entries(pins))if(git(await fs.readFile(path.join(parent,name)))!==pin)throw Error('Parent V6 source drift '+name);
 const parentManifest=JSON.parse(await fs.readFile(path.join(parent,'web-source-manifest.json'),'utf8'));
 const assets=JSON.parse(await fs.readFile(path.join(parent,'expected-assets.json'),'utf8'));
@@ -19,6 +19,7 @@ const changes=['pdf-inline-art.ts','pdf-to-epub.ts','epub-pack.worker.ts','epub-
 const stage=await fs.mkdtemp(path.join(os.tmpdir(),'luma-hybrid1-build-'));
 try{
  await fs.mkdir(path.join(stage,'src'));
+ await fs.writeFile(path.join(stage,'package.json'),JSON.stringify({type:'module'}));
  for(const f of parentManifest.files){
   if(!/^src\/[A-Za-z0-9._-]+$/.test(f.path))throw Error('Unexpected parent source path');
   const b=await fs.readFile(path.join(parent,f.path));if(git(b)!==f.sha)throw Error('Parent source drift '+f.path);

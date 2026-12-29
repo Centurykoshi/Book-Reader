@@ -59,7 +59,7 @@ class LumaConversionLoading extends StatelessWidget {
               TextButton(
                 onPressed: onCancel,
                 style: TextButton.styleFrom(foregroundColor: ink),
-                child: const Text('Read original PDF'),
+                child: const Text('Return to library'),
               ),
             ],
           ),

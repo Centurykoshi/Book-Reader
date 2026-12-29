@@ -10,7 +10,7 @@ import 'platform/native_window_chrome.dart';
 import 'marks/mark_controls.dart';
 import 'core/book.dart';
 import 'core/vocabulary.dart';
-import 'renderers/pdf_surface.dart';
+
 import 'renderers/pdf_conversion_view.dart';
 import 'reader/converted_pdf_surface.dart';
 import 'reader/progressive_pdf_v6_surface.dart';
@@ -156,6 +156,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             importBook: c.importBook,
             openBook: c.openBook,
             deleteBook: c.deleteBook,
+            exportReadingCopy: Platform.isWindows ? c.exportReadingCopy : null,
             previous: () => unawaited(c.previous()),
             next: () => unawaited(c.next()),
             seek: (f) => unawaited(c.seek(f)),
@@ -165,7 +166,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
             openPreviousReadingCopy: c.openPreviousReadingCopy,
             setAppearance: c.setAppearance,
             setHighlight: c.setHighlight,
-            setPdfMode: c.setPdfMode,
+
             setPaperTurnStyle: Platform.isWindows ? c.setPaperTurnStyle : null,
             retry: c.initialize,
             signIn: !c.enableAccount ? null : () => unawaited(c.account.signIn()),
@@ -245,16 +246,7 @@ class _LumaNativeAppState extends State<LumaNativeApp>
               );
             }
             if (variant == 'pdf') {
-              return KeyedSubtree(
-                key: ObjectKey(session),
-                child: withMarks(
-                  NativePdfSurface(
-                    book: book,
-                    appearance: c.appearance,
-                    session: session,
-                  ),
-                ),
-              );
+              return const Center(child:Text('Open a converted EPUB to continue.'));
             }
             final edition = enabledPdfProgressiveEdition(variant);
             if (edition != null) {

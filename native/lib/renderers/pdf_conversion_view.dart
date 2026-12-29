@@ -371,7 +371,7 @@ class _NativePdfConversionViewState extends State<NativePdfConversionView> {
         progress: _progress,
         onCancel: _finished
             ? null
-            : () => _fallback('Conversion cancelled. Reading original PDF.'),
+            : () => _fallback('Conversion paused.'),
       ),
     ],
   );

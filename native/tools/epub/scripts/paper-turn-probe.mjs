@@ -14,9 +14,9 @@ export function createPaperTurnProbe(emit){
     emit('fixturePaperTurnStart',{engine,startedAtMs:Date.now()});
     function tick(now){
       if(active!==job||!root.isConnected||!stage.isConnected)return;
-      const sheet=stage.querySelector('.luma-lite-sheet'),flap=stage.querySelector('.luma-lite-outer');
-      const signature=sheet&&flap
-        ?getComputedStyle(sheet).transform+'|'+getComputedStyle(flap).transform
+      const sheet=stage.querySelector('.luma-lite-sheet');
+      const signature=sheet
+        ?getComputedStyle(sheet).transform
         :[...stage.querySelectorAll('.st-page-turn-leaf:not(.--simple)')]
           .map(el=>getComputedStyle(el).transform+'|'+getComputedStyle(el).clipPath).join(';');
       if(signature&&signature!==job.last&&job.times.length<240){

@@ -9,13 +9,13 @@
     {
       "file": "paginator.js",
       "sourceSHA256": "51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea",
-      "modifiedSHA256": "5f72555bea5edabf7dd07ae1d07b06b05397627661031f4543ed996862c3e70b"
+      "modifiedSHA256": "cd35d8d1e9bd88c898b326e83af61c2880420ef63a1afcb752936ac69d1cf369"
     }
   ],
   "dompurify": "3.5.1",
   "esbuild": "0.28.2",
   "pageFlip": "2.0.7",
   "rustleSHA256": "3282e0eac4157e04279ab8a65d1da43724203ebe8e9256e0620cadcdd90fd61a",
-  "assetBytes": 266865,
-  "htmlSHA256": "60cecaf4a70af7bb93d3750a4cf6325fc0b5e1bb19221d8fbac7fbad2a300201"
+  "assetBytes": 267176,
+  "htmlSHA256": "f36aa6e4dc1abdaf199ba15f7ea94ffd8d8c8d55c5c2021737d78cd0e9a94fb9"
 }

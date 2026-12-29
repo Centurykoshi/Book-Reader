@@ -58,22 +58,6 @@ class _EpubNavigation implements ReaderPagePreviewNavigation {
   }
 }
 
-class _OriginalNavigation implements ReaderNavigation {
-  int previousCalls = 0, nextCalls = 0;
-  @override
-  Future<void> previous() async {
-    previousCalls++;
-  }
-
-  @override
-  Future<void> next() async {
-    nextCalls++;
-  }
-
-  @override
-  Future<void> seek(double fraction) async {}
-}
-
 NativeBook _book() => NativeBook(
   id: 'synthetic-navigation',
   name: 'fixture.epub',
@@ -320,8 +304,11 @@ void main() {
         expect(c.repository.books.single.position?.page, 2);
         expect(c.repository.books.single.position?.cfi, isNull);
       }
+      final preparing = c.snapshot().preparingReadingCopy;
       c.setPdfMode(LumaPdfMode.original);
-      expect(c.snapshot().preparingReadingCopy, isFalse);
+      expect(c.pdfMode, LumaPdfMode.automatic);
+      expect(c.session, same(source));
+      expect(c.snapshot().preparingReadingCopy, preparing);
     } finally {
       c.dispose();
       await root.delete(recursive: true);
@@ -329,7 +316,7 @@ void main() {
   });
 
   testWidgets(
-    'visible EPUB and Original PDF navigation taps reach current controller',
+    'navigation follows the current EPUB and legacy PDF mode stays disabled',
     (t) async {
       late Directory root;
       late NativeReaderController c;
@@ -394,26 +381,21 @@ void main() {
         await t.pump();
         expect(epub.previousCalls, 1);
 
-        final original = _OriginalNavigation();
+        final replacement = _EpubNavigation()
+          ..location = epub.location
+          ..nextAvailable = true;
+        c.session!.attach(replacement);
+        await t.pumpAndSettle();
+        await t.tap(nextButton);
+        await t.pump();
+        expect(replacement.nextCalls, 1);
+        expect(epub.nextCalls, 1, reason: 'never dispatch to replaced reader');
         await t.runAsync(() async {
           c.setPdfMode(LumaPdfMode.original);
           await c.openBook(pdfId);
-          c.session!.attach(original);
-          await c.session!.setPosition(
-            const ReaderPosition(
-              page: 1,
-              pageCount: 3,
-              fraction: 0,
-              representation: 'pdf',
-            ),
-          );
         });
-        await t.pumpAndSettle();
-        expect(nextButton, findsOne);
-        await t.tap(nextButton);
-        await t.pump();
-        expect(original.nextCalls, 1);
-        expect(epub.nextCalls, 1, reason: 'never dispatch to replaced reader');
+        expect(c.activeVariant, isNot('pdf'));
+        expect(c.snapshot().preparingReadingCopy, isTrue);
       } finally {
         await t.pumpWidget(const SizedBox());
         await t.runAsync(() async {

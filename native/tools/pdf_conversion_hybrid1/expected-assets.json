@@ -2,12 +2,12 @@
   "revision": "english-scan-v6-hybrid1",
   "assets": {
     "converter-hybrid1.html": {
-      "bytes": 2391166,
-      "sha256": "cf6c4524eb1b783e42837eb61a377038622a4f69eb770e51debbe4b3a85915c7"
+      "bytes": 2391436,
+      "sha256": "640b0e21aee7ffbcca4507dcfc60634da5f8bc336be309317663c79f9c3dd5db"
     },
     "revision-manifest.json": {
       "bytes": 2183,
-      "sha256": "2c6bf46c29d0d35043773946fb5b9d1f2eef2a2c6e1c3ed695fef0c8fa455d32"
+      "sha256": "db1276475fadacfa00124fad5cf6cc10e4b98a1a2b8f8662775e6b935868ef17"
     }
   }
 }

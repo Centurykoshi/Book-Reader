@@ -355,6 +355,7 @@ class LumaUiActions {
     this.importBook,
     this.openBook,
     this.deleteBook,
+    this.exportReadingCopy,
     this.previous,
     this.next,
     this.seek,
@@ -380,7 +381,7 @@ class LumaUiActions {
   final Future<void> Function()? importBook, retry;
   final Future<void> Function()? useImprovedReadingCopy,
       openPreviousReadingCopy;
-  final Future<void> Function(String id)? openBook, deleteBook;
+  final Future<void> Function(String id)? openBook, deleteBook, exportReadingCopy;
   final VoidCallback? previous, next, dictionary, ink, notes, account;
   final ValueChanged<double>? seek, setPdfZoom;
   // Read-only preview and explicit canonical jump. True indicates the active

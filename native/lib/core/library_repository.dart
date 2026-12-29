@@ -9,6 +9,17 @@ import 'package:path/path.dart' as p;
 
 import 'book.dart';
 
+class _DigestResult implements Sink<Digest> {
+  late final Digest value;
+  @override
+  void add(Digest digest) {
+    value = digest;
+  }
+
+  @override
+  void close() {}
+}
+
 /// Single-process serialized local library. Original bytes never leave the device.
 class LibraryRepository {
   final Directory root;
@@ -20,6 +31,18 @@ class LibraryRepository {
   // but never membership or per-scope title/position metadata.
   static const _guest = 'guest';
   final Map<String, Map<String, NativeBook>> _scopes = {};
+  // Removed books have no inventory row. Scope and exact source digest
+  // identify a bookmark even if the original is renamed before reimport.
+  Map<String, ReaderPosition> _resume = {};
+  Set<String> _hidden = {};
+  final _sorted = <String, List<NativeBook>>{};
+  bool hasMembership(String id) =>
+      _scopes.values.any((rows) => rows.containsKey(id));
+  bool Function(String) hiddenRemoteFor(String ownerId) {
+    final scope = _scope(ownerId);
+    return (key) => _hidden.contains('$scope/$key');
+  }
+
   Future<void> _tail = Future.value();
   bool _loaded = false;
 
@@ -42,11 +65,19 @@ class LibraryRepository {
     Map<String, NativeBook> rows,
   ) => {..._scopes, scope: rows};
 
-  List<NativeBook> booksForOwner(String? ownerId) => List.unmodifiable(
-    _rows(_scope(ownerId)).values.toList()..sort(
-      (a, b) => (b.openedAt ?? b.addedAt).compareTo(a.openedAt ?? a.addedAt),
-    ),
-  );
+  List<NativeBook> booksForOwner(String? ownerId) {
+    final scope = _scope(ownerId);
+    return _sorted.putIfAbsent(
+      scope,
+      () => List.unmodifiable(
+        _rows(scope).values.toList()..sort(
+          (a, b) =>
+              (b.openedAt ?? b.addedAt).compareTo(a.openedAt ?? a.addedAt),
+        ),
+      ),
+    );
+  }
+
   List<NativeBook> get guestBooks => booksForOwner(null);
 
   /// The original unscoped API remains guest-only (never a shared inventory).
@@ -101,6 +132,25 @@ class LibraryRepository {
     } else {
       throw const FormatException('Invalid library metadata');
     }
+    final resume = <String, ReaderPosition>{};
+    final saved = value['resume'];
+    if (saved is Map) {
+      for (final entry in saved.entries) {
+        if (entry.value is! Map ||
+            !RegExp(r'^(guest|[a-f0-9]{64})/[a-f0-9]{64}$').hasMatch(entry.key))
+          continue;
+        resume[entry.key] = ReaderPosition.fromJson(
+          Map<String, dynamic>.from(entry.value),
+        );
+      }
+    }
+    _resume = resume;
+    _hidden =
+        (value['hidden'] is List
+                ? (value['hidden'] as List).whereType<String>()
+                : const <String>[])
+            .toSet();
+    _sorted.clear();
     _scopes
       ..clear()
       ..addAll(scopes);
@@ -129,11 +179,21 @@ class LibraryRepository {
     if (!_loaded) throw StateError('Library is not initialized');
   }
 
-  Future<void> _save(Map<String, Map<String, NativeBook>> scopes) async {
+  Future<void> _save(
+    Map<String, Map<String, NativeBook>> scopes, {
+    Map<String, ReaderPosition>? resume,
+    Set<String>? hidden,
+  }) async {
     final tmp = File('${_manifest.path}.new');
     await tmp.writeAsString(
       jsonEncode({
         'version': 2,
+        if ((resume ?? _resume).isNotEmpty)
+          'resume': (resume ?? _resume).map(
+            (k, v) => MapEntry(k, v.toJson()..remove('chapter')),
+          ),
+        if ((hidden ?? _hidden).isNotEmpty)
+          'hidden': (hidden ?? _hidden).toList(),
         'scopes': [
           for (final e in scopes.entries)
             {
@@ -157,6 +217,9 @@ class LibraryRepository {
         await _backup.copy(_manifest.path);
       rethrow;
     }
+    _resume = resume ?? _resume;
+    _hidden = hidden ?? _hidden;
+    _sorted.removeWhere((key, _) => !identical(scopes[key], _scopes[key]));
     _scopes
       ..clear()
       ..addAll(scopes);
@@ -290,16 +353,29 @@ class LibraryRepository {
     final tempDir = await root.createTemp('import-');
     final tmp = File(p.join(tempDir.path, 'book'));
     try {
+      // Hash during the backpressured copy instead of rereading the whole
+      // temporary file. Still verify any existing destination independently.
+      final result = _DigestResult();
+      final hash = sha256.startChunkedConversion(result);
+      var copied = 0;
       final sink = tmp.openWrite();
       try {
-        await sink.addStream(selected.openRead());
+        await sink.addStream(
+          selected.openRead().map((chunk) {
+            hash.add(chunk);
+            copied += chunk.length;
+            return chunk;
+          }),
+        );
+        hash.close();
         await sink.flush();
       } finally {
         await sink.close();
       }
       final bytes = await tmp.length();
       final format = await _format(tmp, selected.name);
-      final digest = (await sha256.bind(tmp.openRead()).first).toString();
+      if (bytes != copied) throw const FileSystemException('Incomplete import');
+      final digest = result.value.toString();
       if (reconnectId != null && reconnectId != digest)
         throw const FormatException(
           'This file is not the same book. Select the original edition.',
@@ -324,17 +400,35 @@ class LibraryRepository {
       } else {
         await tmp.rename(destination.path);
       }
-      if (prior != null) return prior;
+      final marker = RegExp(r'\.luma-p([1-9][0-9]{0,3})-of-([0-9]{1,4})-([a-f0-9]{12})\.pdf$').firstMatch(name);
+      ReaderPosition? portable;
+      if (format == BookFormat.pdf && marker != null && digest.startsWith(marker[3]!)) {
+        final page=int.parse(marker[1]!), total=int.parse(marker[2]!);
+        if (page<=8000 && (total==0 || page<=total && total<=8000)) {
+          portable=ReaderPosition(representation:'pdf',page:page,pageCount:total==0?null:total,
+              fraction:total==0?0:total==1?1:(page-1)/(total-1));
+        }
+      }
+      if (prior != null) {
+        if (portable == null) return prior;
+        final updated=prior.copyWith(position:portable);
+        await _save(_replace(scope,{...rows,digest:updated}));
+        return updated;
+      }
       final book = NativeBook(
         id: digest,
         name: name,
-        title: p.basenameWithoutExtension(name),
+        title: portable == null ? p.basenameWithoutExtension(name) : name.substring(0,marker!.start),
         localPath: destination.path,
         format: format,
         bytes: bytes,
         addedAt: DateTime.now().toUtc(),
+        position: portable ?? _resume['$scope/$digest'],
       );
-      await _save(_replace(scope, {...rows, digest: book}));
+      await _save(
+        _replace(scope, {...rows, digest: book}),
+        resume: {..._resume}..remove('$scope/$digest'),
+      );
       return book;
     } finally {
       if (await tempDir.exists()) await tempDir.delete(recursive: true);
@@ -366,8 +460,12 @@ class LibraryRepository {
         format: guest.format,
         bytes: guest.bytes,
         addedAt: DateTime.now().toUtc(),
+        position: _resume['$scope/$id'],
       );
-      await _save(_replace(scope, {...rows, id: linked}));
+      await _save(
+        _replace(scope, {...rows, id: linked}),
+        resume: {..._resume}..remove('$scope/$id'),
+      );
       return linked;
     },
   );
@@ -400,14 +498,27 @@ class LibraryRepository {
   /// Remove only this caller's confirmed membership. Content bytes remain
   /// until the last guest/owner membership is gone; selected originals are
   /// never deleted.
-  Future<void> removeBook(String id, {String? ownerId}) => _serial(() async {
+  Future<void> removeBook(
+    String id, {
+    String? ownerId,
+    String? remoteKey,
+    ReaderPosition? lastPosition,
+  }) => _serial(() async {
     _requireLoaded();
     final scope = _scope(ownerId), rows = _rows(scope);
     final book = rows[id];
-    if (book == null) return;
+    if (book == null && (ownerId == null || remoteKey == null)) return;
     final remaining = Map<String, NativeBook>.from(rows)..remove(id);
-    await _save(_replace(scope, remaining));
-    if (_scopes.values.any((membership) => membership.containsKey(id))) return;
+    final resume = {..._resume};
+    final hidden = {..._hidden};
+    if (ownerId != null && remoteKey != null) hidden.add('$scope/$remoteKey');
+    final pos = lastPosition ?? book?.position;
+    if (book != null && pos != null) resume['$scope/$id'] = pos;
+    await _save(_replace(scope, remaining), resume: resume, hidden: hidden);
+    // Recovery must not resurrect a removed title or its previous filename.
+    if (await _backup.exists()) await _backup.delete();
+    await _manifest.copy(_backup.path);
+    if (book == null || hasMembership(id)) return;
     final local = File(book.localPath);
     if (await local.exists()) await local.delete();
   });

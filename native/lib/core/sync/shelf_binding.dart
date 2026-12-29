@@ -328,10 +328,14 @@ class OwnerShelfProjection {
       for (final r in journal.records.where((r) => r.kind == SyncKind.shelf))
         r.key: ShelfWire.fromJson(r.wire),
     };
-    Map<String, _OwnerPosition> localPositions(String key) => Map.unmodifiable({
-      for (final value in _positions.values)
-        if (value.key == key) value.variant: value,
-    });
+    // Group positions once per snapshot instead of scanning the entire
+    // journal for every single shelf row.
+    final grouped = <String, Map<String, _OwnerPosition>>{};
+    for (final value in _positions.values) {
+      (grouped[value.key] ??= {})[value.variant] = value;
+    }
+    Map<String, _OwnerPosition> localPositions(String key) =>
+        Map.unmodifiable(grouped[key] ?? const <String, _OwnerPosition>{});
     final rows = <OwnerShelfRow>[];
     for (final book in inventory) {
       final link = _links[book.id];

@@ -129,10 +129,7 @@ class NativeReaderController extends ChangeNotifier {
       try {
         final saved = await preferences.read();
         appearance = ReaderAppearance.fromJson(saved);
-        pdfMode = saved['pdfMode'] == 'original'
-            ? LumaPdfMode.original
-            : LumaPdfMode.automatic;
-        _guestAppearance = appearance;
+        pdfMode = LumaPdfMode.automatic;
         _guestPdfMode = pdfMode;
         appearanceReady = true;
       } catch (_) {
@@ -173,20 +170,12 @@ class NativeReaderController extends ChangeNotifier {
           : (account.transitioning || account.blocked)
           ? const ReaderAppearance()
           : _guestAppearance;
-      pdfMode = account.signedIn
-          ? (account.appearance?.mode == 'original'
-                ? LumaPdfMode.original
-                : LumaPdfMode.automatic)
-          : (account.transitioning || account.blocked)
-          ? LumaPdfMode.automatic
-          : _guestPdfMode;
+      pdfMode = LumaPdfMode.automatic;
     } else if (account.signedIn &&
         account.appearance != null &&
         _appearancePending == 0) {
       appearance = account.appearance!.value;
-      pdfMode = account.appearance!.mode == 'original'
-          ? LumaPdfMode.original
-          : LumaPdfMode.automatic;
+      pdfMode = LumaPdfMode.automatic;
     }
     if (account.signedIn &&
         !account.transitioning &&
@@ -223,11 +212,19 @@ class NativeReaderController extends ChangeNotifier {
   List<OwnerShelfRow> get _ownerRows {
     final j = account.journal, shelf = account.shelf;
     if (j == null || shelf == null) return const [];
-    return shelf.rows(
-      repository.booksForOwner(j.ownerId),
-      j,
-      includeExplicitOwnerInventory: true,
-    );
+    final hidden = repository.hiddenRemoteFor(j.ownerId);
+    return shelf
+        .rows(
+          repository.booksForOwner(j.ownerId),
+          j,
+          includeExplicitOwnerInventory: true,
+        )
+        .where(
+          (r) =>
+              r.localBook != null ||
+              !hidden(r.remote!.key),
+        )
+        .toList(growable: false);
   }
 
   bool _scopeCurrent(String scope) =>
@@ -237,8 +234,6 @@ class NativeReaderController extends ChangeNotifier {
       !account.blocked;
   String _variantFor(BookFormat format) => format == BookFormat.epub
       ? 'epub'
-      : pdfMode == LumaPdfMode.original
-      ? 'pdf'
       : nativePdfEpubVariant;
 
   String get v6OwnerScope => _owner == null
@@ -409,20 +404,10 @@ class NativeReaderController extends ChangeNotifier {
         preservedAnchor.page! <= preservedAnchor.pageCount!) {
       unawaited(source.setPosition(preservedAnchor, persist: false));
     }
-    final failedEdition = enabledPdfProgressiveEdition(activeVariant);
-    _switchVariant('pdf');
-    error = null;
-    _conversionFallback = reason;
-    final fallback = session;
-    if (failedEdition == PdfProgressiveEdition.hybrid1 && fallback != null) {
-      unawaited(
-        _probePreviousReadingCopy(
-          fallback,
-          scope,
-          failedEdition: failedEdition,
-        ),
-      );
-    }
+    _closeReader();
+    error = reason.startsWith('Conversion paused')
+        ? 'Conversion paused. Reopen the book to continue.'
+        : 'Could not prepare this EPUB. Your saved position is safe. Reopen the book to retry.';
     notifyListeners();
   }
 
@@ -646,6 +631,7 @@ class NativeReaderController extends ChangeNotifier {
   }
 
   void setPdfMode(LumaPdfMode mode) {
+    if (mode != LumaPdfMode.automatic) return;
     if (account.transitioning || account.blocked) return;
     final hadMarkOverride = _markViewOverride != null;
     _markViewOverride = null;
@@ -807,6 +793,8 @@ class NativeReaderController extends ChangeNotifier {
               edition: targetEdition,
             )
           : row.positionFor(target);
+      if (initial == null && next.position != null)
+        initial = positionForRepresentation(next.position, target);
       if (targetEdition != null) {
         remoteSupersedesPage = row.pdfRemoteSupersedesLocalPage;
       }
@@ -1207,9 +1195,8 @@ class NativeReaderController extends ChangeNotifier {
         !identical(session, source) ||
         activeVariant != nativePdfEpubVariant)
       return;
-    _switchVariant('pdf');
-    error = null;
-    _conversionFallback = reason;
+    _closeReader();
+    error = 'EPUB conversion stopped. Reopen the book to retry.';
     notifyListeners();
   }
 
@@ -1232,35 +1219,126 @@ class NativeReaderController extends ChangeNotifier {
     );
   }
 
+  Future<void> exportReadingCopy(String id) async {
+    if (!Platform.isWindows || account.transitioning || account.blocked || loading) return;
+    final scope = account.scope, owner = _owner, ownerScope = v6OwnerScope;
+    try {
+      NativeBook? local;
+      ReaderPosition? remote;
+      if (owner == null) {
+        local = repository.getBookForOwner(id, null);
+      } else {
+        for (final row in _ownerRows) {
+          if (row.rowId != id) continue;
+          local = row.localBook;
+          remote = row.pdfSourcePosition;
+          break;
+        }
+      }
+      final raw = local;
+      if (raw == null || raw.format != BookFormat.pdf) throw StateError('Download the original first.');
+      var position = remote ?? raw.position;
+      final edition = enabledPdfProgressiveEdition(await _variantForBook(raw));
+      if (edition != null && _scopeCurrent(scope)) {
+        final dir = pdfV6CacheDirectory(root:root, ownerScope:ownerScope,rawId:raw.id,edition:edition);
+        final v = await LocalJson(File(p.join(dir.path,'reader-position-v1.json'))).read();
+        if (v['sourceId']==raw.id && v['sourceBytes']==raw.bytes &&
+            v['ownerDigest']==sha256.convert(utf8.encode(ownerScope)).toString() &&
+            v['revision']==edition.revision && v['position'] is Map<String,dynamic>) {
+          position = ReaderPosition.fromJson(v['position']);
+        }
+      }
+      if (!_scopeCurrent(scope)) return;
+      if (book?.id==raw.id && session?.position.page!=null) position=session!.position;
+      final page=position?.page??1;
+      final total=position?.pageCount??0;
+      final suffix='.luma-p$page-of-$total-${raw.id.substring(0,12)}.pdf';
+      final dest=await getSaveLocation(suggestedName:'${p.basenameWithoutExtension(raw.name)}$suffix');
+      if (dest==null || !_scopeCurrent(scope)) return;
+      if (!dest.path.endsWith(suffix)) throw StateError('Keep the page suffix in the file name.');
+      final file=File(dest.path);
+      await file.create(exclusive:true);
+      try {
+        await File(raw.localPath).openRead().pipe(file.openWrite());
+      } catch (_) {
+        await file.delete();
+        rethrow;
+      }
+    } catch (_) {
+      if (_scopeCurrent(scope)) {
+        error='Could not export. Download the PDF first and save with the suggested filename in an empty location.';
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> deleteBook(String id) async {
-    if (account.transitioning || account.blocked) return;
+    if (account.transitioning || account.blocked || loading) return;
     final scope = account.scope, owner = _owner;
+    final cache = conversionCacheRoot, ownerScope = v6OwnerScope;
+    String? remoteKey;
     String? raw = id;
     if (owner != null) {
       raw = null;
       for (final row in _ownerRows) {
         if (row.rowId == id) {
           raw = row.localBook?.id;
+          remoteKey = row.remote?.key ?? row.binding?.key;
           break;
         }
       }
-      if (raw == null) {
-        error = 'This synced title has no local copy to remove.';
-        notifyListeners();
-        return;
-      }
+      if (raw == null && remoteKey == null) return;
     }
+    final local = raw == null ? null : repository.getBookForOwner(raw, owner);
+    if (local == null && remoteKey == null) return;
+    loading = true;
     try {
-      if (book?.id == raw) _closeReader();
-      await repository.removeBook(raw, ownerId: owner);
+      ReaderPosition? last;
+      if (local != null && book?.id == local.id) {
+        last = _lastUserPosition;
+        _closeReader();
+        notifyListeners();
+        // Detach PDF readers before trying to unlink their open Windows files.
+        await WidgetsBinding.instance.endOfFrame;
+      }
       if (!_scopeCurrent(scope)) return;
-      _covers.remove(raw);
-      _coverRequests.remove(raw);
-      error = null;
+      await repository.removeBook(
+        raw ?? id,
+        ownerId: owner,
+        remoteKey: remoteKey,
+        lastPosition: last,
+      );
+      if (_scopeCurrent(scope)) {
+        _covers.remove(raw);
+        _coverRequests.remove(raw);
+        error = null;
+        notifyListeners();
+      }
+      if (local == null) return;
+      if (!repository.hasMembership(local.id))
+        await coverProvider.forget(local.id);
+      if (local.format == BookFormat.pdf) {
+        await PdfV6ReceiptStore.forgetCopies(root, ownerScope, local.id);
+        final stem = p.join(
+          cache.path,
+          'derived-pdf-v1',
+          '${local.id}-$nativePdfEpubRevision',
+        );
+        for (final ext in ['epub', 'json']) {
+          final f = File('$stem.$ext');
+          if (await f.exists()) await f.delete();
+        }
+      }
     } catch (_) {
-      if (_scopeCurrent(scope)) error = 'Could not remove this book.';
+      if (_scopeCurrent(scope))
+        error =
+            local != null && repository.getBookForOwner(local.id, owner) == null
+            ? 'Removed from the library, but some local files could not be cleared.'
+            : 'Could not remove this book.';
+    } finally {
+      loading = false;
+      if (!_disposed) notifyListeners();
     }
-    if (_scopeCurrent(scope)) notifyListeners();
   }
 
   LumaAppearance get visual {
@@ -1372,8 +1450,7 @@ class NativeReaderController extends ChangeNotifier {
         source.marks?.isActive == true &&
         source.book.format == BookFormat.pdf &&
         variant != activeVariant &&
-        (variant == 'pdf' ||
-            variant == nativePdfEpubVariant ||
+        (variant == nativePdfEpubVariant ||
             enabledPdfProgressiveEdition(variant) != null);
   }
 
@@ -1610,7 +1687,7 @@ class NativeReaderController extends ChangeNotifier {
                         convertedPdf != null ||
                     enabledPdfProgressiveEdition(activeVariant) != null &&
                         _v6DisplayedReady > 0)),
-        pdfReflow: pdf,
+        pdfReflow: false,
         pageTurnEffects:
             epub ||
             (pdf &&
