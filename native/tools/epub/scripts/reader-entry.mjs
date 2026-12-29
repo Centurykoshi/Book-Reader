@@ -1,3 +1,4 @@
+import {chapterCSS,formatChapters,preserveChapterOffsets} from './chapter-layout.mjs';
 import {createMarkRenderer} from './mark-renderer.mjs';
 import DOMPurify from 'dompurify';
 import { makeBook } from 'foliate-js/view.js';
@@ -283,7 +284,7 @@ function theme(raw){
     const extras=[font?'font-family:'+font+'!important;':'',align?'text-align:'+align+'!important;':'',letter!==null?'letter-spacing:'+letter+spacing+'!important;':'',word!==null?'word-spacing:'+word+spacing+'!important;':''].join('');
     view.renderer?.setStyles?.(`html,body{background:var(--luma-native-paper,${background})!important;color:var(--luma-native-ink,${foreground})!important}
       body{font-size:${size}px!important;line-height:${line}!important;${extras}}
-      ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:var(--luma-native-selection,${selection})!important} img,svg{max-width:100%;height:auto}`,paletteOnly?{paper:background,ink:foreground,selection}:null);
+      ${para!==null?'body p{margin-block-end:'+para+spacing+'!important}':''} a{color:inherit} ::selection{background:var(--luma-native-selection,${selection})!important} img,svg{max-width:100%;height:auto}${chapterCSS}`,paletteOnly?{paper:background,ink:foreground,selection}:null);
   }
   markRenderer.restyle();scheduleWarm();return true;
 }
@@ -646,11 +647,13 @@ async function finish(){
     wrapSections(book);
     const v=document.createElement('foliate-view');
     view=v;
+    preserveChapterOffsets(v);
     document.querySelector('#content').replaceChildren(v);
     v.addEventListener('external-link',e=>e.preventDefault());
     v.addEventListener('load',e=>{
       const {doc,index}=e.detail;
       loadedSection=Boolean(doc?.body);
+      if(loadedSection&&!v.isFixedLayout)formatChapters(doc);
       trace(loadedSection?'actual-chapter-document-loaded':'chapter-document-unavailable');
       if(doc)bindCspTrace(doc);
       bindSelection(doc,index);
